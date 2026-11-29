@@ -11,12 +11,12 @@
 
 ## 下载
 
-最新版本：**3.76.0**
+最新版本：**3.78.0**
 
-- [下载 Random-Select-3.76.0.exe](https://github.com/IceFieldSuenye/Random-Select/releases/latest)
+- [下载 Random-Select-3.78.0.exe](https://github.com/IceFieldSuenye/Random-Select/releases/latest)
 - [全部版本与历史源码](https://github.com/IceFieldSuenye/Random-Select/releases)
 
-> 发布包只提供 3.76.0 一个 exe；3.75.0及更早的版本以源码形式提供，不再提供 exe。
+> 发布包只提供 3.78.0 一个 exe；3.77.0 及更早的版本以源码形式提供，不再提供 exe。
 
 ## 功能
 
@@ -36,7 +36,7 @@
 
 ## 使用
 
-1. 下载 `Random-Select-3.76.0.exe` 并双击运行。
+1. 下载 `Random-Select-3.78.0.exe` 并双击运行。
 2. 首次启动时按欢迎页提示选择卡池文件夹与资源文件夹。
 3. 在「选项 → 帮助」中查看卡池结构、抽取规则和各项设置的详细说明。
 
@@ -74,7 +74,7 @@ dotnet publish "Random Select.csproj" -c Release -r win-x64 --self-contained fal
 
 ## 历史版本说明
 
-- **3.76.0** 是当前最新版本；3.75.1、3.75.2 为问题修复版本，未单独备份源码，仓库根目录即 3.76.0 源码（源码已按 `Pages / Dialogs / Controls / Core` 分目录）。
+- **3.78.0** 是当前最新版本；3.77.0 为内容更新版本，仓库根目录即 3.78.0 源码（源码已按 `Pages / Dialogs / Controls / Core` 分目录）。
 - **3.9.3 之前的版本源码在早期整理时被误删，无法恢复。** 那些版本已经具备基础的随机抽取功能；由于源码缺失，不再提供对应版本。
 - 每个历史版本在 Releases 中以源码压缩包形式提供，不再提供 exe。
 

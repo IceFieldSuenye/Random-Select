@@ -714,7 +714,7 @@
                 </Grid>
             </Border>
 
-            <Grid x:Name="BottomPanelRoot" Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2" Margin="0,8,0,4">
+            <Grid x:Name="BottomPanelRoot" Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2" Margin="0,8,0,4" ClipToBounds="False" Panel.ZIndex="50">
                 <Grid.RenderTransform>
                     <TranslateTransform x:Name="BottomPanelTransform"/>
                 </Grid.RenderTransform>
@@ -941,9 +941,12 @@
 
                     <!-- 查看抽取报告（仅启用高级抽卡规则的卡池显示，无边框样式） -->
 
-                    <Button Name="BtnDraw1" Style="{StaticResource BottomBarButtonStyle}" VerticalAlignment="Center" Grid.Row="0" Grid.Column="2" Width="120" Height="40" Click="BtnDraw1_Click">
+                    <Button Name="BtnDraw1" Style="{StaticResource BottomBarButtonStyle}" VerticalAlignment="Center" Grid.Row="0" Grid.Column="2" Width="120" Height="40" RenderTransformOrigin="0.5,0.5" Click="BtnDraw1_Click">
                         <Button.RenderTransform>
-                            <TranslateTransform/>
+                            <TransformGroup>
+                                <ScaleTransform/>
+                                <TranslateTransform/>
+                            </TransformGroup>
                         </Button.RenderTransform>
                         <StackPanel Orientation="Horizontal">
                             <TextBlock Text="&#xEA57;" FontFamily="{StaticResource AppIconFont}"
@@ -956,9 +959,15 @@
 
 
 
-                <Button Name="BtnDrawMulti" Style="{StaticResource BottomBarButtonStyle}" VerticalAlignment="Center" Grid.Column="4" Width="120" Height="40" Click="BtnDrawMulti_Click">
+                <!-- 3.78.0-Snapshot-7：原来用 120×40 的容器包着按钮（容器与按钮同高），
+                     按钮顶边灰线画在容器边界上被裁掉；容器已无其他内容（投降按钮在页面根层），
+                     直接把按钮挂回列里，与「1次抽取」结构保持一致 -->
+                <Button Name="BtnDrawMulti" Style="{StaticResource BottomBarButtonStyle}" Grid.Column="4" VerticalAlignment="Center" Width="120" Height="40" RenderTransformOrigin="0.5,0.5" Panel.ZIndex="50" Click="BtnDrawMulti_Click">
                     <Button.RenderTransform>
-                        <TranslateTransform/>
+                        <TransformGroup>
+                            <ScaleTransform/>
+                            <TranslateTransform/>
+                        </TransformGroup>
                     </Button.RenderTransform>
                     <StackPanel Orientation="Horizontal">
                         <TextBlock Text="&#xEA58;" FontFamily="{StaticResource AppIconFont}"
@@ -966,6 +975,67 @@
                         <TextBlock Text="多次抽取" VerticalAlignment="Center"/>
                     </StackPanel>
                 </Button>
+            </Grid>
+
+            <!-- 3.78.0-Snapshot-8：投降按钮改为覆盖层内的浮动按钮。
+                 覆盖层跨两行两列但不参与行高测量，不再撑高底部工具条行、挤压卡池列表与封面的可用高度；
+                 按钮固定在内容区右下角（右 12、底 56）。 -->
+            <Grid Grid.Row="0" Grid.Column="0" Grid.ColumnSpan="2" Grid.RowSpan="2"
+                    Panel.ZIndex="1000">
+            <Button x:Name="BtnChallengeSurrender" Width="44" Height="44"
+                    HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,12,56"
+                    Padding="0" Cursor="Hand"
+                    Visibility="Collapsed" Opacity="1"
+                    Background="{DynamicResource Bg_FFFFFF}"
+                    BorderBrush="{DynamicResource Bd_D0D0D0}"
+                    BorderThickness="1"
+                    Click="BtnChallengeSurrender_Click"
+                    MouseEnter="BtnChallengeSurrender_MouseEnter"
+                    MouseMove="BtnChallengeSurrender_MouseMove"
+                    MouseLeave="BtnChallengeSurrender_MouseLeave">
+                <Button.Template>
+                    <ControlTemplate TargetType="Button">
+                        <Grid>
+                            <!-- 与选项页 ShadowCard 一致的投影：阴影层只画背景，图标层不带 Effect -->
+                            <Border Background="{TemplateBinding Background}"
+                                    CornerRadius="22"
+                                    Opacity="0.10">
+                                <Border.Effect>
+                                    <DropShadowEffect BlurRadius="16" ShadowDepth="2" Direction="270"
+                                                      Opacity="1" Color="#000000"/>
+                                </Border.Effect>
+                            </Border>
+                            <Border CornerRadius="22"
+                                    Background="{TemplateBinding Background}"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}">
+                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                        </Grid>
+                    </ControlTemplate>
+                </Button.Template>
+                <Grid Width="44" Height="44">
+                    <!-- 图标始终是“小白旗”：EB4B 白色填充，再叠加同位置的 E7C1 黑色轮廓 -->
+                    <TextBlock x:Name="TxtChallengeSurrenderFill" Text="&#xEB4B;"
+                               FontFamily="{StaticResource AppIconFont}" FontSize="18"
+                               Foreground="{DynamicResource Fg_FFFFFF}"
+                               HorizontalAlignment="Center" VerticalAlignment="Center"
+                               RenderTransformOrigin="0.5,0.5">
+                        <TextBlock.RenderTransform>
+                            <TranslateTransform Y="-2"/>
+                        </TextBlock.RenderTransform>
+                    </TextBlock>
+                    <TextBlock x:Name="TxtChallengeSurrenderOutline" Text="&#xE7C1;"
+                               FontFamily="{StaticResource AppIconFont}" FontSize="18"
+                               Foreground="#000000"
+                               HorizontalAlignment="Center" VerticalAlignment="Center"
+                               RenderTransformOrigin="0.5,0.5">
+                        <TextBlock.RenderTransform>
+                            <TranslateTransform Y="-2"/>
+                        </TextBlock.RenderTransform>
+                    </TextBlock>
+                </Grid>
+            </Button>
             </Grid>
         </Grid>
 

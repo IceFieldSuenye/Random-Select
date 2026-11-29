@@ -140,6 +140,12 @@ namespace RandomDrawer
         public static bool UnlimitedDrawCount = false;
 
         /// <summary>
+        /// 3.78.0-Snapshot-1：4 月 1 日「特殊挑战」开关（选项 → 系统 → ？？？，默认关闭）。
+        /// 是否真正触发还要看 LolChallenge.IsLolDay / --fool 与本次运行是否已经结束。
+        /// </summary>
+        public static bool SpecialChallenge = false;
+
+        /// <summary>
         /// 3.76.10：编辑封面保存带音频的视频时，「保存后不会采用其音频」的提示是否已被用户勾选「不再提示」。
         /// </summary>
         public static bool CoverAudioNoticeDismissed = false;
@@ -437,6 +443,24 @@ namespace RandomDrawer
             catch { }
             if (MuteOnStartup) RuntimeLog.Info("启动参数 --mute：本次运行静音启动");
 
+            // 3.78.0-Snapshot-1：--fool 主动触发特殊挑战（仅本次运行，不写配置）
+            try
+            {
+                if (e != null && e.Args != null)
+                {
+                    foreach (string arg in e.Args)
+                    {
+                        if (string.Equals(arg, LolChallenge.StartArgument, StringComparison.OrdinalIgnoreCase))
+                        {
+                            LolChallenge.MarkForcedByArgument();
+                            RuntimeLog.Info("启动参数 --fool：本次运行主动触发特殊挑战");
+                            break;
+                        }
+                    }
+                }
+            }
+            catch { }
+
             EventManager.RegisterClassHandler(typeof(TextBox), FrameworkElement.LoadedEvent,
                 new RoutedEventHandler(TextInput_Loaded));
             // 3.37：RichTextBox（封面编辑页的文本框）以前没挂到主题菜单，右键弹的是系统白底菜单
@@ -512,6 +536,9 @@ namespace RandomDrawer
 
             try { LoadSettings(); }
             catch (Exception ex) { ConfigInitError = ex.Message; }
+
+            // 配置读完后才算日期；跨天运行不重新触发，--fool 已在读配置前登记。
+            try { LolChallenge.InitializeForLaunch(DateTime.Now); } catch { }
 
             bool configReady = false;
             try
@@ -759,6 +786,8 @@ namespace RandomDrawer
                 // 3.76.10：「封面视频音频」默认关闭，只有开启实验性功能后才可能为 true
                 ExperimentalCoverAudio = IniHelper.ReadBool("Experimental", "CoverVideoAudio", false, SettingsFile);
                 UnlimitedDrawCount = IniHelper.ReadBool("Experimental", "UnlimitedDrawCount", false, SettingsFile);
+                SpecialChallenge = IniHelper.ReadBool("Experimental", "SpecialChallenge", false, SettingsFile);
+                LolChallenge.ApplySettingsFromIni(SpecialChallenge);
                 CoverAudioNoticeDismissed = IniHelper.ReadBool("UI", "CoverAudioNoticeDismissed", false, SettingsFile);
                 ThumbOverlayNoticeDismissed = IniHelper.ReadBool("UI", "ThumbOverlayNoticeDismissed", false, SettingsFile);
                 CoverVideoAudio = ExperimentalCoverAudio
@@ -975,6 +1004,8 @@ namespace RandomDrawer
                 IniHelper.WriteBool("Music", "MuteMusicOnCoverAudio", MuteMusicOnCoverAudio, SettingsFile);
                 IniHelper.WriteBool("Experimental", "CoverVideoAudio", ExperimentalCoverAudio, SettingsFile);
                 IniHelper.WriteBool("Experimental", "UnlimitedDrawCount", UnlimitedDrawCount, SettingsFile);
+                SpecialChallenge = LolChallenge.PersistedValue;
+                IniHelper.WriteBool("Experimental", "SpecialChallenge", SpecialChallenge, SettingsFile);
                 IniHelper.WriteBool("UI", "CoverAudioNoticeDismissed", CoverAudioNoticeDismissed, SettingsFile);
                 IniHelper.WriteBool("UI", "ThumbOverlayNoticeDismissed", ThumbOverlayNoticeDismissed, SettingsFile);
                 IniHelper.WriteBool("Music", "CoverVideoAudio", CoverVideoAudio, SettingsFile);

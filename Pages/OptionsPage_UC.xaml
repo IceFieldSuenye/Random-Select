@@ -157,7 +157,7 @@
                             <TextBlock Text="卡池" VerticalAlignment="Center" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"/>
                         </StackPanel>
                     </RadioButton>
-                    <RadioButton AutomationProperties.Name="系统" Style="{StaticResource NavRadioButtonStyle}" GroupName="NavGroup" Checked="Nav_Checked" Tag="2">
+                    <RadioButton AutomationProperties.Name="系统" x:Name="NavSystem" Style="{StaticResource NavRadioButtonStyle}" GroupName="NavGroup" Checked="Nav_Checked" Tag="2">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock Text="&#xE90F;" FontFamily="{StaticResource AppIconFont}" FontSize="16" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"/>
                             <TextBlock Text="系统" VerticalAlignment="Center" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"/>
@@ -1098,6 +1098,26 @@
                                 <local:OptionToggle Grid.Column="1" x:Name="ChkExperimentalUnlimitedDraw"
                                                     HorizontalAlignment="Right" VerticalAlignment="Center"
                                                     Click="ChkExperimentalUnlimitedDraw_Click"/>
+                            </Grid>
+                        </StackPanel>
+                    </local:ShadowCard>
+
+                    <!-- 3.78.0-Snapshot-1：仅在 4 月 1 日（或 fool 启动参数）启动时出现的特殊挑战 -->
+                    <local:ShadowCard x:Name="CardSpecialChallenge" Style="{StaticResource OptionsCardStyle}" Margin="0,0,0,16" Visibility="Collapsed">
+                        <StackPanel>
+                            <TextBlock Text="？？？" Style="{StaticResource OptionsCardTitleStyle}"/>
+                            <Border Style="{StaticResource OptionsCardTitleRuleStyle}"/>
+
+                            <Grid Style="{StaticResource OptionsRowStyle}">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="特殊挑战" Style="{StaticResource OptionsRowLabelStyle}"
+                                           ToolTip="4 月 1 日启动时出现的特殊挑战，默认关闭。"/>
+                                <local:OptionToggle Grid.Column="1" x:Name="ChkSpecialChallenge"
+                                                    HorizontalAlignment="Right" VerticalAlignment="Center"
+                                                    Click="ChkSpecialChallenge_Click"/>
                             </Grid>
                         </StackPanel>
                     </local:ShadowCard>

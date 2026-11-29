@@ -121,7 +121,10 @@ namespace RandomDrawer
         private Action<AppMessages.PersonalizationFinished> _onPersonalizationFinished;
         private Action<AppMessages.UiOptionsChanged> _onUiOptionsChanged;
         private Action<AppMessages.CoverEditorFinished> _onCoverEditorFinished;
+        private Action<AppMessages.LolChanged> _onLolChanged;
 
+        private LolController _lolController;
+        private HintBubble _surrenderHint;
         private bool _subscribed = false;
         private bool _themeHooked;
 
@@ -158,6 +161,7 @@ namespace RandomDrawer
             _onPersonalizationFinished = OnPersonalizationFinished;
             _onUiOptionsChanged = OnUiOptionsChanged;
             _onCoverEditorFinished = OnCoverEditorFinished;
+            _onLolChanged = OnLolChanged;
 
             Loaded += MainPage_UC_Loaded;
             Unloaded += MainPage_UC_Unloaded;
@@ -400,7 +404,8 @@ namespace RandomDrawer
             foreach (var el in DrawButtonAnimationTargets())
             {
                 StopDrawButtonAnimation(el);
-                if (el.RenderTransform is TranslateTransform t) t.Y = 0;
+                var t = GetDrawButtonTranslate(el);
+                if (t != null) t.Y = 0;
                 el.Opacity = 1;
                 el.Visibility = visible ? Visibility.Visible : Visibility.Hidden;
             }
@@ -428,7 +433,8 @@ namespace RandomDrawer
                 {
                     StopDrawButtonAnimation(el);
                     // ★ 关键：把位移与透明度复位，避免上一次动画残留导致按钮错位。
-                    if (el.RenderTransform is TranslateTransform resetT) resetT.Y = 0;
+                    var resetT = GetDrawButtonTranslate(el);
+                    if (resetT != null) resetT.Y = 0;
                     el.Visibility = visible ? Visibility.Visible : Visibility.Hidden;
                     el.Opacity = 1;
                 }
@@ -455,7 +461,8 @@ namespace RandomDrawer
             try
             {
                 el.BeginAnimation(UIElement.OpacityProperty, null);
-                if (el.RenderTransform is TranslateTransform t)
+                var t = GetDrawButtonTranslate(el);
+                if (t != null)
                     t.BeginAnimation(TranslateTransform.YProperty, null);
             }
             catch { }
@@ -463,12 +470,7 @@ namespace RandomDrawer
 
         private static void AnimateSingleDrawButton(FrameworkElement el, bool visible)
         {
-            var t = el.RenderTransform as TranslateTransform;
-            if (t == null)
-            {
-                t = new TranslateTransform();
-                el.RenderTransform = t;
-            }
+            var t = GetDrawButtonTranslate(el);
 
             el.BeginAnimation(UIElement.OpacityProperty, null);
             t.BeginAnimation(TranslateTransform.YProperty, null);
@@ -526,6 +528,187 @@ namespace RandomDrawer
             }
         }
 
+        /// <summary>
+        /// 按钮的 RenderTransform 可能是旧的单个 TranslateTransform，也可能是
+        /// Scale + Translate 的 TransformGroup；统一取出位移，显隐动画和特殊挑战共用。
+        /// </summary>
+        private static TranslateTransform GetDrawButtonTranslate(FrameworkElement el)
+        {
+            if (el == null) return null;
+
+            if (el.RenderTransform is TransformGroup group)
+            {
+                foreach (Transform child in group.Children)
+                {
+                    if (child is TranslateTransform translate) return translate;
+                }
+
+                var created = new TranslateTransform();
+                group.Children.Add(created);
+                el.RenderTransformOrigin = new Point(0.5, 0.5);
+                return created;
+            }
+
+            if (el.RenderTransform is TranslateTransform single) return single;
+
+            var newGroup = new TransformGroup();
+            newGroup.Children.Add(new ScaleTransform(1.0, 1.0));
+            var newTranslate = new TranslateTransform();
+            newGroup.Children.Add(newTranslate);
+            el.RenderTransform = newGroup;
+            el.RenderTransformOrigin = new Point(0.5, 0.5);
+            return newTranslate;
+        }
+
+        private void OnLolChanged(AppMessages.LolChanged msg)
+        {
+            UpdateLolChallenge();
+        }
+
+        /// <summary>开关/完成状态变化时启停；只在主界面真正可见时启动，避免在选项页空跑。</summary>
+        private void UpdateLolChallenge()
+        {
+            try
+            {
+                if (LolChallenge.IsActive && IsVisible && IsLoaded) StartLolChallenge();
+                else StopLolChallenge();
+            }
+            catch (Exception ex)
+            {
+                RuntimeLog.Error(ex, "更新特殊挑战失败");
+            }
+        }
+
+        private void StartLolChallenge()
+        {
+            if (_lolController != null) return;
+            if (BtnDraw1 == null || BtnDrawMulti == null || BtnChallengeSurrender == null) return;
+
+            if (!_drawButtonsVisible) SetDrawButtonsVisibleInstant(true);
+            BtnChallengeSurrender.Visibility = Visibility.Visible;
+            BtnChallengeSurrender.SetResourceReference(Control.BackgroundProperty, "Bg_FFFFFF");
+            _surrenderHint ??= new HintBubble(BtnChallengeSurrender, "认输");
+
+            _lolController = new LolController(this, BtnDraw1, BtnDrawMulti);
+            _lolController.Start();
+        }
+
+        private void StopLolChallenge()
+        {
+            if (_lolController != null)
+            {
+                try { _lolController.Stop(); } catch { }
+                try { _lolController.Dispose(); } catch { }
+                _lolController = null;
+            }
+
+            if (BtnChallengeSurrender != null)
+            {
+                BtnChallengeSurrender.Visibility = Visibility.Collapsed;
+                BtnChallengeSurrender.SetResourceReference(Control.BackgroundProperty, "Bg_FFFFFF");
+                try { _surrenderHint?.Hide(); } catch { }
+            }
+        }
+
+        /// <summary>点中逃跑按钮：记为挑战成功，本次运行不再触发，然后继续正常抽取。</summary>
+        private bool TryCompleteLolChallenge()
+        {
+            if (!LolChallenge.IsActive) return false;
+            LolChallenge.CompleteThisRun();
+            StopLolChallenge();
+            MessageBus.Publish(new AppMessages.LolChanged());
+
+            var win = Window.GetWindow(this);
+            if (win != null) ToastNotification.ShowSuccess(win, "挑战成功。", 2600);
+            return true;
+        }
+
+        private void BtnChallengeSurrender_Click(object sender, RoutedEventArgs e)
+        {
+            if (!LolChallenge.IsActive) return;
+
+            LolChallenge.CompleteThisRun();
+            StopLolChallenge();
+            MessageBus.Publish(new AppMessages.LolChanged());
+
+            var win = Window.GetWindow(this);
+            if (win != null) ToastNotification.ShowWarning(win, LolChallenge.SurrenderText, 2400);
+        }
+
+        private void BtnChallengeSurrender_MouseEnter(object sender, MouseEventArgs e)
+        {
+            SetSurrenderHover(true);
+            try
+            {
+                _surrenderHint ??= new HintBubble(BtnChallengeSurrender, "认输");
+                // 与选项页「？」说明气泡一致：先显示在按钮底部中点，鼠标移动后跟随光标
+                _surrenderHint.Show(new Point(BtnChallengeSurrender.ActualWidth / 2,
+                    BtnChallengeSurrender.ActualHeight));
+            }
+            catch { }
+        }
+
+        private void BtnChallengeSurrender_MouseMove(object sender, MouseEventArgs e)
+        {
+            try
+            {
+                _surrenderHint ??= new HintBubble(BtnChallengeSurrender, "认输");
+                _surrenderHint.Show(e.GetPosition(BtnChallengeSurrender));
+            }
+            catch { }
+        }
+
+        private void BtnChallengeSurrender_MouseLeave(object sender, MouseEventArgs e)
+        {
+            SetSurrenderHover(false);
+            try { _surrenderHint?.Hide(); } catch { }
+        }
+
+        /// <summary>
+        /// 3.78.0-Snapshot-3：图标始终是白色填充 + 黑色轮廓的小白旗，
+        /// 悬浮只让背景颜色做 200ms 平滑过渡，不再切换图标。
+        /// </summary>
+        private void SetSurrenderHover(bool hover)
+        {
+            AnimateSurrenderBackground(hover);
+        }
+
+        private void AnimateSurrenderBackground(bool hover)
+        {
+            if (BtnChallengeSurrender == null) return;
+            try
+            {
+                Color from = (BtnChallengeSurrender.Background as SolidColorBrush)?.Color
+                             ?? ((SolidColorBrush)ThemeManager.GetBrush("Bg_FFFFFF")).Color;
+                Color to = ((SolidColorBrush)ThemeManager.GetBrush(
+                    hover ? "Ui.AccentFill" : "Bg_FFFFFF")).Color;
+
+                var brush = new SolidColorBrush(from);
+                BtnChallengeSurrender.Background = brush;
+
+                var anim = new ColorAnimation(from, to, TimeSpan.FromMilliseconds(200))
+                {
+                    EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+                };
+                anim.Completed += (s, e) =>
+                {
+                    try
+                    {
+                        // 动画结束后回到动态资源，主题切换时颜色仍能跟随
+                        if (hover == BtnChallengeSurrender.IsMouseOver)
+                        {
+                            BtnChallengeSurrender.SetResourceReference(
+                                Control.BackgroundProperty,
+                                hover ? "Ui.AccentFill" : "Bg_FFFFFF");
+                        }
+                    }
+                    catch { }
+                };
+                brush.BeginAnimation(SolidColorBrush.ColorProperty, anim);
+            }
+            catch { }
+        }
+
         private void Subscribe()
         {
             {
@@ -537,6 +720,7 @@ namespace RandomDrawer
             MessageBus.Subscribe(_onPersonalizationFinished);
             MessageBus.Subscribe(_onUiOptionsChanged);
             MessageBus.Subscribe(_onCoverEditorFinished);
+            MessageBus.Subscribe(_onLolChanged);
             MessageBus.Subscribe<AppMessages.PoolAudioSettingsChanged>(OnPoolAudioSettingsChanged);        }
 
         private void Unsubscribe()
@@ -549,6 +733,7 @@ namespace RandomDrawer
             // 这里如果退订，缩略图改了样式回到主页也不刷新（表现为「保存后卡片没同步」）。
             MessageBus.Unsubscribe(_onPersonalizationFinished);
             MessageBus.Unsubscribe(_onUiOptionsChanged);
+            MessageBus.Unsubscribe(_onLolChanged);
             MessageBus.Unsubscribe<AppMessages.PoolAudioSettingsChanged>(OnPoolAudioSettingsChanged);
 
             // ★ 关键：从主界面进入封面编辑页时，MainPage 会先从 PageHost 移除并触发 Unloaded；
@@ -565,6 +750,7 @@ namespace RandomDrawer
             HookStatsWindow();   // 3.65：固定「抽取详情」面板后，点别处要能关掉
 
             StartPoolWatcher();
+            UpdateLolChallenge();
 
             var hostWindow = Window.GetWindow(this);
             if (hostWindow != null && _reportRowHooked == false)
@@ -620,6 +806,7 @@ namespace RandomDrawer
             _initialized = true;
 
             App.LoadSettings();
+            UpdateLolChallenge();
 
             // 3.64：先按「主页布局」摆好底部（简洁 / 详细）
             ApplyLayoutMode();
@@ -673,6 +860,7 @@ namespace RandomDrawer
 
         private void MainPage_UC_Unloaded(object sender, RoutedEventArgs e)
         {
+            StopLolChallenge();
             Unsubscribe();
             UnhookThemeChanged();
             UnhookStatsWindow();
@@ -953,6 +1141,7 @@ namespace RandomDrawer
             Dispatcher.BeginInvoke(new Action(() =>
             {
                 if (!_initialized) return;
+                UpdateLolChallenge();
                 RefreshPoolsKeepingSelection(forceRebuild: false);
                 RefreshPoolContextMenus();
 
@@ -5272,6 +5461,7 @@ namespace RandomDrawer
 
         private void BtnDraw1_Click(object sender, RoutedEventArgs e)
         {
+            TryCompleteLolChallenge();
             if (_currentPoolIndex < 0 || _currentPoolIndex >= _allPools.Count) return;
             var pool = _allPools[_currentPoolIndex];
             if (pool.Items.Count == 0) return;
@@ -5291,6 +5481,7 @@ namespace RandomDrawer
 
         private async void BtnDrawMulti_Click(object sender, RoutedEventArgs e)
         {
+            TryCompleteLolChallenge();
             var win = Window.GetWindow(this) as MainWindow;
             if (win == null) return;
 

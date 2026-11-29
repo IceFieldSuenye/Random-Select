@@ -112,6 +112,7 @@ namespace RandomDrawer
             MessageBus.Subscribe<AppMessages.PoolAudioSettingsChanged>(OnPoolAudioSettingsChanged);
             MessageBus.Subscribe<AppMessages.PoolListChanged>(OnPoolListChangedForTitle);
             MessageBus.Subscribe<AppMessages.UiOptionsChanged>(OnUiOptionsChangedForTitle);
+            MessageBus.Subscribe<AppMessages.LolChanged>(OnLolChangedForTitle);
 
             _musicPlayer.MediaEnded += MusicPlayer_MediaEnded;
             _musicPlayer.MediaFailed += MusicPlayer_MediaFailed;
@@ -283,6 +284,24 @@ namespace RandomDrawer
             {
                 try { AdaptDrawCountPanelToWindow(); } catch { }
             }), DispatcherPriority.Loaded);
+
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                try { ShowLolLaunchNotice(); } catch { }
+            }), DispatcherPriority.Loaded);
+        }
+
+        /// <summary>4 月 1 日 / --fool 启动时弹一次可点气泡；点它跳到选项页对应卡片。</summary>
+        private void ShowLolLaunchNotice()
+        {
+            if (App.IsSmokeTest) return;
+            if (!LolChallenge.TryTakeLaunchNotice()) return;
+
+            ToastNotification.ShowInfo(this, LolChallenge.NoticeText, 10000, () =>
+            {
+                LolChallenge.RequestOpenOptionsCard();
+                Navigate("Options", force: true);
+            });
         }
 
         private void MainWindow_Closed(object sender, EventArgs e)
@@ -1556,8 +1575,9 @@ namespace RandomDrawer
             bool isMainPage = string.Equals(_currentPageKey, "Main", StringComparison.Ordinal);
             string pageTitle = GetPageTitle(_currentPageKey);
             string poolName = isMainPage ? (App.LastSelectedPoolName ?? "") : "";
+            string defaultTitle = LolChallenge.IsActive ? LolChallenge.Title : null;
             return WindowTitleFormatter.Format(format, WindowTitleFormatter.GetAppVersionText(),
-                pageTitle, poolName, isMainPage, DateTime.Now);
+                pageTitle, poolName, isMainPage, DateTime.Now, defaultTitle);
         }
 
         /// <summary>模板里含 {time} 时每秒刷新一次标题（不含就停掉计时器）。</summary>
@@ -1591,6 +1611,11 @@ namespace RandomDrawer
         }
 
         private void OnCurrentPoolChangedForTitle(AppMessages.CurrentPoolChanged msg)
+        {
+            UpdateWindowTitle();
+        }
+
+        private void OnLolChangedForTitle(AppMessages.LolChanged msg)
         {
             UpdateWindowTitle();
         }

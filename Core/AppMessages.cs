@@ -85,6 +85,9 @@ namespace RandomDrawer.Messaging
         public sealed class HistorySettingsChanged { }
         public sealed class UiOptionsChanged { }
 
+        /// <summary>特殊挑战的开关或完成状态变了：主界面启停、标题刷新、选项页同步。</summary>
+        public sealed class LolChanged { }
+
         /// <summary>
         /// 当前卡池封面视频是否有声音（true = 正在播放带声音的封面视频）。
         /// 主界面在视频出画面（MediaOpened）后发布，用于临时静音 / 恢复背景音乐。

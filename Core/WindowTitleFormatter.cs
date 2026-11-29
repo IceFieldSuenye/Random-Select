@@ -35,9 +35,10 @@ namespace RandomDrawer
         /// 展开模板。参数都能显式传入，方便测试固定时间与时区无关的断言。
         /// </summary>
         public static string Format(string format, string version, string pageTitle,
-            string poolName, bool isMainPage, DateTime now)
+            string poolName, bool isMainPage, DateTime now, string defaultTitle = null)
         {
-            if (string.IsNullOrWhiteSpace(format)) return DefaultTitle;
+            string fallback = string.IsNullOrWhiteSpace(defaultTitle) ? DefaultTitle : defaultTitle;
+            if (string.IsNullOrWhiteSpace(format)) return fallback;
 
             string result = TokenRegex.Replace(format, match =>
             {
@@ -54,7 +55,7 @@ namespace RandomDrawer
 
             // 标题栏只显示一行：把换行折成空格，并去掉首尾空白
             result = result.Replace("\r", " ").Replace("\n", " ").Trim();
-            return string.IsNullOrEmpty(result) ? DefaultTitle : result;
+            return string.IsNullOrEmpty(result) ? fallback : result;
         }
 
         /// <summary>模板里是否含 {time}（只有含它才需要每秒刷新标题）。</summary>

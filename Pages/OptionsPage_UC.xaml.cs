@@ -94,6 +94,8 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 
 	private Action<AppMessages.UiOptionsChanged> _onUiOptionsChanged;
 
+	private Action<AppMessages.LolChanged> _onLolChanged;
+
 	private DispatcherTimer _poolWatchTimer;
 
 	private string _lastPoolSignature = "";
@@ -120,9 +122,11 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		_onPageActivated = OnPageActivated;
 		_onPoolListChanged = OnPoolListChanged;
 		_onUiOptionsChanged = OnUiOptionsChanged;
+		_onLolChanged = OnLolChanged;
 		MessageBus.Subscribe(_onPageActivated);
 		MessageBus.Subscribe(_onPoolListChanged);
 		MessageBus.Subscribe(_onUiOptionsChanged);
+		MessageBus.Subscribe(_onLolChanged);
 		Loaded += OptionsPage_UC_Loaded;
 		Unloaded += OptionsPage_UC_Unloaded;
 		// 3.77.0-snapshot-21：主题切换后帮助正文要立刻换成新主题的字色
@@ -296,6 +300,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 				RefreshMusicList();
 				_isLoading = isLoading;
 				ComboPools_SelectionChanged(null, null);
+				TryOpenSpecialChallengeCard();
 			}
 		}));
 	}
@@ -320,6 +325,67 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 				RefreshHideOptionsUI();
 			}
 		}));
+	}
+
+	private void OnLolChanged(AppMessages.LolChanged msg)
+	{
+		Dispatcher.Invoke((Action)(() =>
+		{
+			if (_initialized) RefreshSpecialChallengeUI();
+		}));
+	}
+
+	/// <summary>「？？？」卡片只在 4 月 1 日 / --fool 启动时出现，开关跟着当前运行状态走。</summary>
+	private void RefreshSpecialChallengeUI()
+	{
+		if (CardSpecialChallenge == null) return;
+		CardSpecialChallenge.Visibility = LolChallenge.IsAvailable ? Visibility.Visible : Visibility.Collapsed;
+		if (ChkSpecialChallenge == null) return;
+
+		bool isLoading = _isLoading;
+		_isLoading = true;
+		try
+		{
+			ChkSpecialChallenge.IsChecked = LolChallenge.Enabled;
+		}
+		finally
+		{
+			_isLoading = isLoading;
+		}
+	}
+
+	private void ChkSpecialChallenge_Click(object sender, RoutedEventArgs e)
+	{
+		if (_isLoading) return;
+
+		bool enabled = ChkSpecialChallenge.IsChecked == true;
+		App.SpecialChallenge = enabled;
+		LolChallenge.SetEnabled(enabled);
+		App.SaveSettings();
+		MessageBus.Publish(new AppMessages.LolChanged());
+	}
+
+	/// <summary>顶部气泡点击后：切到系统页，把「？？？」卡片滚进视野并短暂闪一下。</summary>
+	private void TryOpenSpecialChallengeCard()
+	{
+		if (!LolChallenge.ConsumeOpenOptionsCardRequest()) return;
+		if (CardSpecialChallenge == null || CardSpecialChallenge.Visibility != Visibility.Visible) return;
+
+		if (NavSystem != null && NavSystem.IsChecked != true) NavSystem.IsChecked = true;
+
+		Dispatcher.BeginInvoke(new Action(() =>
+		{
+			try
+			{
+				CardSpecialChallenge.BringIntoView();
+				var anim = new DoubleAnimationUsingKeyFrames();
+				anim.KeyFrames.Add(new LinearDoubleKeyFrame(1.0, KeyTime.FromTimeSpan(TimeSpan.Zero)));
+				anim.KeyFrames.Add(new LinearDoubleKeyFrame(0.55, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(180))));
+				anim.KeyFrames.Add(new LinearDoubleKeyFrame(1.0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(460))));
+				CardSpecialChallenge.BeginAnimation(UIElement.OpacityProperty, anim);
+			}
+			catch { }
+		}), DispatcherPriority.Loaded);
 	}
 
 	private void LoadAppVersion()
@@ -1769,6 +1835,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		UpdateHistoryButtonUI();
 		UpdateAnimationButtonUI();
 		RefreshHideOptionsUI();
+		RefreshSpecialChallengeUI();
 		UpdateThemeUI();
 		UpdateContextMenuStyleUI();
 		UpdateMainPageLayoutUI();

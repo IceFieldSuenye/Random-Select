@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
@@ -55,7 +56,17 @@ namespace RandomDrawer
             Show(owner, message, "\uE711", Color.FromRgb(0xE0, 0x6C, 0x2B), durationMs);
         }
 
-        private static void Show(Window owner, string message, string iconGlyph, Color iconColor, double durationMs)
+        /// <summary>
+        /// 顶部信息气泡（蓝色问号）。传了 onClick 时卡片可点，点击后先回调，再立即收起。
+        /// </summary>
+        public static void ShowInfo(Window owner, string message, double durationMs = 2400, Action onClick = null)
+        {
+            Color accent = ((SolidColorBrush)ThemeManager.GetBrush("Fg_0078D4")).Color;
+            Show(owner, message, "\uE897", accent, durationMs, onClick);
+        }
+
+        private static void Show(Window owner, string message, string iconGlyph, Color iconColor, double durationMs,
+            Action onClick = null)
         {
             try
             {
@@ -131,19 +142,29 @@ namespace RandomDrawer
 
                 // ★ 用 Canvas 当宿主：Canvas 的 DesiredSize 恒为 0，不会撑大窗口根 Grid 的行，
                 //   否则气泡挂到第 0 行（顶栏那行是 Auto）时会把整页往下挤一下，看起来像界面抖了一下。
-                var host = new Canvas { IsHitTestVisible = false };
+                var host = new Canvas { IsHitTestVisible = onClick != null };
                 Panel.SetZIndex(host, LayerZIndex);
 
                 // 覆盖整个窗口的透明图层：由窗口负责裁剪，气泡不会跑到窗口外面
                 var layer = new Grid
                 {
                     ClipToBounds = true,
-                    IsHitTestVisible = false,
+                    IsHitTestVisible = onClick != null,
                     Width = Math.Max(1, root.ActualWidth > 0 ? root.ActualWidth : owner.ActualWidth),
                     Height = Math.Max(1, root.ActualHeight > 0 ? root.ActualHeight : owner.ActualHeight)
                 };
                 layer.Children.Add(card);
                 host.Children.Add(layer);
+
+                if (onClick != null)
+                {
+                    card.Cursor = Cursors.Hand;
+                    card.MouseLeftButtonUp += (s, e) =>
+                    {
+                        try { onClick(); } catch { }
+                        RemoveLayer(owner);
+                    };
+                }
 
                 root.Children.Add(host);
 
