@@ -255,8 +255,8 @@ namespace RandomDrawer
 
             // ---------- 列宽（按内容测量，表头与数据共用） ----------
             string objectHeader = items.FirstOrDefault()?.ObjectHeader;
-            if (string.IsNullOrWhiteSpace(objectHeader)) objectHeader = "抽取对象";
-            var titleCells = new List<string> { "序号", objectHeader };
+        if (string.IsNullOrWhiteSpace(objectHeader)) objectHeader = LocalizationService.Get("Common.ObjectHeader");
+        var titleCells = new List<string> { LocalizationService.Get("Common.SequenceNo"), objectHeader };
             titleCells.AddRange(headers);
             int colCount = titleCells.Count;
             var widths = new double[colCount];

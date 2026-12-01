@@ -30,14 +30,14 @@ namespace RandomDrawer
         /// <summary>去掉 Windows 文件夹名里的非法字符。</summary>
         public static string SanitizeFolderName(string name)
         {
-            if (string.IsNullOrWhiteSpace(name)) return "卡池";
+            if (string.IsNullOrWhiteSpace(name)) return LocalizationService.Get("PoolTransfer.DefaultPoolName");
             var sb = new StringBuilder();
             var invalid = Path.GetInvalidFileNameChars();
             foreach (char c in name.Trim())
                 sb.Append(invalid.Contains(c) ? '_' : c);
 
             string result = sb.ToString().Trim().TrimEnd('.');
-            if (string.IsNullOrEmpty(result)) result = "卡池";
+            if (string.IsNullOrEmpty(result)) result = LocalizationService.Get("PoolTransfer.DefaultPoolName");
             if (result.Length > 80) result = result.Substring(0, 80).Trim();
             return result;
         }
@@ -133,7 +133,7 @@ namespace RandomDrawer
             }
             catch (Exception ex)
             {
-                result.Errors.Add($"无法创建压缩包：{ex.Message}");
+                result.Errors.Add(LocalizationService.Format("PoolTransfer.CreateArchiveFailedFormat", ex.Message));
                 return result;
             }
 
@@ -154,7 +154,7 @@ namespace RandomDrawer
                     {
                         if (!IsPoolFolder(pool.Dir))
                         {
-                            result.Errors.Add($"{pool.Name}：不是有效的卡池文件夹，已跳过");
+                result.Errors.Add(LocalizationService.Format("PoolTransfer.InvalidPoolFolderFormat", pool.Name));
                             continue;
                         }
 
@@ -204,7 +204,7 @@ namespace RandomDrawer
                             string plain = PoolArchive.ReadDataTxtFromArchive(pool.Dir);
                             if (string.IsNullOrEmpty(plain))
                             {
-                                result.Errors.Add($"{pool.Name}：无法解密名单，已跳过");
+                result.Errors.Add(LocalizationService.Format("PoolTransfer.DecryptFailedFormat", pool.Name));
                                 continue;
                             }
 
@@ -234,7 +234,7 @@ namespace RandomDrawer
             }
             catch (Exception ex)
             {
-                result.Errors.Add($"导出失败：{ex.Message}");
+            result.Errors.Add(LocalizationService.Format("PoolTransfer.ExportFailedFormat", ex.Message));
             }
             finally
             {
@@ -292,7 +292,7 @@ namespace RandomDrawer
 
                 if (!hasAnyFile)
                 {
-                    error = "压缩包是空的";
+                error = LocalizationService.Get("PoolTransfer.EmptyArchive");
                     return items;
                 }
 
@@ -317,7 +317,7 @@ namespace RandomDrawer
                     if (dataEntry == null)
                     {
                         item.IsValid = false;
-                        item.Reason = "缺少卡池数据文件（data.txt / data.zip / data.lock）";
+                    item.Reason = LocalizationService.Get("PoolTransfer.MissingDataFileFormat");
                     }
                     else
                     {
@@ -378,7 +378,7 @@ namespace RandomDrawer
             }
             catch (Exception ex)
             {
-                result.Failed.Add($"无法创建目标目录：{ex.Message}");
+                result.Failed.Add(LocalizationService.Format("PoolTransfer.CreateTargetDirFailedFormat", ex.Message));
                 return result;
             }
 
@@ -419,7 +419,7 @@ namespace RandomDrawer
                             if (!targetPath.StartsWith(rootPath + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
                                 && !string.Equals(targetPath, rootPath, StringComparison.OrdinalIgnoreCase))
                             {
-                                throw new InvalidDataException($"压缩包内包含非法路径：{rel}");
+            throw new InvalidDataException(LocalizationService.Format("PoolTransfer.IllegalPathFormat", rel));
                             }
 
                             string dir = Path.GetDirectoryName(targetPath);
@@ -431,7 +431,7 @@ namespace RandomDrawer
                     }
 
                     if (!IsPoolFolder(destDir))
-                        throw new InvalidDataException("解压后没有找到卡池数据文件");
+            throw new InvalidDataException(LocalizationService.Get("PoolTransfer.NoDataFileAfterExtract"));
 
                     result.Imported++;
                     result.ImportedDirs.Add(destDir);

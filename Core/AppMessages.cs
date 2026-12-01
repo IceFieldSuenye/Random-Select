@@ -309,7 +309,7 @@ namespace RandomDrawer.Messaging
     {
         public int Index { get; set; }
         public string ObjectName { get; set; } = "";
-        public string ObjectHeader { get; set; } = "抽取对象";
+        public string ObjectHeader { get; set; } = LocalizationService.Get("Common.ObjectHeader");
         public string ColorHex { get; set; } = "";
         public List<string> OtherFields { get; set; } = new List<string>();
         public List<string> OtherHeaders { get; set; } = new List<string>();

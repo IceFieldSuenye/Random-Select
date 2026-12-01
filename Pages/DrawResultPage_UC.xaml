@@ -103,8 +103,8 @@
                     Margin="0,0,0,18"
                     Visibility="Collapsed">
             <Button Name="BtnPrevPage" Style="{StaticResource PagerArrowButtonStyle}"
-                    Click="PrevPage_Click" ToolTip="上一页"
-                    AutomationProperties.Name="上一页">
+                    Click="PrevPage_Click" ToolTip="{DynamicResource DrawResult.Prev}"
+                    AutomationProperties.Name="{DynamicResource DrawResult.Prev}">
                 <TextBlock Text="&#xE72B;"
                            FontFamily="{StaticResource AppIconFont}"
                            FontSize="16"/>
@@ -112,7 +112,7 @@
 
             <!-- 3.77.0-snapshot-19：页码改成可直接输入的文本框，回车跳转；snapshot-20：宽度随页数自适应 -->
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0">
-                <TextBlock Text="第" FontSize="13"
+                <TextBlock Text="{DynamicResource DrawResult.PagePrefix}" FontSize="13"
                            Foreground="{DynamicResource Fg_6B7280}"
                            VerticalAlignment="Center"/>
                 <TextBox x:Name="TxtPageInput"
@@ -126,14 +126,14 @@
                          KeyDown="TxtPageInput_KeyDown"
                          GotFocus="TxtPageInput_GotFocus"
                          LostFocus="TxtPageInput_LostFocus"/>
-                <TextBlock x:Name="TxtPageTotal" Text="页 / 共 1 页" FontSize="13"
+                <TextBlock x:Name="TxtPageTotal" Text="{DynamicResource DrawResult.PageTotalInitial}" FontSize="13"
                            Foreground="{DynamicResource Fg_6B7280}"
                            VerticalAlignment="Center"/>
             </StackPanel>
 
             <Button Name="BtnNextPage" Style="{StaticResource PagerArrowButtonStyle}"
-                    Click="NextPage_Click" ToolTip="下一页"
-                    AutomationProperties.Name="下一页">
+                    Click="NextPage_Click" ToolTip="{DynamicResource DrawResult.Next}"
+                    AutomationProperties.Name="{DynamicResource DrawResult.Next}">
                 <TextBlock Text="&#xE72A;"
                            FontFamily="{StaticResource AppIconFont}"
                            FontSize="16"/>
@@ -143,19 +143,19 @@
         <StackPanel x:Name="ButtonBar" Orientation="Horizontal"
                     HorizontalAlignment="Right" VerticalAlignment="Bottom"
                     Margin="0,0,30,20">
-            <Button Name="BtnContinueDraw" Width="120" Height="36" Margin="0,0,10,0"
-                    Click="BtnContinueDraw_Click">
+            <Button Name="BtnContinueDraw" MinWidth="120" Height="36" Margin="0,0,10,0"
+                    Click="BtnContinueDraw_Click" MaxWidth="180" Padding="12,0">
                 <StackPanel Orientation="Horizontal">
                     <TextBlock Text="&#xE72A;" FontFamily="{StaticResource AppIconFont}"
                                FontSize="14" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                    <TextBlock Text="继续抽取" VerticalAlignment="Center"/>
+                    <TextBlock Text="{DynamicResource DrawCommon.ContinueDraw}" VerticalAlignment="Center"/>
                 </StackPanel>
             </Button>
-            <Button Name="BtnOk" Width="100" Height="36" Click="BtnOk_Click" IsDefault="True">
+            <Button Name="BtnOk" MinWidth="100" Height="36" Click="BtnOk_Click" IsDefault="True" MaxWidth="160" Padding="12,0">
                 <StackPanel Orientation="Horizontal">
                     <TextBlock Text="&#xE73E;" FontFamily="{StaticResource AppIconFont}"
                                FontSize="14" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                    <TextBlock Text="确定" VerticalAlignment="Center"/>
+                    <TextBlock Text="{DynamicResource DrawCommon.Confirm}" VerticalAlignment="Center"/>
                 </StackPanel>
             </Button>
         </StackPanel>
@@ -168,7 +168,7 @@
                 <Viewbox Width="72" Height="72" HorizontalAlignment="Center">
                     <local:BusySpinner x:Name="RenderSpinner"/>
                 </Viewbox>
-                <TextBlock Text="正在生成抽取结果…" FontSize="15" Margin="0,14,0,0"
+                <TextBlock Text="{DynamicResource DrawResult.Generating}" FontSize="15" Margin="0,14,0,0"
                            HorizontalAlignment="Center"
                            Foreground="{DynamicResource Fg_333333}"/>
                 <ProgressBar x:Name="RenderProgressBar" Width="240" Margin="0,16,0,0"

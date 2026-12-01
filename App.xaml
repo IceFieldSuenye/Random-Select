@@ -379,7 +379,7 @@
                                 CornerRadius="6"
                                 SnapsToDevicePixels="True">
                             <Grid>
-                                <TextBlock x:Name="Placeholder" Text="点击选择"
+                                <TextBlock x:Name="Placeholder" Text="{DynamicResource Common.ClickToSelect}"
                                            Margin="10,0,30,0" VerticalAlignment="Center"
                                            Foreground="{DynamicResource Fg_888888}"
                                            Visibility="Collapsed"
@@ -483,7 +483,7 @@
                                     <TextBlock Text="&#xE8B0;" FontFamily="{StaticResource AppIconFont}"
                                                FontSize="13" VerticalAlignment="Center" Margin="0,0,6,0"
                                                Foreground="{DynamicResource Fg_888888}"/>
-                                    <TextBlock Text="点击选择" VerticalAlignment="Center"
+                                    <TextBlock Text="{DynamicResource Common.ClickToSelect}" VerticalAlignment="Center"
                                                Foreground="{DynamicResource Fg_888888}"/>
                                 </StackPanel>
                                 <ContentPresenter x:Name="ContentSite"

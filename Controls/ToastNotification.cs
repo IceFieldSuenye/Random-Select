@@ -74,8 +74,9 @@ namespace RandomDrawer
                 if (owner.Content is not Panel root) return;   // 没有可叠的根容器就不显示
 
                 message = (message ?? "").Trim();
-                if (message.Length > 0 && !message.EndsWith("。"))
-                    message += "。";
+                string period = LocalizationService.Get("Common.SentenceEnd");
+                if (message.Length > 0 && !message.EndsWith(period, StringComparison.Ordinal))
+                    message += period;
 
                 // 同一窗口只保留一条：新的来了先把旧的收掉，避免叠在一起
                 RemoveLayer(owner);
@@ -127,18 +128,35 @@ namespace RandomDrawer
                     // ★ 常态边界框：跟随主题的卡片描边（深色下是深灰，不会出现刺眼白边）
                     BorderBrush = ThemeManager.GetBrush("Ui.CardBorder"),
                     BorderThickness = new Thickness(1),
-                    CornerRadius = new CornerRadius(18),
+                    CornerRadius = new CornerRadius(22),
                     Padding = new Thickness(16, 10, 20, 10),
-                    Child = row,
+                    Child = row
+                };
+
+                // ★ 3.79.0-Snapshot-10：外层只负责「胶囊底 + 投影」，内层负责边框与文字；
+                //   阴影不作用到文字上（与项目里 ShadowCard 同一思路），左右两端由圆角取高度一半做成半圆。
+                var shadowHost = new Border
+                {
+                    Background = ThemeManager.GetBrush("Bg_FFFFFF"),
+                    CornerRadius = new CornerRadius(22),
+                    Child = card,
                     HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Top,
-                    Margin = new Thickness(0, TopGap, 0, 0)
+                    Margin = new Thickness(0, TopGap, 0, 0),
+                    Effect = new System.Windows.Media.Effects.DropShadowEffect
+                    {
+                        BlurRadius = 18,
+                        ShadowDepth = 4,
+                        Direction = 270,
+                        Opacity = 0.18,
+                        Color = System.Windows.Media.Colors.Black
+                    }
                 };
 
                 // 先放到「屏幕外」再挂进窗口：否则第一帧会在顶部闪一下
                 var move = new TranslateTransform(0, -200);
-                card.RenderTransform = move;
-                card.Opacity = 0;
+                shadowHost.RenderTransform = move;
+                shadowHost.Opacity = 0;
 
                 // ★ 用 Canvas 当宿主：Canvas 的 DesiredSize 恒为 0，不会撑大窗口根 Grid 的行，
                 //   否则气泡挂到第 0 行（顶栏那行是 Auto）时会把整页往下挤一下，看起来像界面抖了一下。
@@ -153,13 +171,13 @@ namespace RandomDrawer
                     Width = Math.Max(1, root.ActualWidth > 0 ? root.ActualWidth : owner.ActualWidth),
                     Height = Math.Max(1, root.ActualHeight > 0 ? root.ActualHeight : owner.ActualHeight)
                 };
-                layer.Children.Add(card);
+                layer.Children.Add(shadowHost);
                 host.Children.Add(layer);
 
                 if (onClick != null)
                 {
-                    card.Cursor = Cursors.Hand;
-                    card.MouseLeftButtonUp += (s, e) =>
+                    shadowHost.Cursor = Cursors.Hand;
+                    shadowHost.MouseLeftButtonUp += (s, e) =>
                     {
                         try { onClick(); } catch { }
                         RemoveLayer(owner);
@@ -194,12 +212,15 @@ namespace RandomDrawer
                             return;
                         }
 
-                        double height = card.ActualHeight > 0 ? card.ActualHeight : card.DesiredSize.Height;
+                        double height = shadowHost.ActualHeight > 0 ? shadowHost.ActualHeight : shadowHost.DesiredSize.Height;
                         if (height <= 0) height = 44;
+                        // 两端半圆：圆角取实际高度一半（单行时为 22，多行时也保持胶囊端）
+                        double radius = Math.Max(14, (card.ActualHeight > 0 ? card.ActualHeight : height) / 2);
+                        shadowHost.CornerRadius = new CornerRadius(radius);
+                        card.CornerRadius = new CornerRadius(radius);
 
                         double hiddenY = -(height + TopGap + HiddenExtra);
                         move.Y = hiddenY;
-                        card.Opacity = 0;
 
                         var easeOut = new QuadraticEase { EasingMode = EasingMode.EaseOut };
                         move.BeginAnimation(TranslateTransform.YProperty,
@@ -207,7 +228,7 @@ namespace RandomDrawer
                             {
                                 EasingFunction = easeOut
                             });
-                        card.BeginAnimation(UIElement.OpacityProperty,
+                        shadowHost.BeginAnimation(UIElement.OpacityProperty,
                             new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(200))
                             {
                                 EasingFunction = easeOut
@@ -243,7 +264,7 @@ namespace RandomDrawer
                             };
 
                             move.BeginAnimation(TranslateTransform.YProperty, slideUp);
-                            card.BeginAnimation(UIElement.OpacityProperty, fadeOut);
+                            shadowHost.BeginAnimation(UIElement.OpacityProperty, fadeOut);
                         };
 
                         timer.Start();
@@ -269,7 +290,7 @@ namespace RandomDrawer
                 }
                 _activeGen.Remove(owner);
 
-                if (!_activeLayers.TryGetValue(owner, out var layer)) return;
+                if (!_activeLayers.TryGetValue(owner, out var hostElement)) return;
 
                 _activeLayers.Remove(owner);
 
@@ -279,10 +300,10 @@ namespace RandomDrawer
                     try { handler.Item1.SizeChanged -= handler.Item2; } catch { }
                 }
 
-                if (owner.Content is Panel root && layer.Parent == root)
-                    root.Children.Remove(layer);
-                else if (layer.Parent is Panel parent)
-                    parent.Children.Remove(layer);
+                if (owner.Content is Panel root && hostElement.Parent == root)
+                    root.Children.Remove(hostElement);
+                else if (hostElement.Parent is Panel parent)
+                    parent.Children.Remove(hostElement);
             }
             catch { }
         }

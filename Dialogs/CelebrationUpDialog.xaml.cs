@@ -46,7 +46,7 @@ namespace RandomDrawer
             _initialMainUp = _mainUp;
             _initialSubUps = new List<string>(_subUps);
 
-            TxtHint.Text = $"主UP只能选择 1 名学生；次UP可选 0 ~ {MaxSub} 名学生。主UP与次UP不能重复选择。";
+            TxtHint.Text = LocalizationService.Format("Celebration.HintFormat", MaxSub);
 
             RefreshLists();
             _initialized = true;
@@ -99,8 +99,8 @@ namespace RandomDrawer
             if (TxtMainUpHeader == null || TxtSubUpHeader == null) return;
 
             int mainCount = string.IsNullOrEmpty(_mainUp) ? 0 : 1;
-            TxtMainUpHeader.Text = $"主UP（必选 1 个，已选 {mainCount} / 1）";
-            TxtSubUpHeader.Text = $"次UP（可选 0 ~ {MaxSub} 个，已选 {_subUps.Count} 名）";
+            TxtMainUpHeader.Text = LocalizationService.Format("Celebration.MainUpCountFormat", mainCount);
+            TxtSubUpHeader.Text = LocalizationService.Format("Celebration.SubUpCountFormat", MaxSub, _subUps.Count);
         }
 
         private void ListMainUp_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -125,8 +125,8 @@ namespace RandomDrawer
                 var last = ListSubUp.SelectedItems.Cast<string>().LastOrDefault();
                 if (last != null) ListSubUp.SelectedItems.Remove(last);
 
-                CustomMessageBox.Show(Window.GetWindow(this), $"次UP最多选择 {MaxSub} 名学生。",
-                    "提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+                CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Format("Celebration.MaxSubFormat", MaxSub),
+                    LocalizationService.Get("Dialogs.Common.Title.Info"), MessageBoxButton.OK, MessageBoxImage.Warning);
             }
 
             _subUps.Clear();
@@ -153,22 +153,22 @@ namespace RandomDrawer
 
             if (string.IsNullOrEmpty(_mainUp))
             {
-                CustomMessageBox.Show(Window.GetWindow(this), "请选择 1 名主UP3星学生。",
-                    "校验失败", MessageBoxButton.OK, MessageBoxImage.Warning);
+                CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Get("Celebration.NeedMainUp"),
+                    LocalizationService.Get("Celebration.ValidationTitle"), MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
             if (_subUps.Count > MaxSub)
             {
-                CustomMessageBox.Show(Window.GetWindow(this), $"次UP最多选择 {MaxSub} 名学生。",
-                    "校验失败", MessageBoxButton.OK, MessageBoxImage.Warning);
+                CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Format("Celebration.MaxSubFormat", MaxSub),
+                    LocalizationService.Get("Celebration.ValidationTitle"), MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
             if (_subUps.Contains(_mainUp))
             {
-                CustomMessageBox.Show(Window.GetWindow(this), "主UP 与 次UP 不能选择同一名学生。",
-                    "校验失败", MessageBoxButton.OK, MessageBoxImage.Warning);
+                CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Get("Celebration.Duplicate"),
+                    LocalizationService.Get("Celebration.ValidationTitle"), MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
@@ -180,9 +180,9 @@ namespace RandomDrawer
             if (!_discardConfirmed && IsChanged())
             {
                 var r = CustomMessageBox.Show(Window.GetWindow(this),
-                    "您已修改了选择，确定要放弃并返回吗？",
-                    "确认放弃", MessageBoxButton.YesNo, MessageBoxImage.Question,
-                    yesText: "放弃", noText: "取消", yesIcon: "\uE926");
+                    LocalizationService.Get("Dialogs.DiscardConfirm.Body"),
+                    LocalizationService.Get("Dialogs.DiscardConfirm.Title"), MessageBoxButton.YesNo, MessageBoxImage.Question,
+                    yesText: LocalizationService.Get("Dialogs.Common.Discard"), noText: LocalizationService.Get("Dialogs.Common.Cancel"), yesIcon: "\uE926");
                 if (r != MessageBoxResult.Yes) return;
             }
 

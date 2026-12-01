@@ -731,7 +731,7 @@ namespace RandomDrawer
             _clickContinueTcs = new TaskCompletionSource<bool>();
 
             // 提示语：统一为"点击继续"
-            DrawAnimationClickHint.Text = "点击继续";
+            DrawAnimationClickHint.Text = LocalizationService.Get("DrawAnimation.ClickHint");
 
             DrawAnimationClickHint.BeginAnimation(UIElement.OpacityProperty, null);
             DrawAnimationClickHint.Visibility = Visibility.Visible;

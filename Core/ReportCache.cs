@@ -43,10 +43,14 @@ namespace RandomDrawer
                 if (ticks <= 0) return false;
 
                 string saved = File.ReadAllText(file).Trim();
-                return saved == ticks.ToString();
+                return saved == Stamp(ticks);
             }
             catch { return false; }
         }
+
+        /// <summary>3.79.0：缓存签名包含语言代码，切换语言后旧缓存自动失效，避免报告串语言。</summary>
+        private static string Stamp(long ticks)
+            => (ticks > 0 ? ticks.ToString() : "0") + "|" + LocalizationService.CurrentKey;
 
         public static void Save(string poolDir)
         {
@@ -58,8 +62,7 @@ namespace RandomDrawer
                 Directory.CreateDirectory(CacheDir);
                 // 3.77.0-snapshot-17：历史可能拆成多个分片，签名取全部分片的最新时间
                 long ticks = HistoryFiles.GetLastWriteTicks(poolDir);
-                string stamp = ticks > 0 ? ticks.ToString() : "0";
-                File.WriteAllText(file, stamp, Encoding.UTF8);
+                File.WriteAllText(file, Stamp(ticks), Encoding.UTF8);
             }
             catch { }
         }

@@ -48,7 +48,7 @@ namespace RandomDrawer
         {
             var dialog = new OpenFolderDialog
             {
-                Title = "选择卡池复制位置",
+                Title = LocalizationService.Get("CopyPool.ChooseTargetTitle"),
                 Multiselect = false
             };
 
@@ -67,34 +67,34 @@ namespace RandomDrawer
 
             if (string.IsNullOrWhiteSpace(name))
             {
-                CustomMessageBox.Show(OwnerWindow, "请输入卡池名称。", "提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+                CustomMessageBox.Show(OwnerWindow, LocalizationService.Get("CopyPool.EmptyName"), LocalizationService.Get("Dialogs.Common.Title.Info"), MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
             if (name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
             {
                 CustomMessageBox.Show(OwnerWindow,
-                    "名称包含非法符号，请修改后再继续。\n\n以下符号不能使用：\n" + PoolTextRules.InvalidFileNameCharsText,
-                    "名称不可用", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    LocalizationService.Format("CopyPool.InvalidNameFormat", PoolTextRules.InvalidFileNameCharsText),
+                    LocalizationService.Get("CopyPool.InvalidNameTitle"), MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
             if (string.IsNullOrWhiteSpace(dir))
             {
-                CustomMessageBox.Show(OwnerWindow, "请选择复制位置。", "提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+                CustomMessageBox.Show(OwnerWindow, LocalizationService.Get("CopyPool.EmptyTarget"), LocalizationService.Get("Dialogs.Common.Title.Info"), MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
             try { dir = Path.GetFullPath(dir); }
             catch
             {
-                CustomMessageBox.Show(OwnerWindow, "复制位置路径无效。", "提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+                CustomMessageBox.Show(OwnerWindow, LocalizationService.Get("CopyPool.InvalidTarget"), LocalizationService.Get("Dialogs.Common.Title.Info"), MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
             if (!App.IsDirectoryWritable(dir))
             {
-                CustomMessageBox.Show(OwnerWindow, "该位置不可写入，请换一个目录。", "提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+                CustomMessageBox.Show(OwnerWindow, LocalizationService.Get("CopyPool.TargetNotWritable"), LocalizationService.Get("Dialogs.Common.Title.Info"), MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 

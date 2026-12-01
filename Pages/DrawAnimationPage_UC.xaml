@@ -76,7 +76,7 @@
 
         <TextBlock x:Name="DrawAnimationResultHint"
                    Panel.ZIndex="99"
-                   Text="单次抽取结果"
+                   Text="{DynamicResource DrawAnimation.Title}"
                    FontFamily="Microsoft YaHei"
                    FontSize="26"
                    FontWeight="SemiBold"
@@ -93,7 +93,7 @@
         </TextBlock>
 
         <TextBlock x:Name="DrawAnimationClickHint"
-                   Text="点击继续"
+                   Text="{DynamicResource DrawAnimation.ClickHint}"
                    FontSize="16"
                    Foreground="{DynamicResource Fg_888888}"
                    HorizontalAlignment="Center"
@@ -109,7 +109,7 @@
                 Margin="0,12,12,0"
                 Height="32"
                 Click="BtnSkipAnimation_Click"
-                ToolTip="跳过动画"
+                ToolTip="{DynamicResource DrawAnimation.SkipTooltip}"
                 Visibility="Collapsed"
                
                 Background="Transparent"
@@ -135,7 +135,7 @@
                            FontFamily="{StaticResource AppIconFont}"
                            FontSize="14" Foreground="{DynamicResource Fg_333333}"
                            VerticalAlignment="Center" Margin="0,0,6,0"/>
-                <TextBlock Text="跳过" FontSize="14" Foreground="{DynamicResource Fg_333333}" VerticalAlignment="Center"/>
+                <TextBlock Text="{DynamicResource DrawAnimation.Skip}" FontSize="14" Foreground="{DynamicResource Fg_333333}" VerticalAlignment="Center"/>
             </StackPanel>
         </Button>
 
@@ -149,20 +149,20 @@
                 <TranslateTransform x:Name="DrawAnimationButtonBarTranslate" X="0" Y="0"/>
             </StackPanel.RenderTransform>
 
-            <Button Name="BtnDrawAnimContinue" Width="120" Height="36" Margin="0,0,10,0"
-                    Click="BtnDrawAnimContinue_Click">
+            <Button Name="BtnDrawAnimContinue" MinWidth="120" Height="36" Margin="0,0,10,0"
+                    Click="BtnDrawAnimContinue_Click" MaxWidth="180" Padding="12,0">
                 <StackPanel Orientation="Horizontal">
                     <TextBlock Text="&#xE72A;" FontFamily="{StaticResource AppIconFont}"
                                FontSize="14" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                    <TextBlock Text="继续抽取" VerticalAlignment="Center"/>
+                    <TextBlock Text="{DynamicResource DrawCommon.ContinueDraw}" VerticalAlignment="Center"/>
                 </StackPanel>
             </Button>
-            <Button Name="BtnDrawAnimOk" Width="100" Height="36"
-                    Click="BtnDrawAnimOk_Click">
+            <Button Name="BtnDrawAnimOk" MinWidth="100" Height="36"
+                    Click="BtnDrawAnimOk_Click" MaxWidth="160" Padding="12,0">
                 <StackPanel Orientation="Horizontal">
                     <TextBlock Text="&#xE73E;" FontFamily="{StaticResource AppIconFont}"
                                FontSize="14" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                    <TextBlock Text="确定" VerticalAlignment="Center"/>
+                    <TextBlock Text="{DynamicResource DrawCommon.Confirm}" VerticalAlignment="Center"/>
                 </StackPanel>
             </Button>
         </StackPanel>

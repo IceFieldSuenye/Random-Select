@@ -99,7 +99,7 @@ namespace RandomDrawer
             SlideInAnimationHelper.PlaySlideOut(this, 0, 60, onComplete);
         }
 
-        public string UnsavedLabel => "高级抽卡规则";
+        public string UnsavedLabel => LocalizationService.Get("Advanced.UnsavedDoc");
 
         public bool HasUnsavedChanges()
         {
@@ -112,7 +112,7 @@ namespace RandomDrawer
         {
             if (!HasUnsavedChanges()) return true;
             var choice = CustomMessageBox.ShowUnsavedChanges(Window.GetWindow(this),
-                "高级抽卡规则有未保存的修改。\n\n是否保存修改并离开？");
+                LocalizationService.Get("Advanced.UnsavedConfirm"));
 
             switch (choice)
             {
@@ -132,8 +132,8 @@ namespace RandomDrawer
         {
             try
             {
-                string preset = (ComboPreset?.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "";
-                string warp = (ComboWarpType?.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "";
+                string preset = (ComboPreset?.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "";
+                string warp = (ComboWarpType?.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "";
 
                 return string.Format(
                     "En={0}|Ps={1}|Wp={2}|FS={3}|FSU={4}|F4S={5}|F4U={6}|P5N={7}|P5U={8}|P4U={9}|P4N={10}|SPS={11}|SPI={12}|F4P={13}|F5P={14}|HC={15}|BAPT={16}|BA3={17}|BA2={18}|BAU3={19}|BAU2={20}|BAMU={21}|BASU={22}|BA3P={23}|BA2P={24}|BAU3P={25}|BASU3P={26}|BAU2P={27}|BA2Pity={28}|HCBA={29}",
@@ -300,7 +300,7 @@ namespace RandomDrawer
                 ChkHighlightColors.IsEnabled = !hasColors;
                 if (hasColors) ChkHighlightColors.IsChecked = false;
                 ChkHighlightColors.ToolTip = hasColors
-                    ? "该卡池已使用自定义颜色，无法启用高亮颜色"
+                    ? LocalizationService.Get("Advanced.CategoryColorConflict")
                     : null;
             }
 
@@ -309,7 +309,7 @@ namespace RandomDrawer
                 ChkHighlightColorsBA.IsEnabled = !hasColors;
                 if (hasColors) ChkHighlightColorsBA.IsChecked = false;
                 ChkHighlightColorsBA.ToolTip = hasColors
-                    ? "该卡池已使用自定义颜色，无法启用高亮颜色"
+                    ? LocalizationService.Get("Advanced.CategoryColorConflict")
                     : null;
             }
         }
@@ -368,7 +368,7 @@ namespace RandomDrawer
             ChkEnable.IsChecked = Settings.Enabled;
 
             // ★ 3.76：先按预设重建「卡池类型」下拉（新预设没有常驻招募），再往里填值
-            string presetNow = (ComboPreset.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? SUPPORTED_PRESET;
+            string presetNow = (ComboPreset.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? SUPPORTED_PRESET;
             ApplyBAVersionUI(presetNow == BA_PRESET_NEW);
 
             if (_hasSavedSettings)
@@ -376,12 +376,12 @@ namespace RandomDrawer
                 if (!string.IsNullOrEmpty(Settings.PresetName))
                 {
                     foreach (ComboBoxItem item in ComboPreset.Items)
-                        if (item.Content.ToString() == Settings.PresetName) { ComboPreset.SelectedItem = item; break; }
+                        if (item.Tag?.ToString() == Settings.PresetName) { ComboPreset.SelectedItem = item; break; }
                 }
                 if (!string.IsNullOrEmpty(Settings.WarpType))
                 {
                     foreach (ComboBoxItem item in ComboWarpType.Items)
-                        if (item.Content.ToString() == Settings.WarpType) { ComboWarpType.SelectedItem = item; break; }
+                        if (item.Tag?.ToString() == Settings.WarpType) { ComboWarpType.SelectedItem = item; break; }
                 }
 
                 try
@@ -511,7 +511,7 @@ namespace RandomDrawer
 
         private static string CurrentWarpType(ComboBox combo, string fallback)
         {
-            return (combo?.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? fallback;
+            return (combo?.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? fallback;
         }
         private List<string> ParseUpObjectsString(string s)
         {
@@ -588,8 +588,8 @@ namespace RandomDrawer
         private string FormatUpList(string prefix, List<string> list)
         {
             if (list == null || list.Count == 0) return "";
-            if (list.Count <= UpListDisplayThreshold) return prefix + ":" + string.Join(",", list);
-            return prefix + ":" + list[0] + " 等" + list.Count + "名学生";
+            if (list.Count <= UpListDisplayThreshold) return LocalizationService.Format("Advanced.UpListFormat", prefix, string.Join(",", list));
+            return LocalizationService.Format("Advanced.UpManyFormat", prefix, list[0], list.Count);
         }
 
         private void UpdateFourStarUpDisplay()
@@ -597,7 +597,7 @@ namespace RandomDrawer
             if (TxtFourStarUpDisplay == null) return;
             if (_fourStarUpObjects.Count == 0)
             {
-                TxtFourStarUpDisplay.Text = "点击选择";
+                TxtFourStarUpDisplay.Text = LocalizationService.Get("Advanced.ClickToSelect");
                 IconFourStarUp.Visibility = Visibility.Visible;
             }
             else
@@ -612,14 +612,14 @@ namespace RandomDrawer
             if (TxtBACelebrationUp3Display == null || IconBACelebrationUp3 == null) return;
             if (_baMainUp3Stars.Count == 0 && _baSubUp3Stars.Count == 0)
             {
-                TxtBACelebrationUp3Display.Text = "点击选择";
+                TxtBACelebrationUp3Display.Text = LocalizationService.Get("Advanced.ClickToSelect");
                 IconBACelebrationUp3.Visibility = Visibility.Visible;
             }
             else
             {
                 var parts = new List<string>();
-                if (_baMainUp3Stars.Count > 0) parts.Add("主UP:" + _baMainUp3Stars[0]);
-                if (_baSubUp3Stars.Count > 0) parts.Add(FormatUpList("次UP", _baSubUp3Stars));
+                if (_baMainUp3Stars.Count > 0) parts.Add(LocalizationService.Format("Advanced.UpMainFormat", _baMainUp3Stars[0]));
+                if (_baSubUp3Stars.Count > 0) parts.Add(FormatUpList(LocalizationService.Get("Advanced.UpSubPrefix"), _baSubUp3Stars));
                 TxtBACelebrationUp3Display.Text = string.Join(" | ", parts);
                 IconBACelebrationUp3.Visibility = Visibility.Collapsed;
             }
@@ -631,7 +631,7 @@ namespace RandomDrawer
             ComboPreset.IsEnabled = enabled;
             if (BtnDefault != null) BtnDefault.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
 
-            string preset = (ComboPreset.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? SUPPORTED_PRESET;
+            string preset = (ComboPreset.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? SUPPORTED_PRESET;
 
             if (!enabled)
             {
@@ -684,20 +684,20 @@ namespace RandomDrawer
             try
             {
                 if (LblFiveStarCategory != null)
-                    LblFiveStarCategory.Text = standard ? "5星物品分类：" : lightCone ? "5星光锥分类：" : "5星角色分类：";
+                    LblFiveStarCategory.Text = standard ? LocalizationService.Get("Advanced.Label.FiveStarCategory.Standard") : lightCone ? LocalizationService.Get("Advanced.Label.FiveStarCategory.LightCone") : LocalizationService.Get("Advanced.Label.FiveStarCategory.Character");
                 if (LblFourStarCategory != null)
-                    LblFourStarCategory.Text = "4星角色/光锥分类：";   // ★ 三种跃迁的 4 星池都同时包含角色与光锥
+                    LblFourStarCategory.Text = LocalizationService.Get("Advanced.Label.FourStarCategory");   // ★ 三种跃迁的 4 星池都同时包含角色与光锥
                 if (LblThreeStarProb != null)
-                    LblThreeStarProb.Text = "3星光锥概率：";            // ★ 3 星都是光锥
+                    LblThreeStarProb.Text = LocalizationService.Get("Advanced.Label.ThreeStarProb");            // ★ 3 星都是光锥
 
                 if (LblFiveStarUp != null)
                 {
-                    LblFiveStarUp.Text = lightCone ? "UP5星光锥：" : "UP5星角色：";
+                    LblFiveStarUp.Text = lightCone ? LocalizationService.Get("Advanced.Label.FiveStarUp.LightCone") : LocalizationService.Get("Advanced.Label.FiveStarUp.Character");
                     LblFiveStarUp.Visibility = standard ? Visibility.Collapsed : Visibility.Visible;
                 }
                 if (LblFourStarUp != null)
                 {
-                    LblFourStarUp.Text = lightCone ? "UP4星光锥：" : "UP4星角色：";
+                    LblFourStarUp.Text = lightCone ? LocalizationService.Get("Advanced.Label.FourStarUp.LightCone") : LocalizationService.Get("Advanced.Label.FourStarUp.Character");
                     LblFourStarUp.Visibility = standard ? Visibility.Collapsed : Visibility.Visible;
                 }
                 if (ComboFiveStarUp != null)
@@ -707,24 +707,24 @@ namespace RandomDrawer
 
                 if (LblFiveStarUpProb != null)
                 {
-                    LblFiveStarUpProb.Text = "5星UP基础概率：";
+                    LblFiveStarUpProb.Text = LocalizationService.Get("Advanced.Label.FiveStarUpProb");
                     LblFiveStarUpProb.Visibility = standard ? Visibility.Collapsed : Visibility.Visible;
                 }
                 if (TxtFiveStarUpProb != null)
                     TxtFiveStarUpProb.Visibility = standard ? Visibility.Collapsed : Visibility.Visible;
                 if (LblFourStarUpProb != null)
                 {
-                    LblFourStarUpProb.Text = "4星UP基础概率：";
+                    LblFourStarUpProb.Text = LocalizationService.Get("Advanced.Label.FourStarUpProb");
                     LblFourStarUpProb.Visibility = standard ? Visibility.Collapsed : Visibility.Visible;
                 }
                 if (TxtFourStarUpProb != null)
                     TxtFourStarUpProb.Visibility = standard ? Visibility.Collapsed : Visibility.Visible;
 
                 if (LblFiveStarNonUpProb != null)
-                    LblFiveStarNonUpProb.Text = standard ? "5星基础概率：" : "5星非UP基础概率：";
+                    LblFiveStarNonUpProb.Text = standard ? LocalizationService.Get("Advanced.Label.FiveStarBaseProb") : LocalizationService.Get("Advanced.Label.FiveStarNonUpProb");
                 if (LblFourStarNonUpProb != null)
                 {
-                    LblFourStarNonUpProb.Text = standard ? "4星基础概率：" : "4星非UP基础概率：";
+                    LblFourStarNonUpProb.Text = standard ? LocalizationService.Get("Advanced.Label.FourStarBaseProb") : LocalizationService.Get("Advanced.Label.FourStarNonUpProb");
 
                     // 群星跃迁没有 UP 行：4 星分类放到第 0 行右侧、4 星基础概率放到第 2 行右侧，
                     // 让右侧竖列也被填满（其余类型恢复原来的行/列）。
@@ -757,8 +757,8 @@ namespace RandomDrawer
                     icon.SetResourceReference(Run.ForegroundProperty, "Fg_666666");
                     TxtThreeStarHint.Inlines.Add(icon);
                     TxtThreeStarHint.Inlines.Add(new Run(standard
-                        ? " 3星光锥概率 = 100% - 5星概率 - 4星概率（自动计算）。"
-                        : " 3星光锥概率 = 100% - 其他四项之和（自动计算）。"));
+                        ? LocalizationService.Get("Advanced.Hint.ThreeStarProbStandard")
+                        : LocalizationService.Get("Advanced.Hint.ThreeStarProbOther")));
                 }
             }
             catch { }
@@ -836,7 +836,7 @@ namespace RandomDrawer
                 if (LblBAUp3Star != null) LblBAUp3Star.Visibility = Visibility.Visible;
                 if (ComboBAUp3Star != null) ComboBAUp3Star.Visibility = Visibility.Visible;
                 if (BtnBACelebrationUp3 != null) BtnBACelebrationUp3.Visibility = Visibility.Collapsed;
-                if (LblBAUp3Prob != null) { LblBAUp3Prob.Visibility = Visibility.Visible; LblBAUp3Prob.Text = "UP3星角色概率："; }
+                if (LblBAUp3Prob != null) { LblBAUp3Prob.Visibility = Visibility.Visible; LblBAUp3Prob.Text = LocalizationService.Get("Advanced.Label.BAUp3Prob"); }
                 if (TxtBAUp3StarProb != null) TxtBAUp3StarProb.Visibility = Visibility.Visible;
                 if (LblBASubUp3Prob != null) LblBASubUp3Prob.Visibility = Visibility.Collapsed;
                 if (TxtBASubUp3StarProb != null) TxtBASubUp3StarProb.Visibility = Visibility.Collapsed;
@@ -850,7 +850,7 @@ namespace RandomDrawer
                 if (LblBAUp3Star != null) LblBAUp3Star.Visibility = Visibility.Visible;
                 if (ComboBAUp3Star != null) ComboBAUp3Star.Visibility = Visibility.Collapsed;
                 if (BtnBACelebrationUp3 != null) BtnBACelebrationUp3.Visibility = Visibility.Visible;
-                if (LblBAUp3Prob != null) { LblBAUp3Prob.Visibility = Visibility.Visible; LblBAUp3Prob.Text = "主UP3星角色概率："; }
+                if (LblBAUp3Prob != null) { LblBAUp3Prob.Visibility = Visibility.Visible; LblBAUp3Prob.Text = LocalizationService.Get("Advanced.Label.BAMainUp3Prob"); }
                 if (TxtBAUp3StarProb != null) TxtBAUp3StarProb.Visibility = Visibility.Visible;
                 if (LblBASubUp3Prob != null) LblBASubUp3Prob.Visibility = Visibility.Visible;
                 if (TxtBASubUp3StarProb != null) TxtBASubUp3StarProb.Visibility = Visibility.Visible;
@@ -880,14 +880,14 @@ namespace RandomDrawer
                     if (isNew)
                     {
                         // ★ 新预设没有常驻招募：直接不放进列表
-                        ComboBAPoolType.Items.Add(new ComboBoxItem { Content = "限时招募" });
-                        ComboBAPoolType.Items.Add(new ComboBoxItem { Content = "庆典招募" });
+                        ComboBAPoolType.Items.Add(new ComboBoxItem { Content = LocalizationService.Get("Advanced.PoolType.Limited"), Tag = "限时招募" });
+                        ComboBAPoolType.Items.Add(new ComboBoxItem { Content = LocalizationService.Get("Advanced.PoolType.Celebration"), Tag = "庆典招募" });
                     }
                     else
                     {
-                        ComboBAPoolType.Items.Add(new ComboBoxItem { Content = "常驻招募" });
-                        ComboBAPoolType.Items.Add(new ComboBoxItem { Content = "限时招募" });
-                        ComboBAPoolType.Items.Add(new ComboBoxItem { Content = "庆典招募" });
+                        ComboBAPoolType.Items.Add(new ComboBoxItem { Content = LocalizationService.Get("Advanced.PoolType.Resident"), Tag = "常驻招募" });
+                        ComboBAPoolType.Items.Add(new ComboBoxItem { Content = LocalizationService.Get("Advanced.PoolType.Limited"), Tag = "限时招募" });
+                        ComboBAPoolType.Items.Add(new ComboBoxItem { Content = LocalizationService.Get("Advanced.PoolType.Celebration"), Tag = "庆典招募" });
                     }
 
                     if (!SelectBAPoolType(current))
@@ -904,7 +904,7 @@ namespace RandomDrawer
 
         private string GetSelectedBAPoolType()
         {
-            return (ComboBAPoolType?.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "常驻招募";
+            return (ComboBAPoolType?.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "常驻招募";
         }
 
         /// <summary>按内容选中卡池类型；找不到时返回 false（不动当前选择）。</summary>
@@ -914,7 +914,7 @@ namespace RandomDrawer
 
             foreach (ComboBoxItem item in ComboBAPoolType.Items)
             {
-                if (string.Equals(item.Content?.ToString(), type, StringComparison.Ordinal))
+                if (string.Equals(item.Tag?.ToString(), type, StringComparison.Ordinal))
                 {
                     ComboBAPoolType.SelectedItem = item;
                     return true;
@@ -994,13 +994,13 @@ namespace RandomDrawer
             var items = GetItemsForCategories(category);
             if (string.IsNullOrEmpty(category) || items.Count == 0)
             {
-                CustomMessageBox.Show(Window.GetWindow(this), "请先选择 5星分类。", "提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+                CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Get("Advanced.Pick.FiveStarHint"), LocalizationService.Get("Advanced.Validate.HintTitle"), MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
             bool lightCone = CurrentWarpType(ComboWarpType, HSR_WARP_DEFAULT) == HSR_WARP_LIGHTCONE;
-            string title = lightCone ? "选择 UP5星光锥" : "选择 UP5星角色";
-            string hint = lightCone ? "请选择 1 个 UP5星光锥。" : "请选择 1 名 UP5星角色。";
+            string title = lightCone ? LocalizationService.Get("Advanced.Pick.FiveStarTitle.LightCone") : LocalizationService.Get("Advanced.Pick.FiveStarTitle.Character");
+            string hint = lightCone ? LocalizationService.Get("Advanced.Pick.FiveStarHint.LightCone") : LocalizationService.Get("Advanced.Pick.FiveStarHint.Character");
 
             var dlg = new ItemSelectDialog(title, items,
                 ComboFiveStarUp?.SelectedItem as string, false,
@@ -1018,16 +1018,16 @@ namespace RandomDrawer
             string category = ComboBAThreeStar?.SelectedItem as string;
             if (string.IsNullOrEmpty(category) || _categoryMap == null || !_categoryMap.ContainsKey(category))
             {
-                CustomMessageBox.Show(Window.GetWindow(this), "请先选择 3星学生分类。", "提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+                CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Get("Advanced.Pick.ThreeStarHint"), LocalizationService.Get("Advanced.Validate.HintTitle"), MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
             var items = _categoryMap[category];
             if (items == null || items.Count == 0) return;
 
-            var dlg = new ItemSelectDialog("选择 UP3星学生", items,
+            var dlg = new ItemSelectDialog(LocalizationService.Get("Advanced.Pick.ThreeStarTitle"), items,
                 ComboBAUp3Star?.SelectedItem as string, false,
-                "请选择 1 名 UP3星学生。") { Owner = Window.GetWindow(this) };
+                LocalizationService.Get("Advanced.Pick.ThreeStarHint2")) { Owner = Window.GetWindow(this) };
 
             if (dlg.ShowDialog() == true && !string.IsNullOrEmpty(dlg.SelectedItem))
                 ComboBAUp3Star.SelectedItem = dlg.SelectedItem;
@@ -1041,16 +1041,16 @@ namespace RandomDrawer
             string category = ComboBATwoStar?.SelectedItem as string;
             if (string.IsNullOrEmpty(category) || _categoryMap == null || !_categoryMap.ContainsKey(category))
             {
-                CustomMessageBox.Show(Window.GetWindow(this), "请先选择 2星学生分类。", "提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+                CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Get("Advanced.Pick.TwoStarHint"), LocalizationService.Get("Advanced.Validate.HintTitle"), MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
             var items = _categoryMap[category];
             if (items == null || items.Count == 0) return;
 
-            var dlg = new ItemSelectDialog("选择 UP2星学生", items,
+            var dlg = new ItemSelectDialog(LocalizationService.Get("Advanced.Pick.TwoStarTitle"), items,
                 GetSelectedUp2Star(), true,
-                "可选择 1 名 UP2星学生，或点「清除」不设置。") { Owner = Window.GetWindow(this) };
+                LocalizationService.Get("Advanced.Pick.TwoStarHint2")) { Owner = Window.GetWindow(this) };
 
             if (dlg.ShowDialog() != true) return;
 
@@ -1099,13 +1099,13 @@ namespace RandomDrawer
             string category = ComboBAThreeStar?.SelectedItem as string;
             if (string.IsNullOrEmpty(category) || _categoryMap == null || !_categoryMap.ContainsKey(category))
             {
-                CustomMessageBox.Show(Window.GetWindow(this), "请先选择 3星学生分类。", "提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+                CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Get("Advanced.Pick.ThreeStarHint"), LocalizationService.Get("Advanced.Validate.HintTitle"), MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
             var allItems = _categoryMap[category];
             if (allItems == null || allItems.Count < 2)
             {
-                CustomMessageBox.Show(Window.GetWindow(this), $"“{category}”下至少需要 2 个对象才能选择主/次UP。", "提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+                CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Format("Advanced.Up.NeedTwoFormat", category), LocalizationService.Get("Advanced.Validate.HintTitle"), MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
@@ -1157,12 +1157,12 @@ namespace RandomDrawer
             var items = GetItemsForCategories(category);
             if (string.IsNullOrEmpty(category) || items.Count == 0)
             {
-                CustomMessageBox.Show(Window.GetWindow(this), "请先选择 4星物品分类。", "提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+                CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Get("Advanced.Pick.FourStarHint"), LocalizationService.Get("Advanced.Validate.HintTitle"), MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
             bool lightCone = CurrentWarpType(ComboWarpType, HSR_WARP_DEFAULT) == HSR_WARP_LIGHTCONE;
-            string title = lightCone ? "选择UP4星光锥" : "选择UP4星角色";
+            string title = lightCone ? LocalizationService.Get("Advanced.Pick.FourStarTitle.LightCone") : LocalizationService.Get("Advanced.Pick.FourStarTitle.Character");
             int maxSel = Math.Max(1, items.Count - 1);
             PrepareNavigateToSubPage();
 
@@ -1253,7 +1253,7 @@ namespace RandomDrawer
         }
         private void BtnDefault_Click(object sender, RoutedEventArgs e)
         {
-            string preset = (ComboPreset.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? SUPPORTED_PRESET;
+            string preset = (ComboPreset.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? SUPPORTED_PRESET;
             if (preset == BA_PRESET || preset == BA_PRESET_NEW)
             {
                 string poolType = GetSelectedBAPoolType();
@@ -1320,33 +1320,33 @@ namespace RandomDrawer
         private bool TryParsePercent(string text, string fieldName, out double result)
         {
             result = 0;
-            if (string.IsNullOrWhiteSpace(text)) { CustomMessageBox.Show(Window.GetWindow(this), $"“{fieldName}”不能为空！", "校验失败", MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
+            if (string.IsNullOrWhiteSpace(text)) { CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Format("Advanced.Validate.RequiredFormat", fieldName), LocalizationService.Get("Advanced.Validate.Title"), MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
             text = text.Trim(); bool hasPercent = text.EndsWith("%"); if (hasPercent) text = text.TrimEnd('%').Trim();
-            if (!double.TryParse(text, out double val)) { CustomMessageBox.Show(Window.GetWindow(this), $"“{fieldName}”必须是有效的数字！", "校验失败", MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
+            if (!double.TryParse(text, out double val)) { CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Format("Advanced.Validate.NumberFormat", fieldName), LocalizationService.Get("Advanced.Validate.Title"), MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
             result = val;
-            if (result < 0 || result > 100) { CustomMessageBox.Show(Window.GetWindow(this), $"“{fieldName}”必须在 0~100 之间！", "校验失败", MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
+            if (result < 0 || result > 100) { CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Format("Advanced.Validate.Range0To100Format", fieldName), LocalizationService.Get("Advanced.Validate.Title"), MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
             return true;
         }
 
         private bool TryParseDecimalPercent(string text, string fieldName, out double result)
         {
             result = 0;
-            if (string.IsNullOrWhiteSpace(text)) { CustomMessageBox.Show(Window.GetWindow(this), $"“{fieldName}”不能为空！", "校验失败", MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
+            if (string.IsNullOrWhiteSpace(text)) { CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Format("Advanced.Validate.RequiredFormat", fieldName), LocalizationService.Get("Advanced.Validate.Title"), MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
             text = text.Trim(); bool hasPercent = text.EndsWith("%"); if (hasPercent) text = text.TrimEnd('%').Trim();
-            if (!double.TryParse(text, out double val)) { CustomMessageBox.Show(Window.GetWindow(this), $"“{fieldName}”必须是有效的数字！", "校验失败", MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
+            if (!double.TryParse(text, out double val)) { CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Format("Advanced.Validate.NumberFormat", fieldName), LocalizationService.Get("Advanced.Validate.Title"), MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
             result = hasPercent ? val / 100.0 : val;
-            if (result < 0 || result > 1.0) { CustomMessageBox.Show(Window.GetWindow(this), $"“{fieldName}”必须在 0~100% 之间！", "校验失败", MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
+            if (result < 0 || result > 1.0) { CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Format("Advanced.Validate.Range0To100PercentFormat", fieldName), LocalizationService.Get("Advanced.Validate.Title"), MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
             return true;
         }
 
         private bool TryParseBAProb(string text, string fieldName, out double result)
         {
             result = 0;
-            if (string.IsNullOrWhiteSpace(text)) { CustomMessageBox.Show(Window.GetWindow(this), $"“{fieldName}”不能为空！", "校验失败", MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
+            if (string.IsNullOrWhiteSpace(text)) { CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Format("Advanced.Validate.RequiredFormat", fieldName), LocalizationService.Get("Advanced.Validate.Title"), MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
             text = text.Trim(); bool hasPercent = text.EndsWith("%"); if (hasPercent) text = text.TrimEnd('%').Trim();
-            if (!double.TryParse(text, out double val)) { CustomMessageBox.Show(Window.GetWindow(this), $"“{fieldName}”必须是有效的数字！", "校验失败", MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
+            if (!double.TryParse(text, out double val)) { CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Format("Advanced.Validate.NumberFormat", fieldName), LocalizationService.Get("Advanced.Validate.Title"), MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
             result = hasPercent ? val / 100.0 : val;
-            if (result < 0 || result > 1.0) { CustomMessageBox.Show(Window.GetWindow(this), $"“{fieldName}”必须在 0~1 之间（例如 0.03 表示 3%）。", "校验失败", MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
+            if (result < 0 || result > 1.0) { CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Format("Advanced.Validate.Range0To1Format", fieldName), LocalizationService.Get("Advanced.Validate.Title"), MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
             return true;
         }
 
@@ -1355,18 +1355,18 @@ namespace RandomDrawer
             result = 0;
             if (string.IsNullOrWhiteSpace(text)) { result = 0; return true; }
             text = text.Trim(); bool hasPercent = text.EndsWith("%"); if (hasPercent) text = text.TrimEnd('%').Trim();
-            if (!double.TryParse(text, out double val)) { CustomMessageBox.Show(Window.GetWindow(this), $"“{fieldName}”必须是有效的数字！", "校验失败", MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
+            if (!double.TryParse(text, out double val)) { CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Format("Advanced.Validate.NumberFormat", fieldName), LocalizationService.Get("Advanced.Validate.Title"), MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
             result = hasPercent ? val / 100.0 : val;
-            if (result < 0 || result > 1.0) { CustomMessageBox.Show(Window.GetWindow(this), $"“{fieldName}”必须在 0~1 之间（例如 0.03 表示 3%）。", "校验失败", MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
+            if (result < 0 || result > 1.0) { CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Format("Advanced.Validate.Range0To1Format", fieldName), LocalizationService.Get("Advanced.Validate.Title"), MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
             return true;
         }
 
         private bool TryParsePositiveInt(string text, string fieldName, out int result)
         {
             result = 0;
-            if (string.IsNullOrWhiteSpace(text)) { CustomMessageBox.Show(Window.GetWindow(this), $"“{fieldName}”不能为空！", "校验失败", MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
-            if (!int.TryParse(text.Trim(), out int val)) { CustomMessageBox.Show(Window.GetWindow(this), $"“{fieldName}”必须是有效的整数！", "校验失败", MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
-            if (val <= 0 || val > 9999) { CustomMessageBox.Show(Window.GetWindow(this), $"“{fieldName}”必须在 1~9999 之间！", "校验失败", MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
+            if (string.IsNullOrWhiteSpace(text)) { CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Format("Advanced.Validate.RequiredFormat", fieldName), LocalizationService.Get("Advanced.Validate.Title"), MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
+            if (!int.TryParse(text.Trim(), out int val)) { CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Format("Advanced.Validate.IntFormat", fieldName), LocalizationService.Get("Advanced.Validate.Title"), MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
+            if (val <= 0 || val > 9999) { CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Format("Advanced.Validate.Range1To9999Format", fieldName), LocalizationService.Get("Advanced.Validate.Title"), MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
             result = val; return true;
         }
 
@@ -1381,11 +1381,11 @@ namespace RandomDrawer
 
         private bool TrySaveAndValidate()
         {
-            string preset = (ComboPreset.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? SUPPORTED_PRESET;
+            string preset = (ComboPreset.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? SUPPORTED_PRESET;
             if (preset == BA_PRESET || preset == BA_PRESET_NEW) return HandleBAOk(preset);
             if (preset != SUPPORTED_PRESET)
             {
-                CustomMessageBox.Show(Window.GetWindow(this), "当前预设暂未开放。", "提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+                CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Get("Advanced.Validate.PresetNotOpen"), LocalizationService.Get("Advanced.Validate.HintTitle"), MessageBoxButton.OK, MessageBoxImage.Warning);
                 return false;
             }
             return HandleHSROk(preset);
@@ -1416,40 +1416,40 @@ namespace RandomDrawer
             bool isStandard = warpType == HSR_WARP_STANDARD;
             bool isLightCone = warpType == HSR_WARP_LIGHTCONE;
 
-            string fiveLabel = isStandard ? "5星物品分类" : isLightCone ? "5星光锥分类" : "5星角色分类";
-            string fourLabel = isStandard ? "4星物品分类" : isLightCone ? "4星物品分类" : "4星角色分类";
+            string fiveLabel = isStandard ? LocalizationService.Get("Advanced.Category.FiveStarItem") : isLightCone ? LocalizationService.Get("Advanced.Category.FiveStarLightCone") : LocalizationService.Get("Advanced.Category.FiveStarCharacter");
+            string fourLabel = isStandard ? LocalizationService.Get("Advanced.Category.FourStarItem") : isLightCone ? LocalizationService.Get("Advanced.Category.FourStarItem") : LocalizationService.Get("Advanced.Category.FourStarCharacter");
 
             string fiveStarCategory = ComboFiveStar?.SelectedItem?.ToString() ?? "";
-            if (string.IsNullOrEmpty(fiveStarCategory)) { CustomMessageBox.Show(Window.GetWindow(this), $"请选择“{fiveLabel}”。", "校验失败", MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
+            if (string.IsNullOrEmpty(fiveStarCategory)) { CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Format("Advanced.Validate.CategoryRequiredFormat", fiveLabel), LocalizationService.Get("Advanced.Validate.Title"), MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
             string fourStarCategory = ComboFourStar?.SelectedItem?.ToString() ?? "";
-            if (string.IsNullOrEmpty(fourStarCategory)) { CustomMessageBox.Show(Window.GetWindow(this), $"请选择“{fourLabel}”。", "校验失败", MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
-            if (SameCategorySet(fiveStarCategory, fourStarCategory)) { CustomMessageBox.Show(Window.GetWindow(this), $"{fiveLabel}和{fourLabel}不能相同！", "校验失败", MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
+            if (string.IsNullOrEmpty(fourStarCategory)) { CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Format("Advanced.Validate.CategoryRequiredFormat", fourLabel), LocalizationService.Get("Advanced.Validate.Title"), MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
+            if (SameCategorySet(fiveStarCategory, fourStarCategory)) { CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Format("Advanced.Validate.CategorySameFormat", fiveLabel, fourLabel), LocalizationService.Get("Advanced.Validate.Title"), MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
 
             var fiveItems = GetItemsForCategories(fiveStarCategory);
             int fiveStarCount = fiveItems.Count;
-            if (fiveStarCount < 2) { CustomMessageBox.Show(Window.GetWindow(this), $"“{fiveLabel}”下至少需要 2 个对象（当前 {fiveStarCount} 个）。", "校验失败", MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
+            if (fiveStarCount < 2) { CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Format("Advanced.Validate.CategoryCountFormat", fiveLabel, fiveStarCount), LocalizationService.Get("Advanced.Validate.Title"), MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
 
             var fourItems = GetItemsForCategories(fourStarCategory);
             int fourStarCount = fourItems.Count;
-            if (fourStarCount < 2) { CustomMessageBox.Show(Window.GetWindow(this), $"“{fourLabel}”下至少需要 2 个对象（当前 {fourStarCount} 个）。", "校验失败", MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
+            if (fourStarCount < 2) { CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Format("Advanced.Validate.CategoryCountFormat", fourLabel, fourStarCount), LocalizationService.Get("Advanced.Validate.Title"), MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
 
             var fiveParts = SplitCategoryNames(fiveStarCategory);
             var fourParts = SplitCategoryNames(fourStarCategory);
             bool has3StarCategory = _categoryMap.Any(kvp =>
                 kvp.Value != null && kvp.Value.Count > 0 &&
                 !fiveParts.Contains(kvp.Key) && !fourParts.Contains(kvp.Key));
-            if (!has3StarCategory) { CustomMessageBox.Show(Window.GetWindow(this), "卡池中不存在可用的“3星”分类，无法启用高级规则。", "校验失败", MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
+            if (!has3StarCategory) { CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Get("Advanced.Validate.No3StarCategory"), LocalizationService.Get("Advanced.Validate.Title"), MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
 
             string fiveStarUpObject = ComboFiveStarUp?.SelectedItem?.ToString() ?? "";
             double p5u = 0, p4u = 0;
 
             if (!isStandard)
             {
-                string upWord = isLightCone ? "光锥" : "角色";
-                if (_fourStarUpObjects.Count < 1) { CustomMessageBox.Show(Window.GetWindow(this), $"请至少选择 1 个 UP4星{upWord}。", "校验失败", MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
-                if (_fourStarUpObjects.Count > fourStarCount - 1) { CustomMessageBox.Show(Window.GetWindow(this), $"UP4星{upWord}最多只能选择 {fourStarCount - 1} 个！", "校验失败", MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
+                string upWord = isLightCone ? LocalizationService.Get("Advanced.Category.WordLightCone") : LocalizationService.Get("Advanced.Category.WordCharacter");
+                if (_fourStarUpObjects.Count < 1) { CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Format("Advanced.Validate.Up4MinFormat", upWord), LocalizationService.Get("Advanced.Validate.Title"), MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
+                if (_fourStarUpObjects.Count > fourStarCount - 1) { CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Format("Advanced.Validate.Up4MaxFormat", upWord, fourStarCount - 1), LocalizationService.Get("Advanced.Validate.Title"), MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
                 if (!string.IsNullOrEmpty(fiveStarUpObject) && _fourStarUpObjects.Contains(fiveStarUpObject))
-                { CustomMessageBox.Show(Window.GetWindow(this), $"UP5星{upWord}不能同时作为UP4星{upWord}！", "校验失败", MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
+                { CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Format("Advanced.Validate.Up5Up4ConflictFormat", upWord), LocalizationService.Get("Advanced.Validate.Title"), MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
             }
             else
             {
@@ -1457,32 +1457,32 @@ namespace RandomDrawer
                 fiveStarUpObject = "";
             }
 
-            if (!TryParsePercent(TxtFiveStarNonUpProb.Text, isStandard ? "5星基础概率" : "5星非UP基础概率", out double p5n)) return false;
+            if (!TryParsePercent(TxtFiveStarNonUpProb.Text, isStandard ? LocalizationService.Get("Advanced.Field.FiveStarBase") : LocalizationService.Get("Advanced.Field.FiveStarNonUpBase"), out double p5n)) return false;
             if (!isStandard)
             {
-                if (!TryParsePercent(TxtFiveStarUpProb.Text, "5星UP基础概率", out p5u)) return false;
-                if (!TryParsePercent(TxtFourStarUpProb.Text, "4星UP基础概率", out p4u)) return false;
+                if (!TryParsePercent(TxtFiveStarUpProb.Text, LocalizationService.Get("Advanced.Field.FiveStarUpBase"), out p5u)) return false;
+                if (!TryParsePercent(TxtFourStarUpProb.Text, LocalizationService.Get("Advanced.Field.FourStarUpBase"), out p4u)) return false;
             }
-            if (!TryParsePercent(TxtFourStarNonUpProb.Text, isStandard ? "4星基础概率" : "4星非UP基础概率", out double p4n)) return false;
+            if (!TryParsePercent(TxtFourStarNonUpProb.Text, isStandard ? LocalizationService.Get("Advanced.Field.FourStarBase") : LocalizationService.Get("Advanced.Field.FourStarNonUpBase"), out double p4n)) return false;
 
             // ★ 数值合法性：5 星 / 4 星总概率必须大于 0，提升值必须大于 0
             if (p5n + p5u <= 0)
-            { CustomMessageBox.Show(Window.GetWindow(this), "5 星总概率必须大于 0！", "校验失败", MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
+            { CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Get("Advanced.Validate.FiveStarTotalPositive"), LocalizationService.Get("Advanced.Validate.Title"), MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
             if (p4n + p4u <= 0)
-            { CustomMessageBox.Show(Window.GetWindow(this), "4 星总概率必须大于 0！", "校验失败", MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
+            { CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Get("Advanced.Validate.FourStarTotalPositive"), LocalizationService.Get("Advanced.Validate.Title"), MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
 
 
             double p3 = 100.0 - p5n - p5u - p4u - p4n;
-            if (p3 < -0.001) { CustomMessageBox.Show(Window.GetWindow(this), isStandard ? "5星与4星概率之和不能超过 100%！" : "四项概率之和不能超过 100%！", "校验失败", MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
+            if (p3 < -0.001) { CustomMessageBox.Show(Window.GetWindow(this), isStandard ? LocalizationService.Get("Advanced.Validate.SumOver100Standard") : LocalizationService.Get("Advanced.Validate.SumOver100Four"), LocalizationService.Get("Advanced.Validate.Title"), MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
             if (p3 < 0) p3 = 0;
 
-            if (!TryParsePositiveInt(TxtSoftPityStart.Text, "概率提升起始抽数", out int softPityStart)) return false;
-            if (!TryParseDecimalPercent(TxtSoftPityIncrease.Text, "概率提升值", out double softPityIncrease)) return false;
-            if (!TryParsePositiveInt(TxtFourStarPity.Text, "4星保底抽数", out int fourStarPity)) return false;
-            if (!TryParsePositiveInt(TxtFiveStarPity.Text, "5星保底抽数", out int fiveStarPity)) return false;
-            if (fiveStarPity <= softPityStart) { CustomMessageBox.Show(Window.GetWindow(this), "5星保底抽数必须大于概率提升起始抽数！", "校验失败", MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
-            if (softPityIncrease <= 0) { CustomMessageBox.Show(Window.GetWindow(this), "概率提升值必须大于 0（例如 0.06）！", "校验失败", MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
-            if (fourStarPity >= fiveStarPity) { CustomMessageBox.Show(Window.GetWindow(this), "4星保底抽数必须小于 5星保底抽数！", "校验失败", MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
+            if (!TryParsePositiveInt(TxtSoftPityStart.Text, LocalizationService.Get("Advanced.Field.SoftPityStart"), out int softPityStart)) return false;
+            if (!TryParseDecimalPercent(TxtSoftPityIncrease.Text, LocalizationService.Get("Advanced.Field.SoftPityIncrease"), out double softPityIncrease)) return false;
+            if (!TryParsePositiveInt(TxtFourStarPity.Text, LocalizationService.Get("Advanced.Field.FourStarPity"), out int fourStarPity)) return false;
+            if (!TryParsePositiveInt(TxtFiveStarPity.Text, LocalizationService.Get("Advanced.Field.FiveStarPity"), out int fiveStarPity)) return false;
+            if (fiveStarPity <= softPityStart) { CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Get("Advanced.Validate.PityOrder"), LocalizationService.Get("Advanced.Validate.Title"), MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
+            if (softPityIncrease <= 0) { CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Get("Advanced.Validate.SoftPityPositive"), LocalizationService.Get("Advanced.Validate.Title"), MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
+            if (fourStarPity >= fiveStarPity) { CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Get("Advanced.Validate.FourStarPityLess"), LocalizationService.Get("Advanced.Validate.Title"), MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
 
             Settings.Enabled = true;
             Settings.PresetName = preset;
@@ -1523,41 +1523,41 @@ namespace RandomDrawer
             if (_isBANew && poolType == "常驻招募") poolType = "限时招募";
 
             string threeStarCat = ComboBAThreeStar?.SelectedItem?.ToString() ?? "";
-            if (string.IsNullOrEmpty(threeStarCat)) { CustomMessageBox.Show(Window.GetWindow(this), "请选择“3星学生”分类。", "校验失败", MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
+            if (string.IsNullOrEmpty(threeStarCat)) { CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Get("Advanced.Validate.Select3StarCategory"), LocalizationService.Get("Advanced.Validate.Title"), MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
             string twoStarCat = ComboBATwoStar?.SelectedItem?.ToString() ?? "";
-            if (string.IsNullOrEmpty(twoStarCat)) { CustomMessageBox.Show(Window.GetWindow(this), "请选择“2星学生”分类。", "校验失败", MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
-            if (threeStarCat == twoStarCat) { CustomMessageBox.Show(Window.GetWindow(this), "3星学生分类和2星学生分类不能相同！", "校验失败", MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
+            if (string.IsNullOrEmpty(twoStarCat)) { CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Get("Advanced.Validate.Select2StarCategory"), LocalizationService.Get("Advanced.Validate.Title"), MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
+            if (threeStarCat == twoStarCat) { CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Get("Advanced.Validate.CategorySameBA"), LocalizationService.Get("Advanced.Validate.Title"), MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
 
             if (_categoryMap == null ||
                 !_categoryMap.TryGetValue(threeStarCat, out var threeList) || threeList == null ||
                 !_categoryMap.TryGetValue(twoStarCat, out var twoList) || twoList == null)
-            { CustomMessageBox.Show(Window.GetWindow(this), "无法读取所选分类下的对象，请检查卡池内容。", "校验失败", MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
+            { CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Get("Advanced.Validate.CannotReadCategory"), LocalizationService.Get("Advanced.Validate.Title"), MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
 
             int threeStarCount = threeList.Count;
             int twoStarCount = twoList.Count;
 
-            if (threeStarCount < 2) { CustomMessageBox.Show(Window.GetWindow(this), $"“{threeStarCat}”下至少需要 2 个对象。", "校验失败", MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
-            if (twoStarCount < 2) { CustomMessageBox.Show(Window.GetWindow(this), $"“{twoStarCat}”下至少需要 2 个对象。", "校验失败", MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
+            if (threeStarCount < 2) { CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Format("Advanced.Validate.CategoryCountMin2Format", threeStarCat), LocalizationService.Get("Advanced.Validate.Title"), MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
+            if (twoStarCount < 2) { CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Format("Advanced.Validate.CategoryCountMin2Format", twoStarCat), LocalizationService.Get("Advanced.Validate.Title"), MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
 
             bool has1Star = _categoryMap.Any(kvp =>
                 kvp.Key != threeStarCat && kvp.Key != twoStarCat && kvp.Value != null && kvp.Value.Count > 0);
-            if (!has1Star) { CustomMessageBox.Show(Window.GetWindow(this), "卡池中不存在可用的“1星”分类，无法启用高级规则。", "校验失败", MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
+            if (!has1Star) { CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Get("Advanced.Validate.No1StarCategory"), LocalizationService.Get("Advanced.Validate.Title"), MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
 
-            if (!TryParseBAProb(TxtBAThreeStarProb.Text, "3星学生总概率", out double threeStarProb)) return false;
-            if (!TryParseBAProb(TxtBATwoStarProb.Text, "2星学生总概率", out double twoStarProb)) return false;
-            if (threeStarProb + twoStarProb > 1.0 + 1e-9) { CustomMessageBox.Show(Window.GetWindow(this), "3星 + 2星 总概率不能超过 1（100%）！", "校验失败", MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
-            if (!TryParsePositiveInt(TxtBA2StarPity.Text, "2星保底抽数", out int pity)) return false;
+            if (!TryParseBAProb(TxtBAThreeStarProb.Text, LocalizationService.Get("Advanced.Field.ThreeStarTotal"), out double threeStarProb)) return false;
+            if (!TryParseBAProb(TxtBATwoStarProb.Text, LocalizationService.Get("Advanced.Field.TwoStarTotal"), out double twoStarProb)) return false;
+            if (threeStarProb + twoStarProb > 1.0 + 1e-9) { CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Get("Advanced.Validate.SumOver100BA"), LocalizationService.Get("Advanced.Validate.Title"), MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
+            if (!TryParsePositiveInt(TxtBA2StarPity.Text, LocalizationService.Get("Advanced.Field.TwoStarPity"), out int pity)) return false;
 
             // ★ 3.76：招募积分的小 / 大保底（仅「蔚蓝档案（新）」可调）
             int smallPity = Settings.BASmallPity > 0 ? Settings.BASmallPity : 100;
             int bigPity = Settings.BABigPity > 0 ? Settings.BABigPity : 200;
             if (_isBANew)
             {
-                if (!TryParsePositiveInt(TxtBASmallPity.Text, "小保底抽数", out smallPity)) return false;
-                if (!TryParsePositiveInt(TxtBABigPity.Text, "大保底抽数", out bigPity)) return false;
+                if (!TryParsePositiveInt(TxtBASmallPity.Text, LocalizationService.Get("Advanced.Field.SmallPity"), out smallPity)) return false;
+                if (!TryParsePositiveInt(TxtBABigPity.Text, LocalizationService.Get("Advanced.Field.BigPity"), out bigPity)) return false;
                 if (smallPity >= bigPity)
                 {
-                    CustomMessageBox.Show(Window.GetWindow(this), "小保底抽数必须小于大保底抽数！", "校验失败", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Get("Advanced.Validate.SmallPityLessBig"), LocalizationService.Get("Advanced.Validate.Title"), MessageBoxButton.OK, MessageBoxImage.Warning);
                     return false;
                 }
             }
@@ -1568,52 +1568,52 @@ namespace RandomDrawer
             if (poolType == "限时招募")
             {
                 up3Star = ComboBAUp3Star?.SelectedItem?.ToString() ?? "";
-                if (string.IsNullOrEmpty(up3Star)) { CustomMessageBox.Show(Window.GetWindow(this), "请选择 UP3星学生。", "校验失败", MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
-                if (!threeList.Contains(up3Star)) { CustomMessageBox.Show(Window.GetWindow(this), "UP3星学生必须属于 3星学生分类。", "校验失败", MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
-                if (!TryParseBAProb(TxtBAUp3StarProb.Text, "UP3星角色概率", out up3Prob)) return false;
-                if (up3Prob > threeStarProb + 1e-9) { CustomMessageBox.Show(Window.GetWindow(this), "UP3星角色概率不能超过 3星学生总概率。", "校验失败", MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
+                if (string.IsNullOrEmpty(up3Star)) { CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Get("Advanced.Validate.SelectUp3Star"), LocalizationService.Get("Advanced.Validate.Title"), MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
+                if (!threeList.Contains(up3Star)) { CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Get("Advanced.Validate.Up3StarInCategory"), LocalizationService.Get("Advanced.Validate.Title"), MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
+                if (!TryParseBAProb(TxtBAUp3StarProb.Text, LocalizationService.Get("Advanced.Field.Up3StarProb"), out up3Prob)) return false;
+                if (up3Prob > threeStarProb + 1e-9) { CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Get("Advanced.Validate.Up3StarProbOver"), LocalizationService.Get("Advanced.Validate.Title"), MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
 
                 up2Star = GetSelectedUp2Star() ?? "";
                 if (!string.IsNullOrEmpty(up2Star))
                 {
-                    if (!twoList.Contains(up2Star)) { CustomMessageBox.Show(Window.GetWindow(this), "UP2星学生必须属于 2星学生分类。", "校验失败", MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
-                    if (!TryParseBAProb(TxtBAUp2StarProb.Text, "UP2星角色概率", out up2Prob)) return false;
-                    if (up2Prob > twoStarProb + 1e-9) { CustomMessageBox.Show(Window.GetWindow(this), "UP2星角色概率不能超过 2星学生总概率。", "校验失败", MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
+                    if (!twoList.Contains(up2Star)) { CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Get("Advanced.Validate.Up2StarInCategory"), LocalizationService.Get("Advanced.Validate.Title"), MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
+                    if (!TryParseBAProb(TxtBAUp2StarProb.Text, LocalizationService.Get("Advanced.Field.Up2StarProb"), out up2Prob)) return false;
+                    if (up2Prob > twoStarProb + 1e-9) { CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Get("Advanced.Validate.Up2StarProbOver"), LocalizationService.Get("Advanced.Validate.Title"), MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
                 }
                 else
                 {
-                    if (!string.IsNullOrWhiteSpace(TxtBAUp2StarProb.Text)) { CustomMessageBox.Show(Window.GetWindow(this), "未选择 UP2星学生时，“UP2星角色概率”必须为空。", "校验失败", MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
+                    if (!string.IsNullOrWhiteSpace(TxtBAUp2StarProb.Text)) { CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Get("Advanced.Validate.Up2StarProbEmpty"), LocalizationService.Get("Advanced.Validate.Title"), MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
                     up2Prob = 0;
                 }
             }
             else if (poolType == "庆典招募")
             {
-                if (_baMainUp3Stars.Count < 1) { CustomMessageBox.Show(Window.GetWindow(this), "庆典招募必须选择 1 个主UP3星学生。", "校验失败", MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
-                if (_baMainUp3Stars.Count > 1) { CustomMessageBox.Show(Window.GetWindow(this), "主UP3星学生只能选择 1 个！", "校验失败", MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
+                if (_baMainUp3Stars.Count < 1) { CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Get("Advanced.Validate.CelebrationMainUp"), LocalizationService.Get("Advanced.Validate.Title"), MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
+                if (_baMainUp3Stars.Count > 1) { CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Get("Advanced.Validate.MainUpOnlyOne"), LocalizationService.Get("Advanced.Validate.Title"), MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
 
                 foreach (var up in _baMainUp3Stars.Concat(_baSubUp3Stars))
                 {
-                    if (!threeList.Contains(up)) { CustomMessageBox.Show(Window.GetWindow(this), $"UP3星学生“{up}”不属于 3星分类。", "校验失败", MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
+                    if (!threeList.Contains(up)) { CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Format("Advanced.Validate.Up3StarNotInCategoryFormat", up), LocalizationService.Get("Advanced.Validate.Title"), MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
                 }
 
                 var overlap = _baMainUp3Stars.Intersect(_baSubUp3Stars).ToList();
-                if (overlap.Count > 0) { CustomMessageBox.Show(Window.GetWindow(this), "主UP 与 次UP 不能选择同一个学生：\n\n" + string.Join(", ", overlap), "校验失败", MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
+                if (overlap.Count > 0) { CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Format("Advanced.Validate.UpOverlap", string.Join(", ", overlap)), LocalizationService.Get("Advanced.Validate.Title"), MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
 
-                if (_baSubUp3Stars.Count > threeStarCount - 2) { CustomMessageBox.Show(Window.GetWindow(this), $"次UP 最多选择 {threeStarCount - 2} 个。", "校验失败", MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
-                if (_baMainUp3Stars.Count + _baSubUp3Stars.Count > threeStarCount - 1) { CustomMessageBox.Show(Window.GetWindow(this), "主UP + 次UP 数量不能超过（3星总数 - 1）。", "校验失败", MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
+                if (_baSubUp3Stars.Count > threeStarCount - 2) { CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Format("Advanced.Validate.SubUpMaxFormat", threeStarCount - 2), LocalizationService.Get("Advanced.Validate.Title"), MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
+                if (_baMainUp3Stars.Count + _baSubUp3Stars.Count > threeStarCount - 1) { CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Get("Advanced.Validate.MainSubUpMax"), LocalizationService.Get("Advanced.Validate.Title"), MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
 
-                if (!TryParseBAProb(TxtBAUp3StarProb.Text, "主UP3星角色概率", out up3Prob)) return false;
+                if (!TryParseBAProb(TxtBAUp3StarProb.Text, LocalizationService.Get("Advanced.Field.MainUp3StarProb"), out up3Prob)) return false;
                 if (_baSubUp3Stars.Count > 0)
                 {
-                    if (!TryParseBAProbAllowEmpty(TxtBASubUp3StarProb.Text, "次UP3星角色概率", out subUp3Prob)) return false;
+                    if (!TryParseBAProbAllowEmpty(TxtBASubUp3StarProb.Text, LocalizationService.Get("Advanced.Field.SubUp3StarProb"), out subUp3Prob)) return false;
                 }
                 else
                 {
-                    if (!string.IsNullOrWhiteSpace(TxtBASubUp3StarProb.Text)) { CustomMessageBox.Show(Window.GetWindow(this), "未选择次UP学生时，“次UP3星角色概率”必须为空。", "校验失败", MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
+                    if (!string.IsNullOrWhiteSpace(TxtBASubUp3StarProb.Text)) { CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Get("Advanced.Validate.SubUpProbEmpty"), LocalizationService.Get("Advanced.Validate.Title"), MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
                     subUp3Prob = 0;
                 }
 
-                if (up3Prob + subUp3Prob > threeStarProb + 1e-9) { CustomMessageBox.Show(Window.GetWindow(this), "主UP + 次UP 概率之和不能超过 3星学生总概率。", "校验失败", MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
+                if (up3Prob + subUp3Prob > threeStarProb + 1e-9) { CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Get("Advanced.Validate.MainSubSumOver"), LocalizationService.Get("Advanced.Validate.Title"), MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
 
                 mainUp3 = string.Join(",", _baMainUp3Stars);
                 subUp3 = string.Join(",", _baSubUp3Stars);

@@ -90,9 +90,9 @@ namespace RandomDrawer
             }
         }
 
-        public string AvatarDisplay => string.IsNullOrEmpty(_avatarFile) ? "选择头像..." : Path.GetFileName(_avatarFile);
-        public string IllustrationDisplay => string.IsNullOrEmpty(_illustrationFile) ? "选择立绘..." : Path.GetFileName(_illustrationFile);
-        public string SoundDisplay => string.IsNullOrEmpty(_soundFile) ? "选择音效..." : Path.GetFileName(_soundFile);
+        public string AvatarDisplay => string.IsNullOrEmpty(_avatarFile) ? LocalizationService.Get("Personalization.AvatarPlaceholder") : Path.GetFileName(_avatarFile);
+        public string IllustrationDisplay => string.IsNullOrEmpty(_illustrationFile) ? LocalizationService.Get("Personalization.IllustrationPlaceholder") : Path.GetFileName(_illustrationFile);
+        public string SoundDisplay => string.IsNullOrEmpty(_soundFile) ? LocalizationService.Get("Personalization.SoundPlaceholder") : Path.GetFileName(_soundFile);
 
         // 图标绑定到 TextBlock.Text 上，兼容层无法直接改写绑定值，因此在数据源侧先解析
         public string AvatarButtonIcon => IconSupport.Resolve(string.IsNullOrEmpty(_avatarFile) ? "\uE8B0" : "\uE70F");
@@ -188,7 +188,7 @@ namespace RandomDrawer
         }
         public void PlayEnterAsReverseAnimation(Action onComplete) => PlayEnterAnimation(onComplete);
 
-        public string UnsavedLabel => "个性化抽取对象";
+        public string UnsavedLabel => LocalizationService.Get("Personalization.UnsavedLabel");
 
         public bool HasUnsavedChanges()
         {
@@ -209,8 +209,8 @@ namespace RandomDrawer
             if (!HasUnsavedChanges()) return true;
 
             var r = CustomMessageBox.Show(Window.GetWindow(this),
-                "您已修改了个性化设置，确定要放弃并返回吗？",
-                "确认放弃", MessageBoxButton.YesNo, MessageBoxImage.Question, yesText: "放弃", noText: "取消", yesIcon: "\uE926");
+                LocalizationService.Get("Personalization.DiscardConfirm"),
+                LocalizationService.Get("Personalization.DiscardTitle"), MessageBoxButton.YesNo, MessageBoxImage.Question, yesText: LocalizationService.Get("Personalization.DiscardYes"), noText: LocalizationService.Get("Personalization.Cancel"), yesIcon: "\uE926");
             if (r == MessageBoxResult.Yes) _discardConfirmed = true;
             return r == MessageBoxResult.Yes;
         }
@@ -461,13 +461,12 @@ namespace RandomDrawer
             if (PoolHasHighlightColors())
             {
                 CustomMessageBox.Show(Window.GetWindow(this),
-                    "该卡池已启用高级设置中的「更醒目的颜色」，无法使用自定义颜色。\n\n" +
-                    "请先在「高级」设置中关闭「更醒目的颜色」。",
-                    "提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    LocalizationService.Get("Personalization.AdvancedColorBlocked"),
+                    LocalizationService.Get("Personalization.HintTitle"), MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
-            var dialog = new ColorPickerDialog("选择抽取对象颜色", row.ColorHex, true)
+            var dialog = new ColorPickerDialog(LocalizationService.Get("Personalization.ColorPicker.TargetTitle"), row.ColorHex, true)
             {
                 Owner = Window.GetWindow(this)
             };
@@ -510,7 +509,7 @@ namespace RandomDrawer
         private void ShowBackgroundColorPicker()
         {
             string initial = _draftSettings?.BackgroundColor ?? "";
-            var dialog = new ColorPickerDialog("选择背景颜色", initial, true)
+            var dialog = new ColorPickerDialog(LocalizationService.Get("Personalization.ColorPicker.BackgroundTitle"), initial, true)
             {
                 Owner = Window.GetWindow(this)
             };
@@ -714,14 +713,14 @@ namespace RandomDrawer
             if (!hasAny)
             {
                 CustomMessageBox.Show(Window.GetWindow(this),
-                    "当前没有对象设置了自定义颜色。",
-                    "提示", MessageBoxButton.OK, MessageBoxImage.Information);
+                    LocalizationService.Get("Personalization.NoCustomColors"),
+                    LocalizationService.Get("Personalization.HintTitle"), MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
 
             var r = CustomMessageBox.Show(Window.GetWindow(this),
-                "确定要清除所有对象的自定义颜色吗？",
-                "确认清除", MessageBoxButton.YesNo, MessageBoxImage.Question, yesText: "清除", noText: "取消", yesIcon: "\uE74D");
+                LocalizationService.Get("Personalization.ClearAllColorsConfirm"),
+                LocalizationService.Get("Personalization.ClearTitle"), MessageBoxButton.YesNo, MessageBoxImage.Question, yesText: LocalizationService.Get("Personalization.ClearYes"), noText: LocalizationService.Get("Personalization.Cancel"), yesIcon: "\uE74D");
             if (r != MessageBoxResult.Yes) return;
 
             foreach (var row in _rows) row.ColorHex = "";
@@ -730,17 +729,17 @@ namespace RandomDrawer
 
         private void ResetAllAvatars_Click(object sender, RoutedEventArgs e)
         {
-            ResetAllAssets("头像", row => !string.IsNullOrEmpty(row.AvatarFile), row => row.AvatarFile = "");
+            ResetAllAssets(LocalizationService.Get("Personalization.Avatar.Label"), row => !string.IsNullOrEmpty(row.AvatarFile), row => row.AvatarFile = "");
         }
 
         private void ResetAllIllustrations_Click(object sender, RoutedEventArgs e)
         {
-            ResetAllAssets("立绘", row => !string.IsNullOrEmpty(row.IllustrationFile), row => row.IllustrationFile = "");
+            ResetAllAssets(LocalizationService.Get("Personalization.Illustration.Label"), row => !string.IsNullOrEmpty(row.IllustrationFile), row => row.IllustrationFile = "");
         }
 
         private void ResetAllSounds_Click(object sender, RoutedEventArgs e)
         {
-            ResetAllAssets("音效", row => !string.IsNullOrEmpty(row.SoundFile), row => row.SoundFile = "");
+            ResetAllAssets(LocalizationService.Get("Personalization.Sound.Section"), row => !string.IsNullOrEmpty(row.SoundFile), row => row.SoundFile = "");
         }
 
         private void ResetAllAssets(string label, Func<PersonalizationRow, bool> hasValue, Action<PersonalizationRow> clear)
@@ -749,15 +748,15 @@ namespace RandomDrawer
             if (!_rows.Any(hasValue))
             {
                 CustomMessageBox.Show(Window.GetWindow(this),
-                    $"当前没有对象设置了{label}。",
-                    "提示", MessageBoxButton.OK, MessageBoxImage.Information);
+                    LocalizationService.Format("Personalization.NoneFormat", label),
+                    LocalizationService.Get("Personalization.HintTitle"), MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
 
             var r = CustomMessageBox.Show(Window.GetWindow(this),
-                $"确定要清除所有对象的{label}吗？",
-                "确认清除", MessageBoxButton.YesNo, MessageBoxImage.Question,
-                yesText: "清除", noText: "取消", yesIcon: "\uE74D");
+                LocalizationService.Format("Personalization.ClearAllConfirmFormat", label),
+                LocalizationService.Get("Personalization.ClearTitle"), MessageBoxButton.YesNo, MessageBoxImage.Question,
+                yesText: LocalizationService.Get("Personalization.ClearYes"), noText: LocalizationService.Get("Personalization.Cancel"), yesIcon: "\uE74D");
             if (r != MessageBoxResult.Yes) return;
 
             foreach (var row in _rows) clear(row);
@@ -797,7 +796,7 @@ namespace RandomDrawer
             bool isDefault = index == 0;
             bool isColor = index == 1;
 
-            BtnBgText.Text = isDefault ? "跟随主题" : (isColor ? "调整颜色" : "浏览...");
+            BtnBgText.Text = isDefault ? LocalizationService.Get("Personalization.Background.FollowTheme") : (isColor ? LocalizationService.Get("Personalization.Background.AdjustColor") : LocalizationService.Get("Personalization.Background.Browse"));
             BtnBgIcon.Text = isDefault ? "\uE81C" : (isColor ? "\uE790" : "\uE8E5");
             BtnBackgroundAction.IsEnabled = !isDefault;
             BtnBackgroundAction.Visibility = isDefault ? Visibility.Collapsed : Visibility.Visible;
@@ -899,8 +898,8 @@ namespace RandomDrawer
         {
             var dlg = new OpenFileDialog
             {
-                Title = "选择音效文件",
-                Filter = "音频文件|*.mp3;*.wav;*.wma;*.m4a;*.flac;*.aac;*.ogg|所有文件|*.*"
+                Title = LocalizationService.Get("Personalization.ChooseSoundFile"),
+                Filter = LocalizationService.Get("Personalization.AudioFilter")
             };
             if (dlg.ShowDialog() == true)
             {
@@ -920,8 +919,8 @@ namespace RandomDrawer
         {
             var dlg = new OpenFileDialog
             {
-                Title = "选择背景图片",
-                Filter = "图片文件|*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.webp|所有文件|*.*"
+                Title = LocalizationService.Get("Personalization.ChooseBackgroundImage"),
+                Filter = LocalizationService.Get("Personalization.ImageFilter")
             };
             if (dlg.ShowDialog() != true) return;
 
@@ -931,7 +930,7 @@ namespace RandomDrawer
             if (!valid.Contains(ext))
             {
                 CustomMessageBox.Show(Window.GetWindow(this),
-                    $"不支持的文件类型：{ext}", "不支持的格式",
+                    LocalizationService.Format("Personalization.UnsupportedFormatFormat", ext), LocalizationService.Get("Personalization.UnsupportedFormatTitle"),
                     MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
@@ -1243,13 +1242,8 @@ namespace RandomDrawer
         private void BtnAnimationHelp_Click(object sender, RoutedEventArgs e)
         {
             CustomMessageBox.Show(Window.GetWindow(this),
-                "抽取动画说明：\n\n" +
-                "· 无动画：抽取后直接显示结果。\n" +
-                "· 部分：只播放简化动画。\n" +
-                "· 完整：播放完整的抽取动画。\n\n" +
-                "只有卡池中至少一个抽取对象设置了头像或立绘时，动画才可用。\n" +
-                "请先在左侧为任意对象添加头像或立绘，再回来设置。",
-                "动画帮助", MessageBoxButton.OK, MessageBoxImage.Information);
+                LocalizationService.Get("Personalization.AnimationHelp"),
+                LocalizationService.Get("Personalization.AnimationHelpTitle"), MessageBoxButton.OK, MessageBoxImage.Information);
         }
         private void UpdatePreviewText(PersonalizationRow row)
         {
@@ -1560,7 +1554,7 @@ namespace RandomDrawer
         {
             var row = (sender as Button)?.DataContext as PersonalizationRow;
             if (row == null) return;
-            string path = SelectImageFile("选择头像图片");
+            string path = SelectImageFile(LocalizationService.Get("Personalization.ChooseAvatarImage"));
             if (!string.IsNullOrEmpty(path))
             {
                 row.AvatarFile = path;
@@ -1574,7 +1568,7 @@ namespace RandomDrawer
         {
             var row = (sender as Button)?.DataContext as PersonalizationRow;
             if (row == null) return;
-            string path = SelectImageFile("选择立绘图片");
+            string path = SelectImageFile(LocalizationService.Get("Personalization.ChooseIllustrationImage"));
             if (!string.IsNullOrEmpty(path))
             {
                 row.IllustrationFile = path;
@@ -1590,8 +1584,8 @@ namespace RandomDrawer
             if (row == null) return;
             var dlg = new OpenFileDialog
             {
-                Title = "选择音效文件",
-                Filter = "音频文件|*.mp3;*.wav;*.wma;*.m4a;*.flac;*.aac;*.ogg|所有文件|*.*"
+                Title = LocalizationService.Get("Personalization.ChooseSoundFile"),
+                Filter = LocalizationService.Get("Personalization.AudioFilter")
             };
             if (dlg.ShowDialog() == true) row.SoundFile = dlg.FileName;
         }
@@ -1628,7 +1622,7 @@ namespace RandomDrawer
             var dlg = new OpenFileDialog
             {
                 Title = title,
-                Filter = "图片文件|*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.webp|所有文件|*.*"
+                Filter = LocalizationService.Get("Personalization.ImageFilter")
             };
             if (dlg.ShowDialog() != true) return null;
 
@@ -1638,7 +1632,7 @@ namespace RandomDrawer
             if (!valid.Contains(ext))
             {
                 CustomMessageBox.Show(Window.GetWindow(this),
-                    $"不支持的文件类型：{ext}", "不支持的格式",
+                    LocalizationService.Format("Personalization.UnsupportedFormatFormat", ext), LocalizationService.Get("Personalization.UnsupportedFormatTitle"),
                     MessageBoxButton.OK, MessageBoxImage.Warning);
                 return null;
             }
@@ -1650,7 +1644,7 @@ namespace RandomDrawer
             if (_selectedRow == null)
             {
                 CustomMessageBox.Show(Window.GetWindow(this),
-                    "请先在左侧表格中选择一个抽取对象。", "提示",
+                    LocalizationService.Get("Personalization.SelectFirstPeriod"), LocalizationService.Get("Personalization.HintTitle"),
                     MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
@@ -1740,8 +1734,8 @@ namespace RandomDrawer
                     if (!hasBg)
                     {
                         var r = CustomMessageBox.Show(Window.GetWindow(this),
-                            "您选择了“图片”背景，但尚未指定背景图片。\n\n是否改为默认背景？",
-                            "未选择背景图片", MessageBoxButton.YesNo, MessageBoxImage.Question, yesText: "改为默认", noText: "取消", yesIcon: "\uE72C");
+                            LocalizationService.Get("Personalization.NoBackgroundImage"),
+                            LocalizationService.Get("Personalization.NoBackgroundImageTitle"), MessageBoxButton.YesNo, MessageBoxImage.Question, yesText: LocalizationService.Get("Personalization.SwitchDefault"), noText: LocalizationService.Get("Personalization.Cancel"), yesIcon: "\uE72C");
                         if (r == MessageBoxResult.Yes)
                         {
                             draft.BackgroundMode = BackgroundMode.Default;
@@ -1760,7 +1754,7 @@ namespace RandomDrawer
             catch (Exception ex)
             {
                 CustomMessageBox.Show(Window.GetWindow(this),
-                    "保存失败：" + ex.Message, "错误",
+                    string.Format(LocalizationService.Get("Personalization.SaveFailedFormat"), ex.Message), LocalizationService.Get("Personalization.ErrorTitle"),
                     MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }

@@ -1,4 +1,4 @@
-﻿using System.Windows;
+using System.Windows;
 
 namespace RandomDrawer
 {
@@ -8,7 +8,7 @@ namespace RandomDrawer
         public ResetPromptDialog(string poolName)
         {
             InitializeComponent();
-            MsgText.Text = $"卡池“{poolName}”已抽完！";
+            MsgText.Text = LocalizationService.Format("ResetPrompt.ExhaustedFormat", poolName);
         }
         private void Reset_Click(object sender, RoutedEventArgs e) { IsReset = true; DialogResult = true; }
         private void Close_Click(object sender, RoutedEventArgs e) => DialogResult = false;

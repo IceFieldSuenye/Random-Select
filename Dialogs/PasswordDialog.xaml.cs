@@ -29,8 +29,8 @@ namespace RandomDrawer
 
             if (setPassword)
             {
-                this.Title = "设置锁定密码";
-                TipText.Text = "当删除或修改此卡池时，需要验证密码才能继续。";
+                this.Title = LocalizationService.Get("Password.Title.Set");
+                TipText.Text = LocalizationService.Get("Password.Tip");
 
                 ConfirmPanel.Visibility = Visibility.Visible;
 
@@ -44,7 +44,7 @@ namespace RandomDrawer
             }
             else
             {
-                this.Title = "验证密码";
+                this.Title = LocalizationService.Get("Password.Title.Verify");
                 TipText.Text = message;
             }
         }
@@ -107,13 +107,13 @@ namespace RandomDrawer
         {
             if (string.IsNullOrWhiteSpace(PwdBox.Password))
             {
-                CustomMessageBox.Show(OwnerWindow, "密码不能为空！", "提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+                CustomMessageBox.Show(OwnerWindow, LocalizationService.Get("Password.EmptyPassword"), LocalizationService.Get("Dialogs.Common.Title.Info"), MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
             if (ConfirmPanel.Visibility == Visibility.Visible && PwdBox.Password != PwdBoxConfirm.Password)
             {
-                CustomMessageBox.Show(OwnerWindow, "两次输入的密码不一致！", "提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+                CustomMessageBox.Show(OwnerWindow, LocalizationService.Get("Password.Mismatch"), LocalizationService.Get("Dialogs.Common.Title.Info"), MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
@@ -123,13 +123,13 @@ namespace RandomDrawer
             {
                 if (string.IsNullOrWhiteSpace(TxtSecretQuestion.Text))
                 {
-                    CustomMessageBox.Show(OwnerWindow, "密保问题不能为空！", "提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    CustomMessageBox.Show(OwnerWindow, LocalizationService.Get("Password.EmptyQuestion"), LocalizationService.Get("Dialogs.Common.Title.Info"), MessageBoxButton.OK, MessageBoxImage.Warning);
                     TxtSecretQuestion.Focus();
                     return;
                 }
                 if (string.IsNullOrWhiteSpace(TxtSecretAnswer.Text))
                 {
-                    CustomMessageBox.Show(OwnerWindow, "密保答案不能为空！", "提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    CustomMessageBox.Show(OwnerWindow, LocalizationService.Get("Password.EmptyAnswer"), LocalizationService.Get("Dialogs.Common.Title.Info"), MessageBoxButton.OK, MessageBoxImage.Warning);
                     TxtSecretAnswer.Focus();
                     return;
                 }

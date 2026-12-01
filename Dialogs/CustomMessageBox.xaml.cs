@@ -50,12 +50,12 @@ namespace RandomDrawer
             return text;
         }
 
-        public static MessageBoxResult Show(Window owner, string message, string title = "提示",
+        public static MessageBoxResult Show(Window owner, string message, string title = null,
             MessageBoxButton button = MessageBoxButton.OK, MessageBoxImage image = MessageBoxImage.Information,
             string yesText = null, string noText = null, string yesIcon = null, string noIcon = null)
         {
             var msgBox = new CustomMessageBox();
-            msgBox.Title = title;
+            msgBox.Title = title ?? LocalizationService.Get("Dialogs.Common.Title.Info");
             msgBox.Owner = owner;
 
             msgBox.TxtMessage.Text = NormalizeMessage(message);
@@ -89,20 +89,20 @@ namespace RandomDrawer
             switch (button)
             {
                 case MessageBoxButton.OK:
-                    msgBox.AddButton("确定", MessageBoxResult.OK, true, yesIcon);
+                    msgBox.AddButton(LocalizationService.Get("Dialogs.Common.Ok"), MessageBoxResult.OK, true, yesIcon);
                     break;
                 case MessageBoxButton.OKCancel:
-                    msgBox.AddButton("取消", MessageBoxResult.Cancel, false, noIcon);
-                    msgBox.AddButton("确定", MessageBoxResult.OK, true, yesIcon);
+                    msgBox.AddButton(LocalizationService.Get("Dialogs.Common.Cancel"), MessageBoxResult.Cancel, false, noIcon);
+                    msgBox.AddButton(LocalizationService.Get("Dialogs.Common.Ok"), MessageBoxResult.OK, true, yesIcon);
                     break;
                 case MessageBoxButton.YesNo:
-                    msgBox.AddButton(string.IsNullOrWhiteSpace(noText) ? "取消" : noText, MessageBoxResult.No, false, noIcon);
-                    msgBox.AddButton(string.IsNullOrWhiteSpace(yesText) ? "确定" : yesText, MessageBoxResult.Yes, true, yesIcon);
+                    msgBox.AddButton(string.IsNullOrWhiteSpace(noText) ? LocalizationService.Get("Dialogs.Common.Cancel") : noText, MessageBoxResult.No, false, noIcon);
+                    msgBox.AddButton(string.IsNullOrWhiteSpace(yesText) ? LocalizationService.Get("Dialogs.Common.Ok") : yesText, MessageBoxResult.Yes, true, yesIcon);
                     break;
                 case MessageBoxButton.YesNoCancel:
-                    msgBox.AddButton(string.IsNullOrWhiteSpace(noText) ? "取消" : noText, MessageBoxResult.No, false, noIcon);
-                    msgBox.AddButton("取消", MessageBoxResult.Cancel, false, noIcon);
-                    msgBox.AddButton(string.IsNullOrWhiteSpace(yesText) ? "确定" : yesText, MessageBoxResult.Yes, true, yesIcon);
+                    msgBox.AddButton(string.IsNullOrWhiteSpace(noText) ? LocalizationService.Get("Dialogs.Common.Cancel") : noText, MessageBoxResult.No, false, noIcon);
+                    msgBox.AddButton(LocalizationService.Get("Dialogs.Common.Cancel"), MessageBoxResult.Cancel, false, noIcon);
+                    msgBox.AddButton(string.IsNullOrWhiteSpace(yesText) ? LocalizationService.Get("Dialogs.Common.Ok") : yesText, MessageBoxResult.Yes, true, yesIcon);
                     break;
             }
 
@@ -122,7 +122,7 @@ namespace RandomDrawer
             string checkboxText, out bool isChecked, MessageBoxImage image = MessageBoxImage.Information)
         {
             var msgBox = new CustomMessageBox();
-            msgBox.Title = title;
+            msgBox.Title = title ?? LocalizationService.Get("Dialogs.Common.Title.Info");
             msgBox.Owner = owner;
 
             msgBox.TxtMessage.Text = NormalizeMessage(message);
@@ -154,7 +154,7 @@ namespace RandomDrawer
             msgBox.ChkDontAsk.Visibility = Visibility.Visible;
             msgBox.ChkDontAsk.IsChecked = false;
 
-            msgBox.AddButton("确定", MessageBoxResult.OK, true);
+            msgBox.AddButton(LocalizationService.Get("Dialogs.Common.Ok"), MessageBoxResult.OK, true);
             msgBox.ShowDialog();
             isChecked = msgBox.ChkDontAsk.IsChecked == true;
             return msgBox._result;
@@ -167,7 +167,7 @@ namespace RandomDrawer
         public static UnsavedChoice ShowUnsavedChanges(Window owner, string message)
         {
             var msgBox = new CustomMessageBox();
-            msgBox.Title = "未保存的修改";
+            msgBox.Title = LocalizationService.Get("Dialogs.Common.Title.Unsaved");
             msgBox.Owner = owner;
 
             msgBox.TxtMessage.Text = NormalizeMessage(message);
@@ -179,9 +179,9 @@ namespace RandomDrawer
             UnsavedChoice result = UnsavedChoice.Cancel;
 
             // ★ 按钮顺序：取消、放弃、保留（默认 = 保留）
-            msgBox.AddCustomButton("取消", "\uE711", () => result = UnsavedChoice.Cancel, false);
-            msgBox.AddCustomButton("放弃", "\uE926", () => result = UnsavedChoice.Discard, false);
-            msgBox.AddCustomButton("保留", "\uE74E", () => result = UnsavedChoice.Keep, true);
+            msgBox.AddCustomButton(LocalizationService.Get("Dialogs.Common.Cancel"), "\uE711", () => result = UnsavedChoice.Cancel, false);
+            msgBox.AddCustomButton(LocalizationService.Get("Dialogs.Common.Discard"), "\uE926", () => result = UnsavedChoice.Discard, false);
+            msgBox.AddCustomButton(LocalizationService.Get("Dialogs.Common.Keep"), "\uE74E", () => result = UnsavedChoice.Keep, true);
 
             msgBox.ShowDialog();
             return result;
@@ -194,7 +194,7 @@ namespace RandomDrawer
         public static SaveChoice ShowSaveChanges(Window owner, string message)
         {
             var msgBox = new CustomMessageBox();
-            msgBox.Title = "未保存的修改";
+            msgBox.Title = LocalizationService.Get("Dialogs.Common.Title.Unsaved");
             msgBox.Owner = owner;
 
             msgBox.TxtMessage.Text = NormalizeMessage(message);
@@ -204,9 +204,9 @@ namespace RandomDrawer
 
             SaveChoice result = SaveChoice.Cancel;
 
-            msgBox.AddCustomButton("取消", "\uE711", () => result = SaveChoice.Cancel, false);
-            msgBox.AddCustomButton("不保存", "\uE926", () => result = SaveChoice.Discard, false);
-            msgBox.AddCustomButton("保存", "\uE74E", () => result = SaveChoice.Save, true);
+            msgBox.AddCustomButton(LocalizationService.Get("Dialogs.Common.Cancel"), "\uE711", () => result = SaveChoice.Cancel, false);
+            msgBox.AddCustomButton(LocalizationService.Get("Dialogs.Common.DontSave"), "\uE926", () => result = SaveChoice.Discard, false);
+            msgBox.AddCustomButton(LocalizationService.Get("Dialogs.Common.Save"), "\uE74E", () => result = SaveChoice.Save, true);
 
             msgBox.ShowDialog();
             return result;
@@ -220,7 +220,7 @@ namespace RandomDrawer
             MessageBoxImage image = MessageBoxImage.Question, string cancelText = null)
         {
             var msgBox = new CustomMessageBox();
-            msgBox.Title = title;
+            msgBox.Title = title ?? LocalizationService.Get("Dialogs.Common.Title.Info");
             msgBox.Owner = owner;
 
             msgBox.TxtMessage.Text = NormalizeMessage(message);

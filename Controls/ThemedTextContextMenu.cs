@@ -10,11 +10,11 @@ namespace RandomDrawer
     {
         public ThemedTextContextMenu()
         {
-            Items.Add(CreateItem("剪切", "\uE8C6", ApplicationCommands.Cut, "Ctrl+X"));
-            Items.Add(CreateItem("复制", "\uE8C8", ApplicationCommands.Copy, "Ctrl+C"));
-            Items.Add(CreateItem("粘贴", "\uE77F", ApplicationCommands.Paste, "Ctrl+V"));
+            Items.Add(CreateItem(LocalizationService.Get("Main.ContextMenu.Cut"), "\uE8C6", ApplicationCommands.Cut, "Ctrl+X"));
+            Items.Add(CreateItem(LocalizationService.Get("Main.ContextMenu.Copy"), "\uE8C8", ApplicationCommands.Copy, "Ctrl+C"));
+            Items.Add(CreateItem(LocalizationService.Get("Main.ContextMenu.Paste"), "\uE77F", ApplicationCommands.Paste, "Ctrl+V"));
             Items.Add(new Separator());
-            Items.Add(CreateItem("全选", "\uE8B3", ApplicationCommands.SelectAll, "Ctrl+A"));
+            Items.Add(CreateItem(LocalizationService.Get("Main.ContextMenu.SelectAll"), "\uE8B3", ApplicationCommands.SelectAll, "Ctrl+A"));
 
             Opened += (s, e) => ApplyTheme();
         }

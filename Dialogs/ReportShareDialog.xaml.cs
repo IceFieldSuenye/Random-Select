@@ -41,7 +41,7 @@ namespace RandomDrawer
         private Brush HoverFill => ThemedBrush("Ui.HoverSoft", Color.FromRgb(0xE3, 0xEF, 0xFC));
 
         /// <summary>复制成功后的气泡文案（多张时会带上序号）。</summary>
-        public string CopiedMessage { get; private set; } = "图片文件已复制到剪贴板";
+        public string CopiedMessage { get; private set; } = LocalizationService.Get("Reports.CopiedImage");
 
         /// <summary>用户这次是否真的点过复制（关掉弹窗不算，避免误弹「已复制」提示）。</summary>
         public bool Copied { get; private set; }
@@ -64,7 +64,7 @@ namespace RandomDrawer
 
             try
             {
-                if (IsPdfMode) Title = "预览抽取报告 PDF";
+                if (IsPdfMode) Title = LocalizationService.Get("Reports.PdfTitle");
                 BuildPreviewContextMenu();
                 BuildThumbnails();
                 ShowIndex(0);
@@ -85,14 +85,14 @@ namespace RandomDrawer
 
                 var copyItem = new MenuItem
                 {
-                    Header = "复制（C）",
+                    Header = LocalizationService.Get("Reports.CopyMenu"),
                     Icon = MenuIcon("\uE8C8")
                 };
                 copyItem.Click += (s, e) => CopyCurrentImage();
 
                 var openItem = new MenuItem
                 {
-                    Header = IsPdfMode ? "使用系统查看器打开（O）" : "使用系统图片查看器打开（O）",
+                    Header = IsPdfMode ? LocalizationService.Get("Reports.OpenViewerPdfMenu") : LocalizationService.Get("Reports.OpenViewerImageMenu"),
                     Icon = MenuIcon("\uEB9F")
                 };
                 openItem.Click += (s, e) => OpenCurrentWithSystemViewer();
@@ -184,7 +184,7 @@ namespace RandomDrawer
                 {
                     Clipboard.SetFileDropList(new System.Collections.Specialized.StringCollection { _pdfPath });
                     Copied = true;
-                    CopiedMessage = "PDF 已复制到剪贴板";
+                    CopiedMessage = LocalizationService.Get("Reports.PdfCopied");
                     ToastNotification.ShowSuccess(Window.GetWindow(this), CopiedMessage);
                     return;
                 }
@@ -201,12 +201,12 @@ namespace RandomDrawer
                 }
 
                 Copied = true;
-                CopiedMessage = _images.Count > 1 ? $"已复制第 {_index + 1} 张图片" : "图片已复制到剪贴板";
+                CopiedMessage = _images.Count > 1 ? LocalizationService.Format("Reports.CopiedImageNFormat", _index + 1) : LocalizationService.Get("Reports.CopiedImage");
                 ToastNotification.ShowSuccess(Window.GetWindow(this), CopiedMessage);
             }
             catch
             {
-                try { ToastNotification.ShowWarning(Window.GetWindow(this), "复制失败，请稍后再试"); } catch { }
+                try { ToastNotification.ShowWarning(Window.GetWindow(this), LocalizationService.Get("Reports.CopyFailed")); } catch { }
             }
         }
 
@@ -228,7 +228,7 @@ namespace RandomDrawer
                 {
                     if (_images.Count == 0) return;
                     path = Path.Combine(Path.GetTempPath(),
-                        $"抽取报告_{DateTime.Now:yyyyMMdd_HHmmss}.jpg");
+                        LocalizationService.Format("Reports.TempNameFormat", DateTime.Now.ToString("yyyyMMdd_HHmmss")));
 
                     var encoder = new JpegBitmapEncoder { QualityLevel = 92 };
                     var source = _images[Math.Min(_index, _images.Count - 1)];
@@ -243,7 +243,7 @@ namespace RandomDrawer
             }
             catch
             {
-                try { ToastNotification.ShowWarning(Window.GetWindow(this), "无法用系统图片查看器打开"); } catch { }
+                try { ToastNotification.ShowWarning(Window.GetWindow(this), LocalizationService.Get("Reports.OpenViewerFailed")); } catch { }
             }
         }
 
@@ -281,7 +281,7 @@ namespace RandomDrawer
                     Background = Brushes.Transparent,
                     ClipToBounds = true,
                     Cursor = Cursors.Hand,
-                    ToolTip = $"第 {i + 1} 张",
+                    ToolTip = LocalizationService.Format("Reports.ThumbTooltipFormat", i + 1),
                     Child = img
                 };
 
@@ -323,24 +323,24 @@ namespace RandomDrawer
             {
                 if (_images.Count > 1)
                     TxtPageIndicator.Text = IsPdfMode
-                        ? $"第{_index + 1}页/共{_images.Count}页"
-                        : $"第{_index + 1}张/共{_images.Count}张";
+                        ? LocalizationService.Format("Reports.PageFormat", _index + 1, _images.Count)
+                        : LocalizationService.Format("Reports.ImageFormat", _index + 1, _images.Count);
                 else
                     TxtPageIndicator.Text = "";
             }
 
             if (IsPdfMode)
             {
-                TxtSavedPath.Text = "PDF 已保存到：" + _pdfPath;
+                TxtSavedPath.Text = LocalizationService.Get("Reports.PdfSaved") + _pdfPath;
                 TxtSavedPath.ToolTip = _pdfPath;
             }
             else if (string.IsNullOrEmpty(path))
             {
-                TxtSavedPath.Text = "当前图片尚未保存到磁盘";
+                TxtSavedPath.Text = LocalizationService.Get("Reports.NotSaved");
             }
             else
             {
-                TxtSavedPath.Text = "当前图片已保存到：" + path;
+                TxtSavedPath.Text = LocalizationService.Get("Reports.ImageSaved") + path;
                 TxtSavedPath.ToolTip = path;
             }
 
@@ -462,7 +462,7 @@ namespace RandomDrawer
                 {
                     Clipboard.SetFileDropList(new System.Collections.Specialized.StringCollection { _pdfPath });
                     Copied = true;
-                    CopiedMessage = "PDF 已复制到剪贴板";
+                    CopiedMessage = LocalizationService.Get("Reports.PdfCopied");
                     ToastNotification.ShowSuccess(Window.GetWindow(this), CopiedMessage);
                     return;
                 }
@@ -484,8 +484,8 @@ namespace RandomDrawer
 
                 Copied = true;
                 CopiedMessage = _images.Count > 1
-                    ? $"已复制全部 {existing.Count} 张图片"
-                    : "图片文件已复制到剪贴板";
+                    ? LocalizationService.Format("Reports.CopiedAllFormat", existing.Count)
+                    : LocalizationService.Get("Reports.CopiedImage");
 
                 // 复制后弹窗保持打开，方便继续预览/切换
                 ToastNotification.ShowSuccess(Window.GetWindow(this), CopiedMessage);

@@ -11,16 +11,16 @@
         <!-- 初始页：标题 + 立即查看 -->
         <Grid x:Name="IntroPanel">
             <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
-                <TextBlock Text="查看抽取报告" FontSize="34" FontWeight="Bold"
+                <TextBlock Text="{DynamicResource GachaReport.Heading}" FontSize="34" FontWeight="Bold"
                            HorizontalAlignment="Center" Foreground="{DynamicResource Fg_000000}"/>
                 <TextBlock x:Name="TxtIntroPool" FontSize="14" Margin="0,12,0,0"
                            HorizontalAlignment="Center" Foreground="{DynamicResource Fg_888888}"/>
-                <Button Width="180" Height="44" Margin="0,30,0,0"
-                        FontSize="16" HorizontalAlignment="Center" Click="BtnView_Click">
+                <Button MinWidth="180" Height="44" Margin="0,30,0,0"
+                        FontSize="16" HorizontalAlignment="Center" Click="BtnView_Click" MaxWidth="240" Padding="12,0">
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
                         <TextBlock Text="&#xE721;" FontFamily="{StaticResource AppIconFont}"
                                    FontSize="16" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                        <TextBlock Text="立即查看" VerticalAlignment="Center"/>
+                        <TextBlock Text="{DynamicResource GachaReport.ViewNow}" VerticalAlignment="Center"/>
                     </StackPanel>
                 </Button>
             </StackPanel>
@@ -29,7 +29,7 @@
         <!-- 加载遮罩（窗口中心）：普通圆角进度条（无条纹） -->
         <Grid x:Name="LoadingPanel" Background="{DynamicResource Bg_F0F0F0}" Visibility="Collapsed">
             <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Width="380">
-                <TextBlock Text="正在整理抽取数据…" FontSize="16" HorizontalAlignment="Center"
+                <TextBlock Text="{DynamicResource GachaReport.Preparing}" FontSize="16" HorizontalAlignment="Center"
                            Foreground="{DynamicResource Fg_333333}"/>
                 <ProgressBar x:Name="LoadingBar" Height="10" Margin="0,16,0,0"
                              Style="{StaticResource PlainProgressBarStyle}"
@@ -77,21 +77,21 @@
             <StackPanel VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="0,0,0,18">
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,0,0,8">
                     <TextBlock x:Name="TxtFooterIcon" Text="&#xE946;" FontFamily="{StaticResource AppIconFont}" FontSize="12" VerticalAlignment="Center" Margin="0,0,5,0" Foreground="{DynamicResource Fg_888888}"/>
-                    <TextBlock Name="TxtFooterNote" Text="报告仅供娱乐。" FontSize="12" VerticalAlignment="Center" Foreground="{DynamicResource Fg_888888}"/>
+                    <TextBlock Name="TxtFooterNote" Text="{DynamicResource GachaReport.FooterNote}" FontSize="12" VerticalAlignment="Center" Foreground="{DynamicResource Fg_888888}"/>
                 </StackPanel>
 
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
-                    <Button x:Name="BtnShare" Width="110" Height="36" Margin="0,0,10,0" Click="BtnShare_Click">
+                    <Button x:Name="BtnShare" MinWidth="110" Height="36" Margin="0,0,10,0" Click="BtnShare_Click" MaxWidth="170" Padding="12,0">
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
                             <TextBlock Text="&#xE72D;" FontFamily="{StaticResource AppIconFont}" FontSize="14" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                            <TextBlock Text="分享" VerticalAlignment="Center"/>
+                            <TextBlock Text="{DynamicResource GachaReport.Share}" VerticalAlignment="Center"/>
                         </StackPanel>
                     </Button>
 
-                    <Button Width="110" Height="36" Click="BtnOk_Click">
+                    <Button MinWidth="110" Height="36" Click="BtnOk_Click" MaxWidth="170" Padding="12,0">
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
                             <TextBlock Text="&#xE73E;" FontFamily="{StaticResource AppIconFont}" FontSize="14" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                            <TextBlock Text="确定" VerticalAlignment="Center"/>
+                            <TextBlock Text="{DynamicResource DrawCommon.Confirm}" VerticalAlignment="Center"/>
                         </StackPanel>
                     </Button>
                 </StackPanel>

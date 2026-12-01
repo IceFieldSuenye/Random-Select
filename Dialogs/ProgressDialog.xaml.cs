@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Threading.Tasks;
 using System.Windows;
 
@@ -15,7 +15,7 @@ namespace RandomDrawer
             InitializeComponent();
 
             if (!string.IsNullOrWhiteSpace(title)) Title = title;
-            TxtStatus.Text = status ?? "正在处理…";
+            TxtStatus.Text = status ?? LocalizationService.Get("Progress.Working");
             CanClose = false;
         }
 

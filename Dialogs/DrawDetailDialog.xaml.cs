@@ -23,7 +23,7 @@ namespace RandomDrawer
             _drawn = drawn?.ToList() ?? new List<string>();
             _undrawn = undrawn?.ToList() ?? new List<string>();
 
-            TxtSummary.Text = $"已抽取数量：{_drawn.Count}    未抽取数量：{_undrawn.Count}";
+            TxtSummary.Text = LocalizationService.Format("DrawDetail.Summary", _drawn.Count, _undrawn.Count);
 
             Fill(PanelDrawn, _drawn);
             Fill(PanelUndrawn, _undrawn);
@@ -51,7 +51,7 @@ namespace RandomDrawer
             {
                 panel.Children.Add(new TextBlock
                 {
-                    Text = "（无）",
+                    Text = LocalizationService.Get("DrawDetail.None"),
                     FontSize = 13,
                     Opacity = 0.6,
                     Margin = new Thickness(0, 2, 0, 2)

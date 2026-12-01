@@ -23,8 +23,7 @@ namespace RandomDrawer
             if (!logs && !reports && !tempImages)
             {
                 CustomMessageBox.Show(Window.GetWindow(this),
-                    "请至少选择一项要清理的内容。",
-                    "提示", MessageBoxButton.OK, MessageBoxImage.Information);
+                    LocalizationService.Get("ClearCache.NothingSelected"), LocalizationService.Get("Dialogs.Common.Title.Info"), MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
 

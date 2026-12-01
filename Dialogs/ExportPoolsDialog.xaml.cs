@@ -25,10 +25,10 @@ namespace RandomDrawer
         /// </summary>
         public static string BuildDefaultFileName(IReadOnlyList<string> poolNames)
         {
-            if (poolNames == null || poolNames.Count == 0) return "卡池导出.zip";
+            if (poolNames == null || poolNames.Count == 0) return LocalizationService.Get("ExportPools.DefaultName");
 
             string first = PoolTransfer.SanitizeFolderName(poolNames[0]);
-            return poolNames.Count == 1 ? first + ".zip" : $"{first}等{poolNames.Count}个卡池.zip";
+            return poolNames.Count == 1 ? first + ".zip" : LocalizationService.Format("ExportPools.NameFormat", first, poolNames.Count);
         }
         public ExportPoolsDialog(IEnumerable<(string Name, string Dir)> pools, string currentPoolDir)
         {
@@ -65,7 +65,7 @@ namespace RandomDrawer
         private void UpdateCount()
         {
             int selected = _checks.Count(c => c.IsChecked == true);
-            TxtCount.Text = $"已选择 {selected} / {_checks.Count} 个";
+            TxtCount.Text = LocalizationService.Format("ExportPools.CountFormat", selected, _checks.Count);
             if (!_busy) BtnExport.IsEnabled = selected > 0;
         }
 
@@ -91,7 +91,7 @@ namespace RandomDrawer
 
             if (selected.Count == 0)
             {
-                CustomMessageBox.Show(OwnerWindow, "请至少选择一个卡池。", "提示",
+                CustomMessageBox.Show(OwnerWindow, LocalizationService.Get("ExportPools.NothingSelected"), LocalizationService.Get("Dialogs.Common.Title.Info"),
                     MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
@@ -103,14 +103,14 @@ namespace RandomDrawer
             {
                 if (!PoolFileOps.IsPoolLocked(pool.Dir)) continue;
 
-                var pwd = new PasswordDialog($"导出锁定的卡池“{pool.Name}”需要验证密码，导出后压缩包内为明文名单")
+                var pwd = new PasswordDialog(LocalizationService.Format("ExportPools.PasswordPromptFormat", pool.Name))
                 {
                     Owner = OwnerWindow
                 };
 
                 if (pwd.ShowDialog() != true)
                 {
-                    CustomMessageBox.Show(OwnerWindow, "已取消导出。", "提示",
+                    CustomMessageBox.Show(OwnerWindow, LocalizationService.Get("ExportPools.Cancelled"), LocalizationService.Get("Dialogs.Common.Title.Info"),
                         MessageBoxButton.OK, MessageBoxImage.Information);
                     return;
                 }
@@ -118,7 +118,7 @@ namespace RandomDrawer
                 string lockedName = System.IO.Path.GetFileName(pool.Dir);
                 if (!CryptoUtils.VerifyPassword(lockedName, pwd.Password))
                 {
-                    CustomMessageBox.Show(OwnerWindow, $"卡池“{pool.Name}”的密码错误，已取消导出。", "密码错误",
+                    CustomMessageBox.Show(OwnerWindow, LocalizationService.Format("ExportPools.WrongPasswordFormat", pool.Name), LocalizationService.Get("ExportPools.WrongPasswordTitle"),
                         MessageBoxButton.OK, MessageBoxImage.Error);
                     return;
                 }
@@ -128,8 +128,8 @@ namespace RandomDrawer
 
             var dialog = new SaveFileDialog
             {
-                Title = "保存卡池压缩包",
-                Filter = "卡池压缩包 (*.zip)|*.zip",
+                Title = LocalizationService.Get("ExportPools.SaveTitle"),
+                Filter = LocalizationService.Get("ExportPools.Filter"),
                 DefaultExt = ".zip",
                 AddExtension = true,
                 FileName = BuildDefaultFileName(selected.Select(x => x.Name).ToList()),
@@ -143,7 +143,7 @@ namespace RandomDrawer
             var progress = new Progress<(int done, int total, string name)>(p =>
             {
                 Progress.Value = p.total <= 0 ? 0 : p.done * 100.0 / p.total;
-                TxtStatus.Text = $"正在导出（{p.done}/{p.total}）：{p.name}";
+                TxtStatus.Text = LocalizationService.Format("ExportPools.ProgressFormat", p.done, p.total, p.name);
             });
 
             PoolTransfer.ExportResult result = null;
@@ -175,28 +175,28 @@ namespace RandomDrawer
             catch { }
 
             var message = new StringBuilder();
-            message.AppendLine($"成功导出 {ExportedCount} 个卡池。");
+            message.AppendLine(LocalizationService.Format("ExportPools.SuccessFormat", ExportedCount));
             if (decryptDirs.Count > 0)
             {
                 message.AppendLine();
-                message.AppendLine($"其中 {decryptDirs.Count} 个加密卡池已按「解密」方式导出：压缩包内为明文名单（data.txt），不含加密文件。");
+                message.AppendLine(LocalizationService.Format("ExportPools.DecryptFormat", decryptDirs.Count));
             }
             message.AppendLine();
-            message.AppendLine("保存位置：");
+            message.AppendLine(LocalizationService.Get("ExportPools.SaveLocation"));
             message.AppendLine(dialog.FileName);
 
             if (result != null && result.Errors.Count > 0)
             {
                 message.AppendLine();
-                message.AppendLine("以下内容导出失败：");
+                message.AppendLine(LocalizationService.Get("ExportPools.FailedList"));
                 foreach (var error in result.Errors.Take(12))
                     message.AppendLine("· " + error);
                 if (result.Errors.Count > 12)
-                    message.AppendLine($"· …… 另有 {result.Errors.Count - 12} 条");
+                    message.AppendLine(LocalizationService.Format("ExportPools.MoreFormat", result.Errors.Count - 12));
             }
 
             CustomMessageBox.Show(OwnerWindow, message.ToString().TrimEnd(),
-                ExportedCount > 0 ? "导出完成" : "导出失败",
+                ExportedCount > 0 ? LocalizationService.Get("ExportPools.DoneTitle") : LocalizationService.Get("ExportPools.FailedTitle"),
                 MessageBoxButton.OK,
                 ExportedCount > 0 ? MessageBoxImage.Information : MessageBoxImage.Warning);
 
@@ -214,7 +214,7 @@ namespace RandomDrawer
             Progress.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
             TxtStatus.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
             Progress.Value = busy ? 0 : 0;
-            TxtStatus.Text = busy ? "准备中…" : "";
+            TxtStatus.Text = busy ? LocalizationService.Get("ExportPools.Preparing") : "";
 
             if (!busy) UpdateCount();
         }

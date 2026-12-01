@@ -39,7 +39,7 @@ namespace RandomDrawer
             var versions = LoadVersionsFromResource();
             if (versions.Count == 0)
             {
-                AddVersion("更新日志", "读取失败", "", new[] { "未能读取内置的更新日志文件（Readme\\更新日志.txt）。" }, true);
+                AddVersion(LocalizationService.Get("Changelog.Title"), LocalizationService.Get("Changelog.ReadFailedTitle"), "", new[] { LocalizationService.Get("Changelog.ReadFailedBody") }, true);
                 return;
             }
 
@@ -54,7 +54,7 @@ namespace RandomDrawer
 
             var moreText = new TextBlock
             {
-                Text = "展开历史版本（" + (versions.Count - 1) + " 个）",
+                Text = LocalizationService.Format("Changelog.ExpandFormat", versions.Count - 1),
                 FontSize = 13,
                 HorizontalAlignment = HorizontalAlignment.Center
             };

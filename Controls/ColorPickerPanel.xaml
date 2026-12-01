@@ -33,7 +33,7 @@
 
     <StackPanel Width="320">
         <Grid Margin="0,0,0,8">
-            <TextBlock x:Name="TxtTitle" Text="编辑颜色"
+            <TextBlock x:Name="TxtTitle" Text="{DynamicResource ColorPicker.Title}"
                        FontSize="13" FontWeight="Bold"
                        Foreground="{DynamicResource Ui.TitleText}"
                        VerticalAlignment="Center"/>
@@ -118,7 +118,7 @@
             </Border>
 
             <StackPanel Grid.Column="2" Margin="10,0,0,0" VerticalAlignment="Top">
-                <TextBlock Text="十六进制" FontSize="11"
+                <TextBlock Text="{DynamicResource ColorPicker.Hex}" FontSize="11"
                            Foreground="{DynamicResource Fg_808080}" Margin="0,0,0,3"/>
                 <TextBox x:Name="TxtHex" Height="24" Padding="6,0" VerticalContentAlignment="Center"
                          FontFamily="Consolas" FontSize="12" MaxLength="7"
@@ -160,7 +160,7 @@
             </StackPanel>
         </Grid>
 
-        <TextBlock Text="常用颜色" FontSize="11"
+        <TextBlock Text="{DynamicResource ColorPicker.Common}" FontSize="11"
                    Foreground="{DynamicResource Fg_808080}" Margin="0,12,0,5"/>
         <UniformGrid x:Name="PresetGrid" Columns="12" HorizontalAlignment="Left"/>
 
@@ -170,14 +170,14 @@
                 <StackPanel Orientation="Horizontal">
                     <TextBlock Text="&#xE711;" FontFamily="{StaticResource AppIconFont}"
                                FontSize="11" VerticalAlignment="Center" Margin="0,0,4,0"/>
-                    <TextBlock Text="取消" VerticalAlignment="Center" FontSize="12"/>
+                    <TextBlock Text="{DynamicResource Dialogs.Common.Cancel}" VerticalAlignment="Center" FontSize="12"/>
                 </StackPanel>
             </Button>
             <Button x:Name="BtnOk" Width="72" Height="26" IsDefault="True" Click="Ok_Click">
                 <StackPanel Orientation="Horizontal">
                     <TextBlock Text="&#xE73E;" FontFamily="{StaticResource AppIconFont}"
                                FontSize="11" VerticalAlignment="Center" Margin="0,0,4,0"/>
-                    <TextBlock Text="确定" VerticalAlignment="Center" FontSize="12"/>
+                    <TextBlock Text="{DynamicResource Dialogs.Common.Ok}" VerticalAlignment="Center" FontSize="12"/>
                 </StackPanel>
             </Button>
         </StackPanel>

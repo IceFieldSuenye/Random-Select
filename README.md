@@ -4,19 +4,19 @@
 >
 > 本项目的大部分代码、文档与界面素材由 AI（DeepSeek）生成或辅助生成，可能存在错误、遗漏或不合理的实现。使用前请自行评估风险；发现问题欢迎反馈。
 
-一款面向 Windows 的随机抽取工具，支持卡池管理、加权随机、抽卡动画、历史记录、抽取报告与封面编辑。
+一款面向 Windows 的随机抽取工具，支持卡池管理、加权随机、抽卡动画、历史记录、抽取报告、封面编辑与多语言界面。
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D4.svg)](#系统要求)
 
 ## 下载
 
-最新版本：**3.78.0**
+最新版本：**3.79.0**
 
-- [下载 Random-Select-3.78.0.exe](https://github.com/IceFieldSuenye/Random-Select/releases/latest)
+- [下载 Random-Select-3.79.0.exe](https://github.com/IceFieldSuenye/Random-Select/releases/latest)
 - [全部版本与历史源码](https://github.com/IceFieldSuenye/Random-Select/releases)
 
-> 发布包只提供 3.78.0 一个 exe；3.77.0 及更早的版本以源码形式提供，不再提供 exe。
+> 发布包只提供 3.79.0 一个 exe；更早的版本以源码形式提供，不再提供 exe。
 
 ## 功能
 
@@ -27,6 +27,7 @@
 - **历史记录与报告**：记录每次抽取，生成抽取报告（长图 / PDF）并分享。
 - **封面编辑**：裁剪、文字、画笔、橡皮擦、图层与撤销。
 - **个性化**：浅色 / 深色主题、背景模糊、动画开关、简洁 / 详细布局。
+- **多语言界面**：内置简体中文与英文，也可导入 `.lang` 语言文件（见[语言](#语言)）。
 - **欢迎页与帮助**：首次启动引导，软件内提供完整帮助。
 
 ## 系统要求
@@ -36,11 +37,52 @@
 
 ## 使用
 
-1. 下载 `Random-Select-3.78.0.exe` 并双击运行。
+1. 下载 `Random-Select-3.79.0.exe` 并双击运行；如果提示缺少运行时，先安装 .NET 10 Desktop Runtime。
 2. 首次启动时按欢迎页提示选择卡池文件夹与资源文件夹。
 3. 在「选项 → 帮助」中查看卡池结构、抽取规则和各项设置的详细说明。
 
+启动参数（可选）：
+
+- `--fool`：以愚人节彩蛋模式启动（4 月 1 日正常启动也会触发）。
+- `--mute`：静音启动，关闭背景音乐与音效，仅对本次运行生效。
+
+设置与日志保存在 `%APPDATA%\Random Select`（`settings.ini` 为设置，`logs` 为运行日志）。
+
 卡池以文件夹为单位保存，每个卡池包含名单文件与封面等资源；具体格式见软件内帮助页。
+
+## 语言
+
+程序内置简体中文与英文。界面文本全部使用唯一的命名空间 ID，不硬编码在代码里，因此可以自行制作和修改语言。
+
+### 导入语言
+
+- 把语言文件（例如 `fr-FR.lang`）放入程序目录的 `Resource` 文件夹，启动后在「选项 → 常规 → 语言」的下拉中选择即可。
+- 也可以在「语言」卡片点「添加语言」，直接选择文件导入。
+- 内置语言同时嵌入程序，删除 `Resource` 文件夹也能正常使用；外部文件优先于内置文件。
+
+### 编辑语言文件
+
+语言文件是 UTF-8 纯文本，扩展名为 `.lang`，结构如下：
+
+```ini
+[Language]
+Language=English
+Region=US
+Author=你的名字
+Version=1
+Direction=LTR
+
+Main.BottomBar.DrawOnce=Draw Once
+Main.BottomBar.DrawMulti=Draw Multiple
+```
+
+- `[Language]` 段声明语言信息：`Language` 是语言名称、`Region` 是地区，两者共同作为该语言的唯一标识（如「简体中文 / 中国大陆」与「English / US」）。
+- `键名=文本`：等号左边是命名空间 ID，**不能修改**；等号右边是界面文本。
+- 特殊字符：
+  - `\n` 表示换行。例如 `Main.BottomBar.DrawOnce=第一行\n第二行` 会显示为两行。
+  - `{0}`、`{1}` 等是占位符，会被替换成数量、名称等内容，**必须保留且顺序不能变**。
+  - 以 `;` 或 `#` 开头的行是注释，可以按需增删。
+- 缺失的条目会自动用「替代语言」补全；没有设置替代语言时，用简体中文补全。缺失较多时，「语言」卡片会提示缺失条数。
 
 ## 从源码构建
 
@@ -64,17 +106,18 @@ dotnet publish "Random Select.csproj" -c Release -r win-x64 --self-contained fal
 | `Pages/` | 主页、历史记录、抽取报告、抽取结果、抽取动画、选项、编辑封面等页面 |
 | `Dialogs/` | 各类对话框、弹窗与浮动面板 |
 | `Controls/` | 自定义控件与交互辅助（开关、卡片、搜索框、提示气泡等） |
-| `Core/` | 抽取引擎、卡池读写、封面处理、主题、日志等核心逻辑 |
+| `Core/` | 抽取引擎、卡池读写、封面处理、主题、日志、多语言等核心逻辑 |
 | `Interfaces/` | 页面 / 按钮宿主等接口定义 |
 | `Models/` | 高级抽卡规则等数据模型 |
 | `Assets/` | 图标、默认封面与程序清单 |
+| `Resource/` | 内置语言文件（`zh-CN.lang`、`en-US.lang`）与图标资源 |
 | `Readme/更新日志.txt` | 更新日志（编译时内嵌到程序） |
 | `LICENSE` | MIT 许可证 |
 | `THIRD-PARTY-NOTICES.md` | 第三方组件与开源声明 |
 
 ## 历史版本说明
 
-- **3.78.0** 是当前最新版本；3.77.0 为内容更新版本，仓库根目录即 3.78.0 源码（源码已按 `Pages / Dialogs / Controls / Core` 分目录）。
+- **3.79.0** 是当前最新版本，新增多语言支持并重构了帮助页；仓库根目录即 3.79.0 源码（源码按 `Pages / Dialogs / Controls / Core / Resource` 分目录）。
 - **3.9.3 之前的版本源码在早期整理时被误删，无法恢复。** 那些版本已经具备基础的随机抽取功能；由于源码缺失，不再提供对应版本。
 - 每个历史版本在 Releases 中以源码压缩包形式提供，不再提供 exe。
 

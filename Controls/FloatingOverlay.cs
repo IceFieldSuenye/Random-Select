@@ -171,7 +171,7 @@ namespace RandomDrawer
                 Background = Brushes.Transparent,
                 BorderThickness = new Thickness(0),
                 Padding = new Thickness(0),
-                ToolTip = "关闭",
+                ToolTip = LocalizationService.Get("Common.Close"),
                 Cursor = Cursors.Arrow
             };
             closeBtn.SetResourceReference(Control.ForegroundProperty, "Fg_666666");
@@ -605,7 +605,7 @@ namespace RandomDrawer
         {
             var win = new Window
             {
-                Title = title ?? "提示",
+                Title = title ?? LocalizationService.Get("Dialogs.Common.Title.Info"),
                 SizeToContent = SizeToContent.WidthAndHeight,
                 WindowStartupLocation = WindowStartupLocation.CenterScreen,
                 ShowInTaskbar = false,
@@ -639,7 +639,14 @@ namespace RandomDrawer
         /// <summary>实际用于承载浮层的窗口（优先显式 Owner，其次视觉树上的窗口）。</summary>
         public Window OwnerWindow => Owner ?? Window.GetWindow(this) ?? Application.Current?.MainWindow;
 
-        public string Title { get; set; } = "提示";
+        public static readonly DependencyProperty TitleProperty = DependencyProperty.Register(
+            nameof(Title), typeof(string), typeof(FloatingDialogBase), new PropertyMetadata(string.Empty));
+
+        public string Title
+        {
+            get => (string)GetValue(TitleProperty);
+            set => SetValue(TitleProperty, value);
+        }
 
         /// <summary>标题栏左侧图标（Segoe Fluent Icons 字符），为空则不显示。</summary>
         public string TitleIcon { get; set; }

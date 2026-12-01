@@ -272,7 +272,9 @@ namespace RandomDrawer
             // 页面下方跟着跳动 —— 这里把所有页签的第二行统一到最高那一档。
             Loaded += (s, e) =>
             {
-                try { UpdateTabIndicator(false); NormalizeRibbonHeight(); } catch { }
+                try { UpdateTabIndicator(false); NormalizeRibbonHeight(); UpdateTabStripPosition(); } catch { }
+                LocalizationService.LanguageChanged -= OnLanguageChangedForTabStrip;
+                LocalizationService.LanguageChanged += OnLanguageChangedForTabStrip;
             };
             BringTextLayerToFront();
             SetZoom(100);
@@ -294,6 +296,7 @@ namespace RandomDrawer
             // 3.36：离开页面时把 GIF / 进度条计时器停掉（页面被移出可视化树就没人 Tick 了）
             Unloaded += (s, e) =>
             {
+                LocalizationService.LanguageChanged -= OnLanguageChangedForTabStrip;
                 try { EndColorPick(false); } catch { }
                 try { StopGifPlayback(); } catch { }
                 try { StopMediaProgressTimer(); } catch { }
@@ -332,7 +335,7 @@ namespace RandomDrawer
         // 离开确认（有修改时：保存 / 不保存 / 取消）
         // ================================================================
 
-        public string UnsavedLabel => "编辑卡池封面";
+        public string UnsavedLabel => LocalizationService.Get("Cover.PageTitle");
 
         public bool HasUnsavedChanges() => _dirty;
 
@@ -341,7 +344,7 @@ namespace RandomDrawer
             if (!_dirty) return true;
 
             var choice = CustomMessageBox.ShowSaveChanges(Window.GetWindow(this),
-                "封面有未保存的修改。\n\n是否保存后再离开？");
+                LocalizationService.Get("Cover.UnsavedConfirm"));
 
             switch (choice)
             {
@@ -861,7 +864,7 @@ namespace RandomDrawer
                     double value = _gifFrameIndex * 100.0 / (_gifDecoder.Frames.Count - 1);
                     SlMediaProgress.Value = Math.Max(0, Math.Min(100, value));
                     if (TxtMediaTime != null)
-                        TxtMediaTime.Text = (_gifFrameIndex + 1) + " / " + _gifDecoder.Frames.Count + " 帧";
+                        TxtMediaTime.Text = LocalizationService.Format("Cover.FrameCountFormat", _gifFrameIndex + 1, _gifDecoder.Frames.Count);
                 }
                 else
                 {
@@ -903,7 +906,7 @@ namespace RandomDrawer
                 else if (_gifDecoder != null && _gifDecoder.Frames.Count > 1)
                 {
                     int frame = (int)Math.Round(ratio * (_gifDecoder.Frames.Count - 1));
-                    tip = $"第 {frame + 1} / {_gifDecoder.Frames.Count} 帧";
+                    tip = LocalizationService.Format("Cover.FrameHoverFormat", frame + 1, _gifDecoder.Frames.Count);
                 }
                 if (tip != null && !Equals(SlMediaProgress.ToolTip, tip))
                     SlMediaProgress.ToolTip = tip;
@@ -1022,7 +1025,7 @@ namespace RandomDrawer
         {
             try
             {
-                if (TxtImportText != null) TxtImportText.Text = _hasMedia ? "替换封面" : "导入封面";
+                if (TxtImportText != null) TxtImportText.Text = _hasMedia ? LocalizationService.Get("Cover.ReplaceCover") : LocalizationService.Get("Cover.ImportCover");
             }
             catch { }
         }
@@ -1037,8 +1040,8 @@ namespace RandomDrawer
         {
             var dlg = new OpenFileDialog
             {
-                Title = "选择卡池封面",
-                Filter = "支持的媒体文件|*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.webp;*.mp4;*.avi;*.mkv;*.mov;*.wmv;*.m4v;*.webm|图片文件|*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.webp|视频文件|*.mp4;*.avi;*.mkv;*.mov;*.wmv;*.m4v;*.webm|所有文件|*.*"
+                Title = LocalizationService.Get("Cover.PickCoverTitle"),
+                Filter = LocalizationService.Get("Cover.FilterCover")
             };
             if (dlg.ShowDialog() != true) return;
 
@@ -1066,8 +1069,8 @@ namespace RandomDrawer
         {
             if (!_hasMedia)
             {
-                CustomMessageBox.Show(Window.GetWindow(this), "请先导入封面图片、GIF 或视频。",
-                    "还没有封面", MessageBoxButton.OK, MessageBoxImage.Information);
+                CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Get("Cover.NoMedia"),
+                    LocalizationService.Get("Cover.NoMediaTitle"), MessageBoxButton.OK, MessageBoxImage.Information);
                 return false;
             }
 
@@ -1079,8 +1082,8 @@ namespace RandomDrawer
                 if (string.IsNullOrEmpty(customThumb) || !File.Exists(customThumb))
                 {
                     CustomMessageBox.Show(Window.GetWindow(this),
-                        "「自定义缩略图」还没有导入图片。\n\n请先导入缩略图图片，或者把缩略图切换成「默认」「使用原封面缩略图」。",
-                        "还不能保存", MessageBoxButton.OK, MessageBoxImage.Warning);
+                        LocalizationService.Get("Cover.CustomThumbMissing"),
+                        LocalizationService.Get("Cover.CannotSaveTitle"), MessageBoxButton.OK, MessageBoxImage.Warning);
                     return false;
                 }
             }
@@ -1094,8 +1097,8 @@ namespace RandomDrawer
                 {
                     bool dontAsk = false;
                     CustomMessageBox.ShowWithCheckbox(Window.GetWindow(this),
-                        "这个视频封面带有音频。\n\n「封面视频音频」目前是实验性功能（默认关闭）：保存后只会使用视频画面，不会播放它的声音。",
-                        "视频封面的音频不会被采用", "不再提示", out dontAsk, MessageBoxImage.Information);
+                        LocalizationService.Get("Cover.VideoAudioNotice"),
+                        LocalizationService.Get("Cover.VideoAudioNoticeTitle"), LocalizationService.Get("Dialogs.Common.DontAsk"), out dontAsk, MessageBoxImage.Information);
                     if (dontAsk)
                     {
                         App.CoverAudioNoticeDismissed = true;
@@ -1122,8 +1125,8 @@ namespace RandomDrawer
                     else
                     {
                         CustomMessageBox.Show(Window.GetWindow(this),
-                            "保存批注图层失败。\n\n可能是这个位置没有写入权限，或者磁盘已满。",
-                            "保存失败", MessageBoxButton.OK, MessageBoxImage.Warning);
+                            LocalizationService.Get("Cover.OverlaySaveFailed"),
+                            LocalizationService.Get("Cover.SaveFailedTitle"), MessageBoxButton.OK, MessageBoxImage.Warning);
                         return false;
                     }
                 }
@@ -1155,8 +1158,8 @@ namespace RandomDrawer
             catch (Exception ex)
             {
                 RuntimeLog.Error(ex, "保存封面批注失败");
-                CustomMessageBox.Show(Window.GetWindow(this), "保存封面失败：" + ex.Message,
-                    "保存失败", MessageBoxButton.OK, MessageBoxImage.Warning);
+                CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Format("Cover.SaveFailedFormat", ex.Message),
+                    LocalizationService.Get("Cover.SaveFailedTitle"), MessageBoxButton.OK, MessageBoxImage.Warning);
                 return false;
             }
         }
@@ -1477,7 +1480,7 @@ namespace RandomDrawer
             {
                 try
                 {
-                    ToastNotification.ShowWarning(Window.GetWindow(this), "请先在文本框里选中要加荧光的文字");
+                    ToastNotification.ShowWarning(Window.GetWindow(this), LocalizationService.Get("Cover.SelectTextForHighlight"));
                 }
                 catch { }
                 return;
@@ -1525,8 +1528,8 @@ namespace RandomDrawer
         {
             if (!_hasMedia)
             {
-                CustomMessageBox.Show(Window.GetWindow(this), "请先导入封面图片、GIF 或视频。",
-                    "还没有封面", MessageBoxButton.OK, MessageBoxImage.Information);
+                CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Get("Cover.NoMedia"),
+                    LocalizationService.Get("Cover.NoMediaTitle"), MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
 
@@ -2155,6 +2158,86 @@ namespace RandomDrawer
         }
 
         /// <summary>
+        /// 3.79.0-Snapshot-10：页签默认水平居中；多语言下左侧按钮组变宽时，居中位置会压到按钮组，
+        /// 这里测量后把页签整体右移，保证与左侧按钮组至少留 8 DIP。
+        /// </summary>
+        private void OnLanguageChangedForTabStrip()
+        {
+            Dispatcher.BeginInvoke(new Action(UpdateTabStripPosition),
+                System.Windows.Threading.DispatcherPriority.Loaded);
+        }
+
+        private void RibbonFirstRow_SizeChanged(object sender, SizeChangedEventArgs e)
+        {
+            Dispatcher.BeginInvoke(new Action(UpdateTabStripPosition),
+                System.Windows.Threading.DispatcherPriority.Loaded);
+        }
+
+        private void UpdateTabStripPosition()
+        {
+            try
+            {
+                FitToolLabels();
+                if (TabStrip == null || RibbonLeftGroup == null || RibbonFirstRow == null) return;
+                if (RibbonFirstRow.ActualWidth <= 0 || RibbonLeftGroup.ActualWidth <= 0 || TabStrip.ActualWidth <= 0) return;
+
+                TabStrip.Margin = new Thickness(0, 0, 0, 0);
+                TabStrip.UpdateLayout();
+
+                double leftRight = RibbonLeftGroup.TranslatePoint(new Point(RibbonLeftGroup.ActualWidth, 0), RibbonFirstRow).X;
+                double tabLeft = TabStrip.TranslatePoint(new Point(0, 0), RibbonFirstRow).X;
+                double gap = tabLeft - leftRight;
+                if (gap >= 8) return;
+
+                // 需要右移，但不能移出可用宽度（右侧留 8 DIP）
+                double maxShift = RibbonFirstRow.ActualWidth - TabStrip.ActualWidth - tabLeft - 8;
+                if (maxShift <= 0) return;
+                double shift = Math.Min(8 - gap, maxShift);
+                if (shift <= 0) return;
+                // 居中布局下，Margin.Left 会让元素右移 Margin.Left / 2
+                TabStrip.Margin = new Thickness(shift * 2, 0, 0, 0);
+            }
+            catch { }
+        }
+
+        /// <summary>
+        /// 3.79.0-Snapshot-10：工具块文字长度自适应——按钮宽度随内容变化（XAML MinWidth 56），
+        /// 字数超过按钮最大宽度（MaxWidth 96）时缩小字号，保证文字始终完整、不拆词、不出现省略号。
+        /// </summary>
+        private void FitToolLabels()
+        {
+            try
+            {
+                var style = TryFindResource("ToolLabel") as Style;
+                if (style == null) return;
+                foreach (var tb in FindVisualChildren<TextBlock>(this))
+                {
+                    if (tb.Style != style || string.IsNullOrEmpty(tb.Text)) continue;
+                    const double MinFont = 9.5;
+                    const double MaxFont = 11.0;
+                    const double avail = 92.0;
+                    tb.FontSize = MaxFont;
+                    tb.Measure(new Size(double.PositiveInfinity, 24));
+                    double w = tb.DesiredSize.Width;
+                    if (w > avail && w > 0)
+                        tb.FontSize = Math.Max(MinFont, Math.Min(MaxFont, Math.Round(MaxFont * avail / w * 2) / 2));
+                }
+            }
+            catch { }
+        }
+
+        private static IEnumerable<T> FindVisualChildren<T>(DependencyObject root) where T : DependencyObject
+        {
+            int count = VisualTreeHelper.GetChildrenCount(root);
+            for (int i = 0; i < count; i++)
+            {
+                var child = VisualTreeHelper.GetChild(root, i);
+                if (child is T t) yield return t;
+                foreach (var d in FindVisualChildren<T>(child)) yield return d;
+            }
+        }
+
+        /// <summary>
         /// 3.37：页签指示条跟随选中项平滑滑动（参考选项页导航指示条），
         /// 横线只盖在文字下方，颜色是灰色。
         /// </summary>
@@ -2451,7 +2534,7 @@ namespace RandomDrawer
                 if (ThumbCornerIcon != null)
                     ThumbCornerIcon.CornerRadius = new CornerRadius(round ? Math.Min(4, Math.Max(1.5, _thumbRadius / 2.5)) : 1.5);
                 if (LblThumbCorner != null)
-                    LblThumbCorner.Text = round ? "切换为方角" : "切换为圆角";
+                    LblThumbCorner.Text = round ? LocalizationService.Get("Cover.Thumb.ToggleSquare") : LocalizationService.Get("Cover.Thumb.ToggleRound");
                 // 3.77.0-snapshot-4：本页所有按钮的悬浮提示已移除，这里不再挂 ToolTip。
             }
             catch { }
@@ -2471,7 +2554,7 @@ namespace RandomDrawer
                 catch { has = false; }
 
                 if (TxtImportThumbLabel != null)
-                    TxtImportThumbLabel.Text = has ? "更换缩略图\n图片" : "导入缩略图\n图片";
+                    TxtImportThumbLabel.Text = has ? LocalizationService.Get("Cover.Thumb.ChangeLabel") : LocalizationService.Get("Cover.Thumb.ImportLabel");
                 if (TxtImportThumbIcon != null)
                     TxtImportThumbIcon.Text = has ? "\uE72C" : "\uE8B9";
             }
@@ -2541,8 +2624,8 @@ namespace RandomDrawer
                 if (mode == PoolCover.ThumbMode.Cover && IsAnimatedCover())
                 {
                     var result = CustomMessageBox.Show(Window.GetWindow(this),
-                        "当前封面是动画（GIF）或视频。主界面卡片的缩略图只支持静态图片，继续将仅截取第一帧。\n\n是否继续？",
-                        "使用原封面缩略图", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+                        LocalizationService.Get("Cover.Thumb.AnimatedConfirm"),
+                        LocalizationService.Get("Cover.Thumb.UseOriginalTitle"), MessageBoxButton.YesNo, MessageBoxImage.Warning);
                     if (result != MessageBoxResult.Yes)
                     {
                         SyncThumbRibbon();
@@ -2558,8 +2641,8 @@ namespace RandomDrawer
                     {
                         bool dontAsk = false;
                         CustomMessageBox.ShowWithCheckbox(Window.GetWindow(this),
-                            "「使用原封面缩略图」会保留封面上的批注：卡片缩略图里能看到你画的文字与笔迹。\n\n保存时会把「封面 + 批注」合成成一张图，放进卡池目录（cover_thumb_auto.png），主界面卡片直接用这张图。",
-                            "使用原封面缩略图", "不再提示", out dontAsk, MessageBoxImage.Information);
+                            LocalizationService.Get("Cover.Thumb.OverlayNotice"),
+                            LocalizationService.Get("Cover.Thumb.UseOriginalTitle"), LocalizationService.Get("Dialogs.Common.DontAsk"), out dontAsk, MessageBoxImage.Information);
                         if (dontAsk)
                         {
                             App.ThumbOverlayNoticeDismissed = true;
@@ -3028,7 +3111,7 @@ namespace RandomDrawer
                     return Path.GetFileName(_poolDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
             }
             catch { }
-            return "卡池";
+            return LocalizationService.Get("Cover.PoolFallback");
         }
 
         /// <summary>缩略图预览位图：默认样式没有图；原封面用当前编辑画面（实时同步未保存的编辑）。</summary>
@@ -3162,7 +3245,7 @@ namespace RandomDrawer
                     BorderThickness = new Thickness(1),
                     Child = new TextBlock
                     {
-                        Text = "暂未导入图片",
+                        Text = LocalizationService.Get("Cover.Thumb.NoImage"),
                         FontSize = 14,
                         Foreground = BrushRes("Fg_808080", Color.FromRgb(0x80, 0x80, 0x80)),
                         HorizontalAlignment = HorizontalAlignment.Center,
@@ -3254,8 +3337,8 @@ namespace RandomDrawer
                     // 3.77.0-snapshot-8：缩略图只支持静态图片，GIF / 视频一律不收
                 var dlg = new OpenFileDialog
                 {
-                    Title = "选择封面缩略图",
-                    Filter = "图片文件|*.png;*.jpg;*.jpeg;*.bmp;*.webp;*.tif;*.tiff|所有文件|*.*",
+                    Title = LocalizationService.Get("Cover.Thumb.PickTitle"),
+                    Filter = LocalizationService.Get("Cover.Thumb.Filter"),
                 };
                 if (dlg.ShowDialog() != true) return;
                 if (string.IsNullOrEmpty(_poolDir)) return;
@@ -3266,14 +3349,14 @@ namespace RandomDrawer
                 if (Array.IndexOf(animatedExts, thumbExt) >= 0)
                 {
                     CustomMessageBox.Show(Window.GetWindow(this),
-                        "缩略图只支持静态图片（PNG / JPG / BMP / WEBP / TIFF）。\n\nGIF 和视频不能作为卡片缩略图，请换一张静态图片。",
-                        "不支持这个格式", MessageBoxButton.OK, MessageBoxImage.Warning);
+                        LocalizationService.Get("Cover.Thumb.AnimatedReject"),
+                        LocalizationService.Get("Cover.Thumb.UnsupportedTitle"), MessageBoxButton.OK, MessageBoxImage.Warning);
                     return;
                 }
 
                 if (!PoolCover.SaveCustomThumb(_poolDir, dlg.FileName))
                 {
-                    CustomMessageBox.Show(Window.GetWindow(this), "这张图片无法读取，换一张再试试。", "导入失败",
+                    CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Get("Cover.Thumb.Unreadable"), LocalizationService.Get("Cover.Thumb.ImportFailedTitle"),
                         MessageBoxButton.OK, MessageBoxImage.Warning);
                     return;
                 }
@@ -3367,7 +3450,7 @@ namespace RandomDrawer
             {
                 if (!_hasMedia)
                 {
-                    CustomMessageBox.Show(Window.GetWindow(this), "请先导入封面图片、GIF 或视频。", "还没有封面",
+                    CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Get("Cover.NoMedia"), LocalizationService.Get("Cover.NoMediaTitle"),
                         MessageBoxButton.OK, MessageBoxImage.Information);
                     return;
                 }
@@ -3384,11 +3467,11 @@ namespace RandomDrawer
                 if (!hasOverlay && !customThumb && (isVideo || isGif))
                 {
                     string filter = isVideo
-                        ? "视频文件|*.mp4;*.avi;*.mkv;*.mov;*.wmv;*.m4v;*.webm|所有文件|*.*"
-                        : "GIF 图片|*.gif|所有文件|*.*";
+                        ? LocalizationService.Get("Cover.FilterVideo")
+                        : LocalizationService.Get("Cover.FilterGif");
                     var save = new SaveFileDialog
                     {
-                        Title = "另存为",
+                        Title = LocalizationService.Get("Cover.SaveAsTitle"),
                         FileName = name + "_封面" + Path.GetExtension(_coverPath),
                         Filter = filter,
                     };
@@ -3402,9 +3485,9 @@ namespace RandomDrawer
                 {
                     var save = new SaveFileDialog
                     {
-                        Title = "另存为压缩包",
+                        Title = LocalizationService.Get("Cover.SaveAsZipTitle"),
                         FileName = name + "_封面.zip",
-                        Filter = "ZIP 压缩包|*.zip",
+                        Filter = LocalizationService.Get("Cover.FilterZip"),
                     };
                     if (save.ShowDialog() != true) return;
                     ExportZip(save.FileName, name, hasOverlay, customThumb);
@@ -3413,9 +3496,9 @@ namespace RandomDrawer
 
                 var img = new SaveFileDialog
                 {
-                    Title = "另存为图片",
+                    Title = LocalizationService.Get("Cover.SaveAsImageTitle"),
                     FileName = name + "_封面.png",
-                    Filter = "PNG 图片|*.png|JPEG 图片|*.jpg|BMP 图片|*.bmp|GIF 图片|*.gif|TIFF 图片|*.tif",
+                    Filter = LocalizationService.Get("Cover.FilterImage"),
                 };
                 if (img.ShowDialog() != true) return;
                 ExportImage(img.FileName);
@@ -3423,7 +3506,7 @@ namespace RandomDrawer
             catch (Exception ex)
             {
                 RuntimeLog.Error(ex, "封面编辑页：另存为失败");
-                CustomMessageBox.Show(Window.GetWindow(this), "另存为失败，请换个位置再试。", "另存为",
+                CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Get("Cover.SaveAsFailed"), LocalizationService.Get("Cover.SaveAsTitle"),
                     MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
@@ -3626,15 +3709,15 @@ namespace RandomDrawer
                 menu.Style = menuStyle;
             var itemStyle = TryFindResource(modern ? "Win11MenuItemStyle" : "LegacyMenuItemStyle") as Style;
 
-            AddHighlightMenuItem(menu, itemStyle, Color.FromRgb(0xFF, 0xF1, 0x8A), false, "高亮 · 黄色");
-            AddHighlightMenuItem(menu, itemStyle, Color.FromRgb(0xB9, 0xF2, 0xB0), false, "高亮 · 绿色");
-            AddHighlightMenuItem(menu, itemStyle, Color.FromRgb(0xFF, 0xC9, 0xD7), false, "高亮 · 粉色");
-            AddHighlightMenuItem(menu, itemStyle, Color.FromRgb(0xBC, 0xE1, 0xFF), false, "高亮 · 蓝色");
+            AddHighlightMenuItem(menu, itemStyle, Color.FromRgb(0xFF, 0xF1, 0x8A), false, LocalizationService.Get("Cover.Highlight.Yellow"));
+            AddHighlightMenuItem(menu, itemStyle, Color.FromRgb(0xB9, 0xF2, 0xB0), false, LocalizationService.Get("Cover.Highlight.Green"));
+            AddHighlightMenuItem(menu, itemStyle, Color.FromRgb(0xFF, 0xC9, 0xD7), false, LocalizationService.Get("Cover.Highlight.Pink"));
+            AddHighlightMenuItem(menu, itemStyle, Color.FromRgb(0xBC, 0xE1, 0xFF), false, LocalizationService.Get("Cover.Highlight.Blue"));
             // 3.41：高亮组与下划线组之间不再画分隔线
-            AddHighlightMenuItem(menu, itemStyle, Color.FromRgb(0xF2, 0xB8, 0x00), true, "下划线 · 黄色");
-            AddHighlightMenuItem(menu, itemStyle, Color.FromRgb(0x2E, 0xA0, 0x43), true, "下划线 · 绿色");
-            AddHighlightMenuItem(menu, itemStyle, Color.FromRgb(0xE0, 0x4A, 0x8B), true, "下划线 · 粉色");
-            AddHighlightMenuItem(menu, itemStyle, Color.FromRgb(0x1E, 0x7F, 0xD8), true, "下划线 · 蓝色");
+            AddHighlightMenuItem(menu, itemStyle, Color.FromRgb(0xF2, 0xB8, 0x00), true, LocalizationService.Get("Cover.Underline.Yellow"));
+            AddHighlightMenuItem(menu, itemStyle, Color.FromRgb(0x2E, 0xA0, 0x43), true, LocalizationService.Get("Cover.Underline.Green"));
+            AddHighlightMenuItem(menu, itemStyle, Color.FromRgb(0xE0, 0x4A, 0x8B), true, LocalizationService.Get("Cover.Underline.Pink"));
+            AddHighlightMenuItem(menu, itemStyle, Color.FromRgb(0x1E, 0x7F, 0xD8), true, LocalizationService.Get("Cover.Underline.Blue"));
 
             return menu;
         }
@@ -4079,7 +4162,7 @@ namespace RandomDrawer
                               : _penColor;
                 _colorBeforePanel = current;
                 // 3.33：文字 / 画笔共用一个「颜色」面板（作用对象由入口决定）
-                ColorPanel.SetColor(current, "颜色");
+                ColorPanel.SetColor(current, LocalizationService.Get("Cover.ColorTitle"));
 
                 // 3.39：外层为阴影留了 20 DIP 左边距，这里一并扣除；
                 // 尖角的最终位置在 Opened 里按真实屏幕坐标校正（Popup 可能被屏幕边缘挤动）。
@@ -5273,7 +5356,7 @@ namespace RandomDrawer
                 // 复制的是图片数据（不是文件），放到系统剪贴板
                 try { Clipboard.SetImage(cropped); } catch { }
 
-                ToastNotification.ShowSuccess(Window.GetWindow(this), "已复制选中的批注");
+                ToastNotification.ShowSuccess(Window.GetWindow(this), LocalizationService.Get("Cover.CopiedAnnotation"));
             }
             catch (Exception ex) { RuntimeLog.Error(ex, "封面编辑页：复制批注失败"); }
         }
@@ -5386,7 +5469,7 @@ namespace RandomDrawer
             }
             if (source == null)
             {
-                try { ToastNotification.ShowWarning(Window.GetWindow(this), "剪贴板里没有图片"); } catch { }
+                try { ToastNotification.ShowWarning(Window.GetWindow(this), LocalizationService.Get("Cover.ClipboardNoImage")); } catch { }
                 return;
             }
 
@@ -5562,13 +5645,13 @@ namespace RandomDrawer
             bool hasSel = HasSelection;
 
             // 3.43：菜单项带图标；粘贴始终可用（系统剪贴板里可能是图片，也可能是图片文件）
-            AddSelectMenuItem(menu, itemStyle, "\uE8C8", "复制", "Ctrl+C", hasSel, CopySelection);
-            AddSelectMenuItem(menu, itemStyle, "\uE8C6", "剪切", "Ctrl+X", hasSel, CutSelection);
-            AddSelectMenuItem(menu, itemStyle, "\uE77F", "粘贴", "Ctrl+V", true, PasteClipboard);
+            AddSelectMenuItem(menu, itemStyle, "\uE8C8", LocalizationService.Get("Cover.Menu.Copy"), "Ctrl+C", hasSel, CopySelection);
+            AddSelectMenuItem(menu, itemStyle, "\uE8C6", LocalizationService.Get("Cover.Menu.Cut"), "Ctrl+X", hasSel, CutSelection);
+            AddSelectMenuItem(menu, itemStyle, "\uE77F", LocalizationService.Get("Cover.Menu.Paste"), "Ctrl+V", true, PasteClipboard);
             AddSelectSeparator(menu, sepStyle);
-            AddSelectMenuItem(menu, itemStyle, "\uE74D", "删除", "Delete", hasSel, DeleteSelection);
+            AddSelectMenuItem(menu, itemStyle, "\uE74D", LocalizationService.Get("Cover.Menu.Delete"), "Delete", hasSel, DeleteSelection);
             AddSelectSeparator(menu, sepStyle);
-            AddSelectMenuItem(menu, itemStyle, "\uE8B3", "全选", "Ctrl+A", _hasMedia, SelectAll);
+            AddSelectMenuItem(menu, itemStyle, "\uE8B3", LocalizationService.Get("Cover.Menu.SelectAll"), "Ctrl+A", _hasMedia, SelectAll);
 
             return menu;
         }
@@ -6299,7 +6382,7 @@ namespace RandomDrawer
                     BorderThickness = new Thickness(1.2),
                     // 3.43：旋转按钮上鼠标是箭头（其它控件沿用原来的光标样式）
                     Cursor = Cursors.Arrow,
-                    ToolTip = "按住拖动旋转文本框",
+                    ToolTip = LocalizationService.Get("Cover.Tooltip.RotateText"),
                     Visibility = Visibility.Collapsed,
                     Child = new TextBlock
                     {
@@ -7235,7 +7318,7 @@ namespace RandomDrawer
                 _radiusBeforeOpen = target == RadiusTarget.Cover ? _coverRadius : _thumbRadius;
 
                 if (TxtRadiusTitle != null)
-                    TxtRadiusTitle.Text = target == RadiusTarget.Cover ? "封面圆角" : "卡片圆角";
+                    TxtRadiusTitle.Text = target == RadiusTarget.Cover ? LocalizationService.Get("Cover.Radius.Cover") : LocalizationService.Get("Cover.Radius.Card");
 
                 double value = _radiusBeforeOpen > 0.5 ? _radiusBeforeOpen : 9;
                 if (SlRadius != null)

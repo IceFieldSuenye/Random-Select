@@ -21,8 +21,8 @@ namespace RandomDrawer
     /// </summary>
     public static class WindowTitleFormatter
     {
-        /// <summary>没有填模板时使用的默认窗口标题。</summary>
-        public const string DefaultTitle = "随机抽取器";
+        /// <summary>没有填模板时使用的默认窗口标题（跟随界面语言，命名空间 ID：WindowTitle.Default）。</summary>
+        public static string DefaultTitle => LocalizationService.Get("WindowTitle.Default");
 
         private static readonly Regex TokenRegex = new Regex(
             @"\{(version|time|date|pool|page)\}",
@@ -154,15 +154,15 @@ namespace RandomDrawer
                 string name;
                 switch (c)
                 {
-                    case '\r': name = "回车"; break;
-                    case '\n': name = "换行"; break;
-                    case '\t': name = "制表符"; break;
-                    case '\0': name = "空字符"; break;
-                    default: name = $"控制字符 U+{(int)c:X4}"; break;
+                    case '\r': name = LocalizationService.Get("WindowTitle.CharReturn"); break;
+                    case '\n': name = LocalizationService.Get("WindowTitle.CharNewline"); break;
+                    case '\t': name = LocalizationService.Get("WindowTitle.CharTab"); break;
+                    case '\0': name = LocalizationService.Get("WindowTitle.CharNull"); break;
+                    default: name = LocalizationService.Format("WindowTitle.CharControlFormat", ((int)c).ToString("X4")); break;
                 }
                 if (!names.Contains(name)) names.Add(name);
             }
-            return string.Join("、", names);
+            return string.Join(LocalizationService.Get("WindowTitle.CharSeparator"), names);
         }
     }
 }

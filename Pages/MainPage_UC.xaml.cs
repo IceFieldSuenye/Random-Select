@@ -587,7 +587,7 @@ namespace RandomDrawer
             if (!_drawButtonsVisible) SetDrawButtonsVisibleInstant(true);
             BtnChallengeSurrender.Visibility = Visibility.Visible;
             BtnChallengeSurrender.SetResourceReference(Control.BackgroundProperty, "Bg_FFFFFF");
-            _surrenderHint ??= new HintBubble(BtnChallengeSurrender, "认输");
+            _surrenderHint ??= new HintBubble(BtnChallengeSurrender, LocalizationService.Get("Main.Surrender.Hint"));
 
             _lolController = new LolController(this, BtnDraw1, BtnDrawMulti);
             _lolController.Start();
@@ -619,7 +619,7 @@ namespace RandomDrawer
             MessageBus.Publish(new AppMessages.LolChanged());
 
             var win = Window.GetWindow(this);
-            if (win != null) ToastNotification.ShowSuccess(win, "挑战成功。", 2600);
+            if (win != null) ToastNotification.ShowSuccess(win, LocalizationService.Get("Main.Toast.ChallengeSuccess"), 2600);
             return true;
         }
 
@@ -640,7 +640,7 @@ namespace RandomDrawer
             SetSurrenderHover(true);
             try
             {
-                _surrenderHint ??= new HintBubble(BtnChallengeSurrender, "认输");
+                _surrenderHint ??= new HintBubble(BtnChallengeSurrender, LocalizationService.Get("Main.Surrender.Hint"));
                 // 与选项页「？」说明气泡一致：先显示在按钮底部中点，鼠标移动后跟随光标
                 _surrenderHint.Show(new Point(BtnChallengeSurrender.ActualWidth / 2,
                     BtnChallengeSurrender.ActualHeight));
@@ -652,7 +652,7 @@ namespace RandomDrawer
         {
             try
             {
-                _surrenderHint ??= new HintBubble(BtnChallengeSurrender, "认输");
+                _surrenderHint ??= new HintBubble(BtnChallengeSurrender, LocalizationService.Get("Main.Surrender.Hint"));
                 _surrenderHint.Show(e.GetPosition(BtnChallengeSurrender));
             }
             catch { }
@@ -836,7 +836,7 @@ namespace RandomDrawer
             else if (!quickLoaded) { _allPools.Clear(); UpdateUIState(); }
 
             ShowSyncingIndicator(false);
-            if (!string.IsNullOrEmpty(scanError)) scanErrors.Insert(0, "读取卡池失败：\n\n" + scanError);
+            if (!string.IsNullOrEmpty(scanError)) scanErrors.Insert(0, LocalizationService.Format("Main.Pool.ScanFailedBody", scanError));
             foreach (var err in scanErrors) RuntimeLog.Error(err);
             if (scanErrors.Count > 0)
             {
@@ -845,8 +845,8 @@ namespace RandomDrawer
                     try
                     {
                         CustomMessageBox.Show(Window.GetWindow(this),
-                            string.Join("\n\n", scanErrors) + "\n\n请检查卡池目录是否存在、是否有读取权限。",
-                            "读取卡池失败", MessageBoxButton.OK, MessageBoxImage.Warning);
+                            string.Join("\n\n", scanErrors) + "\n\n" + LocalizationService.Get("Main.Pool.ScanFailedHint"),
+                            LocalizationService.Get("Main.Pool.ScanFailedTitle"), MessageBoxButton.OK, MessageBoxImage.Warning);
                     }
                     catch { }
                 }), DispatcherPriority.Background);
@@ -1257,12 +1257,12 @@ namespace RandomDrawer
             {
                 RuntimeLog.Info("手动刷新卡池列表");
                 RefreshPoolsKeepingSelection(true);
-                ToastNotification.ShowSuccess(Window.GetWindow(this), "刷新成功");
+                ToastNotification.ShowSuccess(Window.GetWindow(this), LocalizationService.Get("Main.Pool.RefreshSuccess"));
             }
             catch (Exception ex)
             {
-                CustomMessageBox.Show(Window.GetWindow(this), "刷新失败：" + ex.Message,
-                    "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+                CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Format("Main.Pool.RefreshFailedFormat", ex.Message),
+                    LocalizationService.Get("Main.Common.Error"), MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
 
@@ -1274,8 +1274,8 @@ namespace RandomDrawer
                 string dir = _allPools[index].Dir;
                 if (!Directory.Exists(dir))
                 {
-                    CustomMessageBox.Show(Window.GetWindow(this), "卡池文件夹不存在：\n\n" + dir,
-                        "提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Format("Main.Pool.FolderMissingFormat", dir),
+                        LocalizationService.Get("Main.Common.Hint"), MessageBoxButton.OK, MessageBoxImage.Warning);
                     return;
                 }
 
@@ -1290,8 +1290,8 @@ namespace RandomDrawer
             catch (Exception ex)
             {
                 RuntimeLog.Error(ex, "浏览卡池文件夹失败");
-                CustomMessageBox.Show(Window.GetWindow(this), "无法打开文件夹：" + ex.Message,
-                    "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+                CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Format("Main.Pool.FolderOpenFailedFormat", ex.Message),
+                    LocalizationService.Get("Main.Common.Error"), MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
 
@@ -1591,7 +1591,7 @@ namespace RandomDrawer
                 try { dirs = Directory.GetDirectories(baseDir); }
                 catch (Exception ex)
                 {
-                    errors?.Add($"读取卡池目录失败：\n{baseDir}\n\n{ex.Message}");
+                    errors?.Add(LocalizationService.Format("Main.Pool.ReadDirFailedFormat", baseDir, ex.Message));
                     RuntimeLog.Error(ex, $"读取卡池目录失败：{baseDir}");
                     continue;
                 }
@@ -1660,22 +1660,22 @@ namespace RandomDrawer
                 if (File.Exists(txtFile))
                 {
                     try { content = CryptoUtils.ReadAllTextWithEncoding(txtFile); }
-                    catch (Exception ex) { errors?.Add($"读取卡池失败：\n{dir}\n\n{ex.Message}"); }
+                    catch (Exception ex) { errors?.Add(LocalizationService.Format("Main.Pool.ReadPoolFailedFormat", dir, ex.Message)); }
                 }
                 if (string.IsNullOrEmpty(content) && (File.Exists(lockFile) || File.Exists(zipFile)))
                 {
                     try { content = PoolArchive.ReadDataTxtFromArchive(dir); }
-                    catch (Exception ex) { errors?.Add($"读取卡池失败：\n{dir}\n\n{ex.Message}"); }
+                    catch (Exception ex) { errors?.Add(LocalizationService.Format("Main.Pool.ReadPoolFailedFormat", dir, ex.Message)); }
                 }
                 if (string.IsNullOrEmpty(content) && File.Exists(lockFile))
                 {
                     try { content = CryptoUtils.DecryptString(File.ReadAllText(lockFile)); }
-                    catch (Exception ex) { errors?.Add($"读取卡池失败：\n{dir}\n\n{ex.Message}"); }
+                    catch (Exception ex) { errors?.Add(LocalizationService.Format("Main.Pool.ReadPoolFailedFormat", dir, ex.Message)); }
                 }
 
                 if (string.IsNullOrEmpty(content))
                 {
-                    errors?.Add($"读取卡池失败：\n{dir}\n\ndata.txt / data.lock / data.zip 无法读取或内容为空。");
+                    errors?.Add(LocalizationService.Format("Main.Pool.ReadPoolEmptyFormat", dir));
                     return null;
                 }
                 bool isLocked = File.Exists(lockFile);
@@ -1721,7 +1721,7 @@ namespace RandomDrawer
             }
             catch (Exception ex)
             {
-                errors?.Add($"读取卡池失败：\n{dir}\n\n{ex.Message}");
+                errors?.Add(LocalizationService.Format("Main.Pool.ReadPoolFailedFormat", dir, ex.Message));
                 return null;
             }
         }
@@ -2185,7 +2185,7 @@ namespace RandomDrawer
                 var window = Window.GetWindow(this);
                 if (pool?.Items == null || pool.Items.Count == 0)
                 {
-                    CustomMessageBox.Show(window, "当前没有可展示的卡池数据。", "本次抽取详情", MessageBoxButton.OK, MessageBoxImage.Information);
+                    CustomMessageBox.Show(window, LocalizationService.Get("Main.Draw.NoData"), LocalizationService.Get("Main.BottomBar.DrawDetails"), MessageBoxButton.OK, MessageBoxImage.Information);
                     return;
                 }
 
@@ -2306,10 +2306,10 @@ namespace RandomDrawer
             else if (!modern && TryFindResource("LegacyContextMenuStyle") is Style legacyMenu)
                 menu.Style = legacyMenu;
 
-            var newPool = CreatePoolMenuItem("新建卡池", "N", "\uE710", () =>
+            var newPool = CreatePoolMenuItem(LocalizationService.Get("Main.Menu.NewPool"), "N", "\uE710", () =>
                 MessageBus.Publish(new AppMessages.OpenPoolEditor("")));
-            var import = CreatePoolMenuItem("导入", "F", "\uE838", ImportPoolFromFile);
-            var refresh = CreatePoolMenuItem("刷新", "R", "\uE72C", RefreshPoolsFromMenu);
+            var import = CreatePoolMenuItem(LocalizationService.Get("Main.Menu.Import"), "F", "\uE838", ImportPoolFromFile);
+            var refresh = CreatePoolMenuItem(LocalizationService.Get("Main.Menu.Refresh"), "R", "\uE72C", RefreshPoolsFromMenu);
             menu.Items.Add(newPool);
             menu.Items.Add(import);
             menu.Items.Add(refresh);
@@ -2364,16 +2364,16 @@ namespace RandomDrawer
             else if (!modern && TryFindResource("LegacyContextMenuStyle") is Style legacyMenuStyle)
                 menu.Style = legacyMenuStyle;
 
-            var newPool = CreatePoolMenuItem("新建卡池", "N", "\uE710", () =>
+            var newPool = CreatePoolMenuItem(LocalizationService.Get("Main.Menu.NewPool"), "N", "\uE710", () =>
                 MessageBus.Publish(new AppMessages.OpenPoolEditor("")));
-            var refresh = CreatePoolMenuItem("刷新", "R", "\uE72C", RefreshPoolsFromMenu);
-            var browse = CreatePoolMenuItem("浏览文件夹", "B", "\uE838", () => BrowsePoolFolderAt(index));
-            var export = CreatePoolMenuItem("导出", "G", "\uE8A7", () => ExportPoolAt(index));
-            var edit = CreatePoolMenuItem("编辑卡池信息", "E", "\uE70F", () => EditPoolAt(index));
-            var rename = CreatePoolMenuItem("重命名", "M", "\uE8AC", () => RenamePoolAt(index));
-            var cover = CreatePoolMenuItem("调整封面", "C", "\uE91B", () => PickCoverAt(index));
-            var history = CreatePoolMenuItem("查看历史记录", "H", "\uE81C", () => OpenPoolHistoryAt(index));
-            var delete = CreatePoolMenuItem("删除", "D", "\uE74D", () => DeletePoolAt(index));
+            var refresh = CreatePoolMenuItem(LocalizationService.Get("Main.Menu.Refresh"), "R", "\uE72C", RefreshPoolsFromMenu);
+            var browse = CreatePoolMenuItem(LocalizationService.Get("Main.Menu.BrowseFolder"), "B", "\uE838", () => BrowsePoolFolderAt(index));
+            var export = CreatePoolMenuItem(LocalizationService.Get("Main.Menu.Export"), "G", "\uE8A7", () => ExportPoolAt(index));
+            var edit = CreatePoolMenuItem(LocalizationService.Get("Main.Menu.EditPoolInfo"), "E", "\uE70F", () => EditPoolAt(index));
+            var rename = CreatePoolMenuItem(LocalizationService.Get("Main.Menu.Rename"), "M", "\uE8AC", () => RenamePoolAt(index));
+            var cover = CreatePoolMenuItem(LocalizationService.Get("Main.Menu.AdjustCover"), "C", "\uE91B", () => PickCoverAt(index));
+            var history = CreatePoolMenuItem(LocalizationService.Get("Main.Menu.ViewHistory"), "H", "\uE81C", () => OpenPoolHistoryAt(index));
+            var delete = CreatePoolMenuItem(LocalizationService.Get("Main.Menu.Delete"), "D", "\uE74D", () => DeletePoolAt(index));
 
             menu.Items.Add(newPool);
             menu.Items.Add(refresh);
@@ -2484,7 +2484,7 @@ namespace RandomDrawer
                 var window = Window.GetWindow(this);
                 if (_allPools.Count == 0)
                 {
-                    CustomMessageBox.Show(window, "当前没有可导出的卡池。", "导出卡池",
+                    CustomMessageBox.Show(window, LocalizationService.Get("Main.Export.NoPools"), LocalizationService.Get("Main.Export.Title"),
                         MessageBoxButton.OK, MessageBoxImage.Information);
                     return;
                 }
@@ -2494,12 +2494,12 @@ namespace RandomDrawer
                 dlg.ShowDialog();
 
                 if (dlg.ExportedCount > 0)
-                    ToastNotification.ShowSuccess(window, $"已导出 {dlg.ExportedCount} 个卡池");
+                    ToastNotification.ShowSuccess(window, LocalizationService.Format("Main.Export.SuccessFormat", dlg.ExportedCount));
             }
             catch (Exception ex)
             {
                 RuntimeLog.Error(ex, "打开导出卡池弹窗失败");
-                CustomMessageBox.Show(Window.GetWindow(this), "导出失败：\n" + ex.Message, "导出卡池",
+                CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Format("Main.Export.FailedFormat", ex.Message), LocalizationService.Get("Main.Export.Title"),
                     MessageBoxButton.OK, MessageBoxImage.Warning);
             }
         }
@@ -2534,8 +2534,8 @@ namespace RandomDrawer
                 if (string.IsNullOrEmpty(target))
                 {
                     CustomMessageBox.Show(window,
-                        "没有可以写入的卡池目录。\n\n请先到「选项 → 系统」添加一个卡池列表目录，并确认它有写入权限。",
-                        "无法导入", MessageBoxButton.OK, MessageBoxImage.Exclamation);
+                        LocalizationService.Get("Main.Import.NoWritable"),
+                        LocalizationService.Get("Main.Import.Title"), MessageBoxButton.OK, MessageBoxImage.Exclamation);
                     return;
                 }
 
@@ -2544,12 +2544,12 @@ namespace RandomDrawer
 
                 RefreshPoolsFromMenu();
                 if (dlg.ImportedCount > 0)
-                    ToastNotification.ShowSuccess(window, $"已导入 {dlg.ImportedCount} 个卡池");
+                    ToastNotification.ShowSuccess(window, LocalizationService.Format("Main.Import.SuccessFormat", dlg.ImportedCount));
             }
             catch (Exception ex)
             {
                 RuntimeLog.Error(ex, "打开导入卡池弹窗失败");
-                CustomMessageBox.Show(Window.GetWindow(this), "导入失败：\n" + ex.Message, "导入卡池",
+                CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Format("Main.Import.FailedFormat", ex.Message), LocalizationService.Get("Main.Import.Title"),
                     MessageBoxButton.OK, MessageBoxImage.Warning);
             }
         }
@@ -2682,7 +2682,7 @@ namespace RandomDrawer
             var window = Window.GetWindow(this);
             string lockedName = Path.GetFileName(poolDir);
 
-            var pwd = new PasswordDialog($"“{lockedName}”需要验证密码才能{action}") { Owner = window };
+            var pwd = new PasswordDialog(LocalizationService.Format("Main.Locked.NeedPasswordFormat", lockedName, action)) { Owner = window };
             var pwdResult = pwd.ShowDialog();
 
             if (pwd.ForgotPasswordRequested)
@@ -2692,7 +2692,7 @@ namespace RandomDrawer
 
             if (!CryptoUtils.VerifyPassword(lockedName, pwd.Password))
             {
-                CustomMessageBox.Show(window, "密码错误！", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+                CustomMessageBox.Show(window, LocalizationService.Get("Main.Locked.PasswordError"), LocalizationService.Get("Main.Common.Error"), MessageBoxButton.OK, MessageBoxImage.Error);
                 return false;
             }
 
@@ -2706,7 +2706,7 @@ namespace RandomDrawer
             var pool = _allPools[index];
 
             // 编辑加密卡池：必须先验证密码
-            if (!ConfirmLockedPoolAccess(pool.Dir, "修改")) return;
+            if (!ConfirmLockedPoolAccess(pool.Dir, LocalizationService.Get("Main.Locked.ActionEdit"))) return;
 
             // 走到这里：未加密，或密码已验证通过
             MessageBus.Publish(new AppMessages.OpenPoolEditor(pool.Dir, fromMainPage: true, passwordVerified: true));
@@ -2722,10 +2722,10 @@ namespace RandomDrawer
             string lockedName = Path.GetFileName(pool.Dir);
 
             // 锁定的卡池：先验证密码，再改名。
-            if (!ConfirmLockedPoolAccess(pool.Dir, "重命名")) return;
+            if (!ConfirmLockedPoolAccess(pool.Dir, LocalizationService.Get("Main.Locked.ActionRename"))) return;
 
             string oldName = Path.GetFileName(pool.Dir);
-            string input = InputDialog.Show(Window.GetWindow(this), "重命名卡池", "请输入新的卡池名称：", oldName);
+            string input = InputDialog.Show(Window.GetWindow(this), LocalizationService.Get("Main.Rename.Title"), LocalizationService.Get("Main.Rename.Prompt"), oldName);
             if (string.IsNullOrWhiteSpace(input)) return;
 
             input = input.Trim();
@@ -2733,7 +2733,7 @@ namespace RandomDrawer
 
             if (input.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
             {
-                CustomMessageBox.Show(Window.GetWindow(this), "名称中不能包含 \\ / : * ? \" < > | 等字符。", "提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+                CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Get("Main.Rename.InvalidChars"), LocalizationService.Get("Main.Common.Hint"), MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
@@ -2741,7 +2741,7 @@ namespace RandomDrawer
             string target = Path.Combine(parent, input);
             if (Directory.Exists(target))
             {
-                CustomMessageBox.Show(Window.GetWindow(this), "同名的卡池已存在，请换一个名称。", "提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+                CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Get("Main.Rename.Exists"), LocalizationService.Get("Main.Common.Hint"), MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
@@ -2760,7 +2760,7 @@ namespace RandomDrawer
             }
             catch (Exception ex)
             {
-                CustomMessageBox.Show(Window.GetWindow(this), "重命名失败：" + ex.Message, "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+                CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Format("Main.Rename.FailedFormat", ex.Message), LocalizationService.Get("Main.Common.Error"), MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
 
@@ -2783,15 +2783,15 @@ namespace RandomDrawer
             var window = Window.GetWindow(this);
 
             // 删除按产品要求不校验密码（即使卡池设置了密码），只做一次普通确认。
-            var result = CustomMessageBox.Show(Window.GetWindow(this), $"确定要删除「{name}」吗？此操作不可恢复。",
-                "确认", MessageBoxButton.YesNo, MessageBoxImage.Question,
-                yesText: "删除", noText: "取消", yesIcon: "\uE74D");
+            var result = CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Format("Main.Delete.ConfirmFormat", name),
+                LocalizationService.Get("Main.Delete.Title"), MessageBoxButton.YesNo, MessageBoxImage.Question,
+                yesText: LocalizationService.Get("Main.Delete.Yes"), noText: LocalizationService.Get("Main.Common.Cancel"), yesIcon: "\uE74D");
             if (result != MessageBoxResult.Yes) return;
 
             bool ok = true;
             string error = "";
 
-            ProgressDialog.Run(Window.GetWindow(this), "正在删除卡池", $"正在删除「{name}」。", report =>
+            ProgressDialog.Run(Window.GetWindow(this), LocalizationService.Get("Main.Delete.ProgressTitle"), LocalizationService.Format("Main.Delete.ProgressBodyFormat", name), report =>
             {
                 try { PoolFileOps.DeleteWithProgress(pool.Dir, report); }
                 catch (Exception ex) { ok = false; error = ex.Message; }
@@ -2800,7 +2800,7 @@ namespace RandomDrawer
             if (!ok)
             {
                 RuntimeLog.Error($"删除卡池失败：{name}，{error}");
-                CustomMessageBox.Show(Window.GetWindow(this), "删除失败：" + error, "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+                CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Format("Main.Delete.FailedFormat", error), LocalizationService.Get("Main.Common.Error"), MessageBoxButton.OK, MessageBoxImage.Error);
                 return;
             }
 
@@ -4734,43 +4734,43 @@ namespace RandomDrawer
                         int twoPityLimit = gs.BA2StarPity > 0 ? gs.BA2StarPity : 10;
                         int twoRemain = Math.Max(0, twoPityLimit - state.Pity4);
 
-                        TxtDrawCountAdvanced.Text = $"招募积分：{points}";
+                        TxtDrawCountAdvanced.Text = LocalizationService.Format("Main.Gacha.RecruitPointsFormat", points);
                         TxtDrawCountAdvanced.Foreground = ThemeManager.GetBrush("Fg_000000");
                         TxtDrawCountAdvanced.Visibility = Visibility.Visible;
 
                         TxtPity5Info.Visibility = Visibility.Collapsed;
-                        TxtPity5Info.Text = $"累计抽取次数：{totalDraws}";
+                        TxtPity5Info.Text = LocalizationService.Format("Main.Gacha.TotalDrawsFormat", totalDraws);
                         TxtPity5Info.Foreground = ThemeManager.GetBrush("Fg_000000");
 
                         TxtPity4Info.Visibility = Visibility.Collapsed;
                         if (state.BASmallUsed)
-                            TxtPity4Info.Text = "本轮小保底已触发";
+                            TxtPity4Info.Text = LocalizationService.Get("Main.Gacha.SmallPityTriggered");
                         else
-                            TxtPity4Info.Text = $"再抽取 {smallRemain} 抽必得3星学生";
+                            TxtPity4Info.Text = LocalizationService.Format("Main.Gacha.SmallPityRemainFormat", smallRemain);
                         TxtPity4Info.Foreground = ThemeManager.GetThemedBrushFromHex("#0078D7");
 
                         if (TxtPityExtraInfo != null)
                         {
                             TxtPityExtraInfo.Visibility = Visibility.Collapsed;
-                            TxtPityExtraInfo.Text = $"再抽取 {bigRemain} 抽必得UP3星学生";
+                            TxtPityExtraInfo.Text = LocalizationService.Format("Main.Gacha.BigPityRemainFormat", bigRemain);
                             TxtPityExtraInfo.Foreground = ThemeManager.GetThemedBrushFromHex("#C026D3");
                         }
 
                         if (TxtPityTwoStarInfo != null)
                         {
                             TxtPityTwoStarInfo.Visibility = Visibility.Collapsed;
-                            TxtPityTwoStarInfo.Text = $"{twoRemain}次抽取内必得2星或以上学生";
+                            TxtPityTwoStarInfo.Text = LocalizationService.Format("Main.Gacha.TwoStarRemainFormat", twoRemain);
                             TxtPityTwoStarInfo.Foreground = ThemeManager.GetBrush("Fg_000000");
                         }
 
                         _statsBANew = true;
                         _statsBANewLines = new[]
                         {
-                            $"招募积分：{points}",
-                            $"累计抽取次数：{totalDraws}",
-                            $"获得UP3星学生次数：{upThreeStarCount}",
-                            $"获得3星学生次数：{threeStarCount}",
-                            $"{twoRemain}次抽取内必得2星或以上学生"
+                            LocalizationService.Format("Main.Gacha.RecruitPointsFormat", points),
+                            LocalizationService.Format("Main.Gacha.TotalDrawsFormat", totalDraws),
+                            LocalizationService.Format("Main.Gacha.Up3StarCountFormat", upThreeStarCount),
+                            LocalizationService.Format("Main.Gacha.ThreeStarCountFormat", threeStarCount),
+                            LocalizationService.Format("Main.Gacha.TwoStarRemainFormat", twoRemain)
                         };
                     }
                     else
@@ -4779,7 +4779,7 @@ namespace RandomDrawer
                         int baRemain = baPityLimit - state.Pity4;
                         if (baRemain < 0) baRemain = 0;
 
-                        TxtDrawCountAdvanced.Text = $"招募点数：{totalDraws}";
+                        TxtDrawCountAdvanced.Text = LocalizationService.Format("Main.Gacha.RecruitCoinsFormat", totalDraws);
                         TxtDrawCountAdvanced.Foreground = ThemeManager.GetBrush("Fg_000000");
                         TxtDrawCountAdvanced.Visibility = Visibility.Visible;
 
@@ -4787,24 +4787,24 @@ namespace RandomDrawer
                         {
                             TxtPity5Info.Visibility = Visibility.Collapsed;
                             TxtPity4Info.Visibility = Visibility.Collapsed;
-                            TxtPity4Info.Text = $"获得3星学生次数：{threeStarCount}";
+                            TxtPity4Info.Text = LocalizationService.Format("Main.Gacha.ThreeStarCountFormat", threeStarCount);
                             TxtPity4Info.Foreground = ThemeManager.GetThemedBrushFromHex("#0078D7");
                         }
                         else
                         {
                             TxtPity5Info.Visibility = Visibility.Collapsed;
-                            TxtPity5Info.Text = $"获得UP3星学生次数：{upThreeStarCount}";
+                            TxtPity5Info.Text = LocalizationService.Format("Main.Gacha.Up3StarCountFormat", upThreeStarCount);
                             TxtPity5Info.Foreground = ThemeManager.GetThemedBrushFromHex("#C026D3");
 
                             TxtPity4Info.Visibility = Visibility.Collapsed;
-                            TxtPity4Info.Text = $"获得3星学生次数：{threeStarCount}";
+                            TxtPity4Info.Text = LocalizationService.Format("Main.Gacha.ThreeStarCountFormat", threeStarCount);
                             TxtPity4Info.Foreground = ThemeManager.GetThemedBrushFromHex("#0078D7");
                         }
 
                         if (TxtPityExtraInfo != null)
                         {
                             TxtPityExtraInfo.Visibility = Visibility.Collapsed;
-                            TxtPityExtraInfo.Text = $"{baRemain}次抽取内必得2星或以上学生";
+                            TxtPityExtraInfo.Text = LocalizationService.Format("Main.Gacha.TwoStarRemainFormat", baRemain);
                             TxtPityExtraInfo.Foreground = ThemeManager.GetThemedBrushFromHex("#666666");
                         }
                     }
@@ -4815,7 +4815,7 @@ namespace RandomDrawer
                     int count = 0;
                     try { if (HistoryFiles.AnyExists(pool.Dir)) count = (int)Math.Min(int.MaxValue, HistoryFiles.CountTotalLines(pool.Dir)); } catch { count = 0; }
 
-                    TxtDrawCountAdvanced.Text = $"累计抽取次数：{count}";
+                    TxtDrawCountAdvanced.Text = LocalizationService.Format("Main.Gacha.TotalDrawsFormat", count);
                     TxtDrawCountAdvanced.Foreground = ThemeManager.GetBrush("Fg_000000");
                     TxtDrawCountAdvanced.Visibility = Visibility.Visible;
 
@@ -4830,20 +4830,20 @@ namespace RandomDrawer
                     string warp = gs?.WarpType ?? "";
                     bool lightConeWarp = warp.Contains("光锥");
                     bool standardWarp = warp.Contains("群星");
-                    string fiveLabel = standardWarp ? "5星角色或光锥"
-                        : (lightConeWarp ? "5星光锥" : "5星角色");
-                    string fourLabel = standardWarp ? "4星角色或光锥"
-                        : (lightConeWarp ? "4星光锥或角色" : "4星角色或光锥");
+                    string fiveLabel = standardWarp ? LocalizationService.Get("Main.Gacha.FiveStarRoleOrCone")
+                        : (lightConeWarp ? LocalizationService.Get("Main.Gacha.FiveStarCone") : LocalizationService.Get("Main.Gacha.FiveStarRole"));
+                    string fourLabel = standardWarp ? LocalizationService.Get("Main.Gacha.FourStarRoleOrCone")
+                        : (lightConeWarp ? LocalizationService.Get("Main.Gacha.FourStarConeOrRole") : LocalizationService.Get("Main.Gacha.FourStarRoleOrCone"));
 
                     TxtPity5Info.Visibility = Visibility.Visible;
                     if (state.Guaranteed5UP)
                     {
-                        TxtPity5Info.Text = $"再抽 {remaining5} 抽必得当期{fiveLabel}";
+                        TxtPity5Info.Text = LocalizationService.Format("Main.Gacha.PityRemainCurrentFormat", remaining5, fiveLabel);
                         TxtPity5Info.Foreground = ThemeManager.GetThemedBrushFromHex("#D32F2F");
                     }
                     else
                     {
-                        TxtPity5Info.Text = $"再抽 {remaining5} 抽必得{fiveLabel}";
+                        TxtPity5Info.Text = LocalizationService.Format("Main.Gacha.PityRemainFormat", remaining5, fiveLabel);
                         TxtPity5Info.Foreground = ThemeManager.GetThemedBrushFromHex("#D4A017");
                     }
 
@@ -4852,8 +4852,8 @@ namespace RandomDrawer
 
                     TxtPity4Info.Visibility = Visibility.Visible;
                     TxtPity4Info.Text = state.Guaranteed4UP
-                        ? $"再抽 {remaining4} 抽必得当期{fourLabel}"
-                        : $"再抽 {remaining4} 抽必得{fourLabel}";
+                        ? LocalizationService.Format("Main.Gacha.PityRemainCurrentFormat", remaining4, fourLabel)
+                        : LocalizationService.Format("Main.Gacha.PityRemainFormat", remaining4, fourLabel);
                     TxtPity4Info.Foreground = ThemeManager.GetThemedBrushFromHex("#7B1FA2");
 
                     if (TxtPityExtraInfo != null) TxtPityExtraInfo.Visibility = Visibility.Collapsed;
@@ -4865,7 +4865,7 @@ namespace RandomDrawer
                 PanelStatsAdvanced.Visibility = Visibility.Collapsed;
                 TxtDrawCountNormal.Foreground = ThemeManager.GetBrush("Fg_000000");
 
-                if (ChkNoRepeat.IsChecked == true) TxtDrawCountNormal.Text = $"本次抽取次数：{Engine.DrawnCount}";
+                if (ChkNoRepeat.IsChecked == true) TxtDrawCountNormal.Text = LocalizationService.Format("Main.Stats.DrawCountFormat", Engine.DrawnCount);
                 else
                 {
                     int count = 0;
@@ -4874,7 +4874,7 @@ namespace RandomDrawer
                         // 3.77.0-snapshot-17：历史可能拆成多个分片
                         try { if (HistoryFiles.AnyExists(_allPools[_currentPoolIndex].Dir)) count = (int)Math.Min(int.MaxValue, HistoryFiles.CountTotalLines(_allPools[_currentPoolIndex].Dir)); } catch { count = 0; }
                     }
-                    TxtDrawCountNormal.Text = $"累计抽取次数：{count}";
+                    TxtDrawCountNormal.Text = LocalizationService.Format("Main.Stats.TotalCountFormat", count);
                 }
             }
 
@@ -4890,7 +4890,9 @@ namespace RandomDrawer
 
         /// <summary>保底剩余抽数的统一说法：已经到点时写「下一抽必得」。</summary>
         private static string PityRemainText(int remain, string what)
-            => remain <= 0 ? $"下一抽必得{what}" : $"再抽 {remain} 抽必得{what}";
+            => remain <= 0
+                ? LocalizationService.Format("Main.Gacha.NextDrawGuaranteeFormat", what)
+                : LocalizationService.Format("Main.Gacha.NextDrawRemainFormat", remain, what);
 
         private static bool CategoryEquals(string a, string b) => (a ?? "").Trim() == (b ?? "").Trim();
 
@@ -4915,7 +4917,7 @@ namespace RandomDrawer
                     else
                     {
                         TxtPopupCount.Text = string.IsNullOrWhiteSpace(TxtDrawCountAdvanced?.Text)
-                            ? "累计抽取次数：0"
+                            ? LocalizationService.Format("Main.Popup.TotalCountFormat", 0)
                             : TxtDrawCountAdvanced.Text;
                         CopyPopupLine(TxtPity5Info, TxtPopupPity5);
                         CopyPopupLine(TxtPity4Info, TxtPopupPity4);
@@ -4926,7 +4928,7 @@ namespace RandomDrawer
                 else
                 {
                     TxtPopupCount.Text = string.IsNullOrWhiteSpace(TxtDrawCountNormal?.Text)
-                        ? "本次抽取次数：0"
+                        ? LocalizationService.Format("Main.Stats.DrawCountFormat", 0)
                         : TxtDrawCountNormal.Text;
                     if (TxtPopupPity5 != null) TxtPopupPity5.Visibility = Visibility.Collapsed;
                     if (TxtPopupPity4 != null) TxtPopupPity4.Visibility = Visibility.Collapsed;
@@ -4936,7 +4938,7 @@ namespace RandomDrawer
 
                 // 3.75：详情行补上「已抽取 X 个对象」，和「本次抽取详情」对话框里的已抽列表同源
                 if (TxtPopupDetailCount != null)
-                    TxtPopupDetailCount.Text = $"已抽取 {Engine.DrawnCount} 个对象";
+                    TxtPopupDetailCount.Text = LocalizationService.Format("Main.Popup.DetailCountFormat", Engine.DrawnCount);
             }
             catch { }
         }
@@ -5221,7 +5223,7 @@ namespace RandomDrawer
             // 3.73.0：点「重置」不再收起面板——面板上的次数会立刻变回 0，
             // 顺便在窗口顶部给一条「已重置本次抽取数据。」的提示，让用户知道点到了。
             ResetDrawRecords();
-            ToastNotification.ShowSuccess(Window.GetWindow(this), "已重置本次抽取数据。");
+            ToastNotification.ShowSuccess(Window.GetWindow(this), LocalizationService.Get("Main.Stats.ResetDone"));
         }
 
         private void StatsDetail_Click(object sender, RoutedEventArgs e)
@@ -5340,13 +5342,13 @@ namespace RandomDrawer
             {
                 if (unlimitedPath)
                 {
-                    win?.ShowDrawBusy("正在抽取中，请稍候...");
+                    win?.ShowDrawBusy(LocalizationService.Get("Main.Draw.Busy"));
                     await Dispatcher.Yield(DispatcherPriority.Background);
                     results = await Task.Run(() => session.PerformDrawUnlimited(count));
                 }
                 else if (heavyWork)
                 {
-                    if (showBusy) win?.ShowDrawBusy("正在抽取中，请稍候...");
+                    if (showBusy) win?.ShowDrawBusy(LocalizationService.Get("Main.Draw.Busy"));
                     await Dispatcher.Yield(DispatcherPriority.Background);
                     results = await Task.Run(() => session.PerformDraw(count));
                 }
@@ -5361,8 +5363,8 @@ namespace RandomDrawer
                 //   改为记录日志并提示用户。
                 RuntimeLog.Error(ex, $"抽取失败：卡池={pool.UniqueName}，次数={count}");
                 CustomMessageBox.Show(Window.GetWindow(this),
-                    "抽取失败：\n\n" + ex.Message,
-                    "抽取失败", MessageBoxButton.OK, MessageBoxImage.Error);
+                    LocalizationService.Format("Main.Draw.FailedFormat", ex.Message),
+                    LocalizationService.Get("Main.Draw.FailedTitle"), MessageBoxButton.OK, MessageBoxImage.Error);
                 return;
             }
             finally
@@ -5453,7 +5455,7 @@ namespace RandomDrawer
 
             if (_currentPoolIndex < 0 || _currentPoolIndex >= _allPools.Count || _allPools[_currentPoolIndex].ItemCount == 0)
             {
-                CustomMessageBox.Show(Window.GetWindow(this), "请先选择一个有内容的抽取池！", "提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+                CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Get("Main.Draw.SelectPoolFirst"), LocalizationService.Get("Main.Common.Hint"), MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
             MessageBus.Publish(new AppMessages.NavigateTo("History"));
@@ -5494,7 +5496,7 @@ namespace RandomDrawer
             if (advancedRules && App.UnlimitedDrawCount)
             {
                 // 开关开着但当前卡池有高级规则时，明确告诉用户为什么上限还是 9999
-                ToastNotification.ShowWarning(win, "该卡池启用了高级抽卡规则，最多 9999 次。");
+                ToastNotification.ShowWarning(win, LocalizationService.Get("Main.Draw.Max9999"));
             }
             int panelMax = (App.UnlimitedDrawCount && !advancedRules) ? int.MaxValue : 9999;
             int? picked = await win.ShowDrawCountPanelAsync(10, panelMax);
@@ -5564,7 +5566,7 @@ namespace RandomDrawer
             var (question, answer) = ReadSecretQA(poolDir);
             if (string.IsNullOrEmpty(question))
             {
-                CustomMessageBox.Show(Window.GetWindow(this), "该卡池未设置密保问题。", "提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+                CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Get("Main.Password.NotSet"), LocalizationService.Get("Main.Common.Hint"), MessageBoxButton.OK, MessageBoxImage.Warning);
                 return false;
             }
             var win = new SecretQAWindow(question, answer) { Owner = Window.GetWindow(this) };
@@ -5575,24 +5577,24 @@ namespace RandomDrawer
         {
             if (!VerifySecretQA(poolDir)) return false;
 
-            var newPwd = new PasswordDialog("请设置新密码", true) { Owner = Window.GetWindow(this) };
+            var newPwd = new PasswordDialog(LocalizationService.Get("Main.Password.SetNew"), true) { Owner = Window.GetWindow(this) };
             if (newPwd.ShowDialog() != true)
             {
-                CustomMessageBox.Show(Window.GetWindow(this), "已取消密码重置。", "提示", MessageBoxButton.OK, MessageBoxImage.Information);
+                CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Get("Main.Password.Cancelled"), LocalizationService.Get("Main.Common.Hint"), MessageBoxButton.OK, MessageBoxImage.Information);
                 return false;
             }
 
             try { CryptoUtils.SavePasswordHash(poolName, newPwd.Password); }
             catch (Exception ex)
             {
-                CustomMessageBox.Show(Window.GetWindow(this), "更新密码失败：" + ex.Message, "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+                CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Format("Main.Password.UpdateFailedFormat", ex.Message), LocalizationService.Get("Main.Common.Error"), MessageBoxButton.OK, MessageBoxImage.Error);
                 return false;
             }
 
             if (!string.IsNullOrEmpty(newPwd.SecretQuestion))
                 WriteSecretQA(poolDir, newPwd.SecretQuestion, newPwd.SecretAnswer);
 
-            CustomMessageBox.Show(Window.GetWindow(this), "密码已重置成功！", "成功", MessageBoxButton.OK, MessageBoxImage.Information);
+            CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Get("Main.Password.ResetSuccess"), LocalizationService.Get("Main.Password.ResetSuccessTitle"), MessageBoxButton.OK, MessageBoxImage.Information);
             return true;
         }
 
@@ -5603,8 +5605,8 @@ namespace RandomDrawer
             if (string.IsNullOrEmpty(targetParent) || !App.IsDirectoryWritable(targetParent))
             {
                 CustomMessageBox.Show(Window.GetWindow(this),
-                    "没有可以写入的卡池目录。\n\n请先到「选项 → 系统」添加一个卡池列表目录，并确认它有写入权限。",
-                    "无法导入", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    LocalizationService.Get("Main.Import.NoWritable"),
+                    LocalizationService.Get("Main.Import.Title"), MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 

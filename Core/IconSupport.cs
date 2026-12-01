@@ -121,9 +121,9 @@ namespace RandomDrawer
         {
             get
             {
-                if (!FontInstalled) return $"未找到图标字体，{RequiredCodepoints.Length} 个图标全部不可用";
-                if (!CompatActive) return $"{PrimaryFontName}，全部 {RequiredCodepoints.Length} 个图标可用";
-                return $"{PrimaryFontName}，缺失 {MissingGlyphCount} 个字形、替换 {ReplacedGlyphCount} 个字形";
+            if (!FontInstalled) return LocalizationService.Format("IconSupport.Status.NoFontFormat", RequiredCodepoints.Length);
+            if (!CompatActive) return LocalizationService.Format("IconSupport.Status.AllFormat", PrimaryFontName, RequiredCodepoints.Length);
+            return LocalizationService.Format("IconSupport.Status.MissingFormat", PrimaryFontName, MissingGlyphCount, ReplacedGlyphCount);
             }
         }
 

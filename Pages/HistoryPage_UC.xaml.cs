@@ -391,7 +391,7 @@ namespace RandomDrawer
             _showAllAppending = false;
             ResetHistoryScroll();
             if (SearchEmptyPanel != null) SearchEmptyPanel.Visibility = Visibility.Collapsed;
-            TxtPage.Text = "第 1 页 / 共 1 页";
+            TxtPage.Text = LocalizationService.Format("History.PageFormat", 1, 1);
             _totalPages = 1;
             _currentPage = 1;
             SetEmptyStateVisible(true);
@@ -486,8 +486,8 @@ namespace RandomDrawer
         private void RenderHistoryPageCore(List<Tuple<string, string, List<string>, string>> parsedRows, int maxDataCols)
         {
             DataTable dt = new DataTable();
-            dt.Columns.Add("抽取时间", typeof(string));
-            dt.Columns.Add("抽取类型", typeof(string));
+            dt.Columns.Add(LocalizationService.Get("History.Table.Time"), typeof(string));
+            dt.Columns.Add(LocalizationService.Get("History.Table.Type"), typeof(string));
 
             for (int i = 0; i < _poolHeaders.Count; i++)
             {
@@ -499,7 +499,7 @@ namespace RandomDrawer
 
             int displayedHeaderCount = _poolHeaders.Count - (_probIndex >= 0 ? 1 : 0);
             for (int i = displayedHeaderCount; i < maxDataCols; i++)
-                dt.Columns.Add($"列{i + 1}", typeof(string));
+                dt.Columns.Add(LocalizationService.Format("History.Table.ColumnFormat", i + 1), typeof(string));
 
             dt.Columns.Add(CategoryColumnName, typeof(string));
 
@@ -528,7 +528,7 @@ namespace RandomDrawer
             // 重新建表后排序状态会丢失，搜索范围也回到「全部列」
             _searchColumn = null;
             ApplyHistorySearch();
-            TxtPage.Text = $"第 {_currentPage} 页 / 共 {_totalPages} 页";
+            TxtPage.Text = LocalizationService.Format("History.PageFormat", _currentPage, _totalPages);
 
             // 3.67：新数据排好版后再摆一次滚动条 —— 先滚回顶部，再按真实高度重算，
             // 避免沿用上一次的偏移 / 比例（进入页面时表现为滚动条位置不对）。
@@ -702,7 +702,7 @@ namespace RandomDrawer
         private void EnsureSearchHint()
         {
             if (_searchHint != null) return;
-            _searchHint = new HintBubble(this, "将默认搜索列表中全部关键词，点击任意列的表头可设置仅在此列搜索。");
+            _searchHint = new HintBubble(this, LocalizationService.Get("History.SearchHint"));
         }
 
         /// <summary>提示气泡始终跟随鼠标，并保证不越出页面边界。</summary>
@@ -883,7 +883,7 @@ namespace RandomDrawer
             try
             {
                 // 按钮显示的是「点一下会切换到的模式」，而不是当前模式
-                if (TxtViewMode != null) TxtViewMode.Text = _showAll ? "按页查看" : "大批量显示";
+                if (TxtViewMode != null) TxtViewMode.Text = _showAll ? LocalizationService.Get("History.ViewMode.Page") : LocalizationService.Get("History.ViewMode.Bulk");
                 if (TxtViewModeIcon != null) TxtViewModeIcon.Text = _showAll ? "\uE7C3" : "\uE8FD";
 
                 // 3.77.0-snapshot-19：两种模式都是分页显示，翻页条常驻
@@ -1087,11 +1087,11 @@ namespace RandomDrawer
             bool isAdvanced = HasActiveGachaStrategy();
 
             string message = isAdvanced
-                ? "确定要清空当前卡池的历史记录和保底状态吗？"
-                : "确定要清空当前卡池的历史记录吗？";
+                ? LocalizationService.Get("History.ClearConfirmAdvanced")
+                : LocalizationService.Get("History.ClearConfirm");
 
             if (CustomMessageBox.Show(Window.GetWindow(this), message,
-                    "确认", MessageBoxButton.YesNo, MessageBoxImage.Question, yesText: "清空", yesIcon: "\uE74D", noIcon: "\uE711") != MessageBoxResult.Yes)
+                    LocalizationService.Get("History.ClearTitle"), MessageBoxButton.YesNo, MessageBoxImage.Question, yesText: LocalizationService.Get("History.ClearYes"), yesIcon: "\uE74D", noIcon: "\uE711") != MessageBoxResult.Yes)
                 return;
 
             // 3.77.0-snapshot-17：清空时删除全部分片（History\history1.txt / history2.txt …）

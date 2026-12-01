@@ -59,7 +59,7 @@
                            FontFamily="{StaticResource AppIconFont}" 
                            FontSize="18" Foreground="{DynamicResource Fg_0078D4}"
                            VerticalAlignment="Center" Margin="0,0,6,0"/>
-                <TextBlock Text="卡池：" FontWeight="Bold" FontSize="14" VerticalAlignment="Center"/>
+                <TextBlock Text="{DynamicResource History.Pool}" FontWeight="Bold" FontSize="14" VerticalAlignment="Center"/>
                 <ComboBox Name="ComboPools" Width="200" Height="28" Margin="10,0,0,0"
                           Style="{StaticResource AppComboBoxStyle}"
                           SelectionChanged="ComboPools_SelectionChanged"/>
@@ -71,28 +71,28 @@
                                  MouseEnter="SearchHistory_MouseEnter"
                                  MouseMove="SearchHistory_MouseMove"
                                  MouseLeave="SearchHistory_MouseLeave"/>
-                <Button Name="BtnHistoryReport" Width="130" Height="28" Margin="0,0,8,0" Click="BtnHistoryReport_Click">
+                <Button Name="BtnHistoryReport" MinWidth="130" Height="28" Margin="0,0,8,0" Click="BtnHistoryReport_Click" MaxWidth="190" Padding="12,0">
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
                         <TextBlock Text="&#xE721;" FontFamily="{StaticResource AppIconFont}"
                                    FontSize="14" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                        <TextBlock Text="查看抽取报告" VerticalAlignment="Center"/>
+                        <TextBlock Text="{DynamicResource History.ViewReport}" VerticalAlignment="Center"/>
                     </StackPanel>
                 </Button>
 
-                <Button Name="BtnViewMode" Width="96" Height="28" Margin="0,0,8,0" Click="BtnViewMode_Click"
-                        ToolTip="在「按页查看」与「大批量显示（每页 1 万条）」之间切换">
+                <Button Name="BtnViewMode" MinWidth="96" Height="28" Margin="0,0,8,0" Click="BtnViewMode_Click"
+                        ToolTip="{DynamicResource History.ViewMode.Tooltip}" MaxWidth="156" Padding="12,0">
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
                         <TextBlock Name="TxtViewModeIcon" Text="&#xE7C3;" FontFamily="{StaticResource AppIconFont}"
                                    FontSize="14" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                        <TextBlock Name="TxtViewMode" Text="大批量显示" VerticalAlignment="Center"/>
+                        <TextBlock Name="TxtViewMode" Text="{DynamicResource History.ViewMode.Bulk}" VerticalAlignment="Center"/>
                     </StackPanel>
                 </Button>
 
-                <Button Name="BtnReset" Width="80" Height="28" Click="BtnReset_Click">
+                <Button Name="BtnReset" MinWidth="80" Height="28" Click="BtnReset_Click" MaxWidth="140" Padding="12,0">
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
                         <TextBlock Text="&#xE72C;" FontFamily="{StaticResource AppIconFont}"
                                    FontSize="14" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                        <TextBlock Text="重置" VerticalAlignment="Center"/>
+                        <TextBlock Text="{DynamicResource History.Reset}" VerticalAlignment="Center"/>
                     </StackPanel>
                 </Button>
             </StackPanel>
@@ -137,7 +137,7 @@
                                FontSize="48"
                                Foreground="{DynamicResource Fg_9A9A9A}"
                                HorizontalAlignment="Center"/>
-                    <TextBlock Text=" 无历史记录。"
+                    <TextBlock Text="{DynamicResource History.Empty}"
                                FontSize="16"
                                Foreground="{DynamicResource Fg_9A9A9A}"
                                HorizontalAlignment="Center"
@@ -158,7 +158,7 @@
                                FontSize="48"
                                Foreground="{DynamicResource Fg_9A9A9A}"
                                HorizontalAlignment="Center"/>
-                    <TextBlock Text="没有找到匹配记录。"
+                    <TextBlock Text="{DynamicResource History.NoMatch}"
                                FontSize="16"
                                Foreground="{DynamicResource Fg_9A9A9A}"
                                HorizontalAlignment="Center"
@@ -171,7 +171,7 @@
                     CornerRadius="8">
                 <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
                     <local:BusySpinner x:Name="HistorySpinner"/>
-                    <TextBlock Text="数据过大，正在加载中..." FontSize="14" Margin="0,16,0,0"
+                    <TextBlock Text="{DynamicResource History.Loading}" FontSize="14" Margin="0,16,0,0"
                                HorizontalAlignment="Center" Foreground="{DynamicResource Fg_666666}"/>
                 </StackPanel>
             </Border>
@@ -186,15 +186,15 @@
 
             <Button Style="{StaticResource PagerArrowButtonStyle}"
                     Click="PrevPage_Click"
-                    ToolTip="上一页"
-                    AutomationProperties.Name="上一页">
+                    ToolTip="{DynamicResource History.Prev}"
+                    AutomationProperties.Name="{DynamicResource History.Prev}">
                 <TextBlock Text="&#xE72B;"
                            FontFamily="{StaticResource AppIconFont}"
                            FontSize="16"/>
             </Button>
 
             <TextBlock Name="TxtPage"
-                       Text="第 1 页"
+                       Text="{DynamicResource History.PageInitial}"
                        FontSize="13"
                        Foreground="{DynamicResource Fg_6B7280}"
                        VerticalAlignment="Center"
@@ -202,8 +202,8 @@
 
             <Button Style="{StaticResource PagerArrowButtonStyle}"
                     Click="NextPage_Click"
-                    ToolTip="下一页"
-                    AutomationProperties.Name="下一页">
+                    ToolTip="{DynamicResource History.Next}"
+                    AutomationProperties.Name="{DynamicResource History.Next}">
                 <TextBlock Text="&#xE72A;"
                            FontFamily="{StaticResource AppIconFont}"
                            FontSize="16"/>
@@ -219,7 +219,7 @@
                            FontSize="48"
                            Foreground="{DynamicResource Fg_9A9A9A}"
                            HorizontalAlignment="Center"/>
-                <TextBlock Text="当前未找到任何卡池。"
+                <TextBlock Text="{DynamicResource History.NoPool}"
                            FontSize="16"
                            Foreground="{DynamicResource Fg_9A9A9A}"
                            HorizontalAlignment="Center"

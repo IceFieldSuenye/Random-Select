@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Windows;
 
 namespace RandomDrawer
@@ -11,7 +11,7 @@ namespace RandomDrawer
         {
             InitializeComponent();
 
-            TxtQuestion.Text = string.IsNullOrWhiteSpace(question) ? "（未设置密保问题）" : question;
+            TxtQuestion.Text = string.IsNullOrWhiteSpace(question) ? LocalizationService.Get("SecretQA.NoQuestion") : question;
             _correctAnswer = (correctAnswer ?? "").Trim();
 
             Loaded += (s, e) => TxtAnswer.Focus();
@@ -23,7 +23,7 @@ namespace RandomDrawer
 
             if (string.IsNullOrEmpty(userAnswer))
             {
-                CustomMessageBox.Show(OwnerWindow, "请输入答案。", "提示",
+                CustomMessageBox.Show(OwnerWindow, LocalizationService.Get("SecretQA.EmptyAnswer"), LocalizationService.Get("Dialogs.Common.Title.Info"),
                     MessageBoxButton.OK, MessageBoxImage.Warning);
                 TxtAnswer.Focus();
                 return;
@@ -35,7 +35,7 @@ namespace RandomDrawer
             }
             else
             {
-                CustomMessageBox.Show(OwnerWindow, "答案错误，请重试。", "密保验证失败",
+                CustomMessageBox.Show(OwnerWindow, LocalizationService.Get("SecretQA.WrongAnswer"), LocalizationService.Get("SecretQA.FailedTitle"),
                     MessageBoxButton.OK, MessageBoxImage.Warning);
                 TxtAnswer.SelectAll();
                 TxtAnswer.Focus();

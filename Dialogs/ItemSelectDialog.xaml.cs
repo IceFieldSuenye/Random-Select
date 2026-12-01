@@ -17,11 +17,11 @@ namespace RandomDrawer
         public bool ClearRequested { get; private set; }
 
         public ItemSelectDialog(string title, IEnumerable<string> items, string initialSelection = "",
-            bool allowClear = false, string hint = "请选择一个对象。")
+            bool allowClear = false, string hint = null)
         {
             InitializeComponent();
 
-            Title = string.IsNullOrWhiteSpace(title) ? "选择对象" : title;
+            Title = string.IsNullOrWhiteSpace(title) ? LocalizationService.Get("ItemSelect.Title") : title;
             TxtHint.Text = hint ?? "";
             _allItems = (items ?? Enumerable.Empty<string>())
                 .Where(x => !string.IsNullOrWhiteSpace(x))
@@ -76,8 +76,7 @@ namespace RandomDrawer
         {
             if (string.IsNullOrEmpty(_selected))
             {
-                CustomMessageBox.Show(Window.GetWindow(this), "请先选择一个对象。",
-                    "提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+                CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Get("ItemSelect.Empty"), LocalizationService.Get("Dialogs.Common.Title.Info"), MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 

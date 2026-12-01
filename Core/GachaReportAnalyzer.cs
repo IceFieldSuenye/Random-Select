@@ -23,10 +23,11 @@ namespace RandomDrawer
     {
         public GachaGameKind Game = GachaGameKind.HSR;
         public string PoolName = "";
-        public string Title = "数据不足";
+        public string Title = LocalizationService.Get("GachaReport.NoData");
         public string SubTitle = "";
         public string Summary = "";
         public List<string> Keywords = new List<string>();
+        public List<string> KeywordKeys = new List<string>();
         public List<GachaReportEntry> Entries = new List<GachaReportEntry>();
         public int TotalPulls;
         public int GreenMax = 50;    // 抽数 <= GreenMax → 绿色
@@ -43,7 +44,7 @@ namespace RandomDrawer
         public string WarpType = "";       // 角色活动跃迁 / 光锥活动跃迁 / 群星跃迁
         public bool HasUp = true;          // 没有 UP 的跃迁（群星）不显示「歪」标记与 UP 统计
         public int PityLimit = 90;         // 保底抽数（决定进度条刻度与称号门槛）
-        public string FiveStarName = "5星角色"; // 报告里对 5 星物品的称呼
+        public string FiveStarName = LocalizationService.Get("GachaReport.FiveStar.Character"); // 报告里对 5 星物品的称呼
     }
 
     /// <summary>根据卡池高级规则与历史记录生成「抽取报告」。</summary>
@@ -84,7 +85,7 @@ namespace RandomDrawer
 
             if (string.IsNullOrEmpty(poolDir) || !Directory.Exists(poolDir))
             {
-                data.SubTitle = "未选择卡池";
+                data.SubTitle = LocalizationService.Get("GachaReport.NoPoolSelected");
                 return data;
             }
 
@@ -109,7 +110,7 @@ namespace RandomDrawer
             // 3.77.0-snapshot-17：历史可能拆成多个分片，改为读取全部分片
             if (!HistoryFiles.AnyExists(poolDir))
             {
-                data.SubTitle = "该卡池还没有抽取记录";
+                data.SubTitle = LocalizationService.Get("GachaReport.NoRecords");
                 return data;
             }
 
@@ -224,12 +225,12 @@ namespace RandomDrawer
                     sinceLast = 0;
                 }
             }
-            catch { data.SubTitle = "读取历史记录失败"; return data; }
+            catch { data.SubTitle = LocalizationService.Get("GachaReport.ReadFailed"); return data; }
 
             data.TotalPulls = totalPulls;
             if (totalPulls == 0)
             {
-                data.SubTitle = "该卡池还没有抽取记录";
+                data.SubTitle = LocalizationService.Get("GachaReport.NoRecords");
                 return data;
             }
 
@@ -282,7 +283,7 @@ namespace RandomDrawer
                 data.WarpType = warpType;
                 data.PityLimit = pity;
                 data.HasUp = !isStandard;
-                data.FiveStarName = isStandard ? "5星物品" : isLightCone ? "5星光锥" : "5星角色";
+                data.FiveStarName = isStandard ? LocalizationService.Get("GachaReport.FiveStar.Item") : isLightCone ? LocalizationService.Get("GachaReport.FiveStar.LightCone") : LocalizationService.Get("GachaReport.FiveStar.Character");
 
                 // 颜色门槛按保底比例算：绿 ≤55%、黄 ≤78%，这样 90 抽池是 50/70，光锥 80 抽池是 44/62
                 data.GreenMax = (int)Math.Round(pity * 0.55);
@@ -314,8 +315,8 @@ namespace RandomDrawer
             data.HasData = hits.Count > 0;
             if (!data.HasData)
             {
-                data.Title = "数据不足";
-                data.SubTitle = "还没有抽到" + (isBa ? "3 星" : data.FiveStarName) + "，再接再厉。";
+                data.Title = LocalizationService.Get("GachaReport.NoData");
+                data.SubTitle = LocalizationService.Format("GachaReport.NotYetFormat", isBa ? LocalizationService.Get("GachaReport.ThreeStar") : data.FiveStarName);
             }
 
             return data;
@@ -326,12 +327,12 @@ namespace RandomDrawer
         {
             data.IsSimple = true;
             data.PoolName = poolName ?? "";
-            data.Title = "抽取次数统计";
+            data.Title = LocalizationService.Get("GachaReport.SummaryTitle");
 
             // 3.77.0-snapshot-19：流式逐分片统计，一个文件读完立即释放
             if (!HistoryFiles.AnyExists(poolDir))
             {
-                data.SubTitle = "该卡池还没有抽取记录";
+                data.SubTitle = LocalizationService.Get("GachaReport.NoRecords");
                 return;
             }
 
@@ -370,14 +371,14 @@ namespace RandomDrawer
             }
             catch
             {
-                data.SubTitle = "读取历史记录失败";
+                data.SubTitle = LocalizationService.Get("GachaReport.ReadFailed");
                 return;
             }
 
             data.TotalPulls = total;
             if (total == 0)
             {
-                data.SubTitle = "该卡池还没有抽取记录";
+                data.SubTitle = LocalizationService.Get("GachaReport.NoRecords");
                 return;
             }
 
@@ -394,7 +395,7 @@ namespace RandomDrawer
             }
 
             AttachAvatars(poolDir, data.Entries);
-            data.Summary = $"共 {total} 次抽取   ·   {counts.Count} 个抽取对象";
+            data.Summary = LocalizationService.Format("GachaReport.SummaryFormat", total, counts.Count);
             data.HasData = data.Entries.Count > 0;
         }
 
@@ -505,58 +506,58 @@ namespace RandomDrawer
             }
 
             // 关键词
-            if (HasDoubleGoldInTen(fiveStars)) data.Keywords.Add("十连双黄");
+            if (HasDoubleGoldInTen(fiveStars)) { data.Keywords.Add(LocalizationService.Get("GachaReport.Keyword.DoubleGold")); data.KeywordKeys.Add("十连双黄"); }
 
             // ★ 蓝色关键词按实际最长连 UP 次数显示（连续 4 次就写「4连UP」），没有 UP 的跃迁不显示
             if (hasUp)
             {
                 int maxUpRun = MaxConsecutiveUp(fiveStars);
-                if (maxUpRun >= 3) data.Keywords.Add($"{maxUpRun}连UP");
+                if (maxUpRun >= 3) { data.Keywords.Add(LocalizationService.Format("GachaReport.Keyword.UpRunFormat", maxUpRun)); data.KeywordKeys.Add(maxUpRun + "连UP"); }
                 // 「小保底必歪」只在所有小保底都没中时才是真的必歪；
                 // 偶尔连续歪几次不代表必然，不能据此下结论。
-                if (nPity >= 3 && nLose == nPity) data.Keywords.Add("小保底必歪");
+                if (nPity >= 3 && nLose == nPity) { data.Keywords.Add(LocalizationService.Get("GachaReport.Keyword.AlwaysLose")); data.KeywordKeys.Add("小保底必歪"); }
             }
 
             // 摘要
             var sb = new List<string>();
-            if (notLoseRate.HasValue) sb.Add($"小保底不歪率 {notLoseRate.Value:0.#}%");
-            if (avg.HasValue) sb.Add($"平均每金 {avg.Value:0.#} 抽");
-            sb.Add($"{data.FiveStarName} {goldCount} 个 / 共 {totalPulls} 抽");
+            if (notLoseRate.HasValue) sb.Add(LocalizationService.Format("GachaReport.NotLoseRateFormat", notLoseRate.Value.ToString("0.#")));
+            if (avg.HasValue) sb.Add(LocalizationService.Format("GachaReport.AvgPerGoldFormat", avg.Value.ToString("0.#")));
+            sb.Add(LocalizationService.Format("GachaReport.GoldCountFormat", data.FiveStarName, goldCount, totalPulls));
             data.UpCount = hasUp ? fiveStars.Count(x => x.IsUp) : 0;
             data.Summary = (notLoseRate.HasValue || avg.HasValue ? string.Join("   ·   ", sb) + "   ·   " : "")
-                         + (hasUp ? $"获得UP{data.FiveStarName} {data.UpCount} 次" : "常驻跃迁（无 UP）");
+                         + (hasUp ? LocalizationService.Format("GachaReport.UpCountFormat", data.FiveStarName, data.UpCount) : LocalizationService.Get("GachaReport.StandardNoUp"));
 
             // 样本量拦截：少于 3 个五星判为数据不足
             if (goldCount < 3)
             {
-                data.Title = "数据不足";
+                data.Title = LocalizationService.Get("GachaReport.NoData");
                 return;
             }
 
             // ---------- 覆盖式特殊称号 ----------
             // ★ 门槛按保底抽数缩放：光锥池 80 抽保底，同样的「欧」要比 90 抽池少一些抽数
             double scale = pity > 0 ? pity / 90.0 : 1.0;
-            bool hasExtreme = data.Keywords.Contains("十连双黄")
-                              || data.Keywords.Any(k => k.EndsWith("连UP", StringComparison.Ordinal));
+            bool hasExtreme = data.KeywordKeys.Contains("十连双黄")
+                              || data.KeywordKeys.Any(k => k.EndsWith("连UP", StringComparison.Ordinal));
             string title = null;
 
             if (avg.HasValue && avg.Value <= 40 * scale)
             {
-                title = (hasExtreme && avg.Value <= 35 * scale) ? "万里挑一的欧皇" : "终极无敌至尊欧皇";
+                title = (hasExtreme && avg.Value <= 35 * scale) ? LocalizationService.Get("GachaReport.Rank.LuckyOne") : LocalizationService.Get("GachaReport.Rank.TopLucky");
             }
             else if (pLose.HasValue && pLose.Value >= neutralLose + 0.35 && avg.HasValue && avg.Value >= 65 * scale)
             {
-                title = "终极无敌至尊非酋王";
+                title = LocalizationService.Get("GachaReport.Rank.TopUnluckyKing");
             }
             else if (pLose.HasValue && pLose.Value >= neutralLose * 0.5 && pLose.Value <= neutralLose
                   && avg.HasValue && avg.Value >= 60 * scale && avg.Value <= 75 * scale)
             {
-                title = "欧非守恒";
+                title = LocalizationService.Get("GachaReport.Rank.Balanced");
             }
             else if (minInterval.HasValue && minInterval.Value >= 70 * scale
                   && median.HasValue && median.Value >= 78 * scale)
             {
-                title = "终极非酋";
+                title = LocalizationService.Get("GachaReport.Rank.TopUnlucky");
             }
 
             // ---------- 基础加权评分 ----------
@@ -584,15 +585,15 @@ namespace RandomDrawer
                 double score = 0.35 * scoreAvg + 0.25 * scoreLose + 0.15 * scoreMedian
                              + 0.10 * scoreStd + 0.10 * scoreExtreme + 0.05 * scoreMode;
 
-                if (score >= 1.20) title = "天运所归";
-                else if (score >= 0.80) title = "终极欧皇";
-                else if (score >= 0.45) title = "大欧皇";
-                else if (score >= 0.15) title = "小欧皇";
-                else if (score >= -0.15) title = "小有运气";
-                else if (score >= -0.45) title = "平民";
-                else if (score >= -0.80) title = "小非酋";
-                else if (score >= -1.20) title = "大非酋";
-                else title = "终极非酋";
+                if (score >= 1.20) title = LocalizationService.Get("GachaReport.Rank.Destined");
+                else if (score >= 0.80) title = LocalizationService.Get("GachaReport.Rank.TopLucky2");
+                else if (score >= 0.45) title = LocalizationService.Get("GachaReport.Rank.BigLucky");
+                else if (score >= 0.15) title = LocalizationService.Get("GachaReport.Rank.SmallLucky");
+                else if (score >= -0.15) title = LocalizationService.Get("GachaReport.Rank.SomeLuck");
+                else if (score >= -0.45) title = LocalizationService.Get("GachaReport.Rank.Normal");
+                else if (score >= -0.80) title = LocalizationService.Get("GachaReport.Rank.SmallUnlucky");
+                else if (score >= -1.20) title = LocalizationService.Get("GachaReport.Rank.BigUnlucky");
+                else title = LocalizationService.Get("GachaReport.Rank.TopUnlucky");
             }
 
             data.Title = title;
@@ -663,8 +664,8 @@ namespace RandomDrawer
 
             data.UpCount = data.IsPermanent ? 0 : data.Entries.Count(x => x.IsUp);
             data.Summary = data.IsPermanent
-                ? $"3 星 {threeStar} 个 / 共 {totalPulls} 抽   ·   3 星占比 {ratio:0.##}%"
-                : $"3 星 {threeStar} 个 / 共 {totalPulls} 抽   ·   3 星占比 {ratio:0.##}%   ·   获得UP3星学生 {data.UpCount} 次";
+                ? LocalizationService.Format("GachaReport.ThreeStarLineFormat", threeStar, totalPulls, ratio.ToString("0.##"))
+                : LocalizationService.Format("GachaReport.ThreeStarLineUpFormat", threeStar, totalPulls, ratio.ToString("0.##"), data.UpCount);
 
             double r = ratio;
 
@@ -740,15 +741,15 @@ namespace RandomDrawer
         {
             switch (tier)
             {
-                case 8: return "终极无敌至尊欧皇";
-                case 7: return "终极欧皇";
-                case 6: return "大欧皇";
-                case 5: return "小欧皇";
-                case 4: return "欧非守恒";
-                case 3: return "小非酋";
-                case 2: return "大非酋";
-                case 1: return "终极非酋";
-                default: return "终极无敌至尊非酋";
+                case 8: return LocalizationService.Get("GachaReport.Rank.TopLucky");
+                case 7: return LocalizationService.Get("GachaReport.Rank.TopLucky2");
+                case 6: return LocalizationService.Get("GachaReport.Rank.BigLucky");
+                case 5: return LocalizationService.Get("GachaReport.Rank.SmallLucky");
+                case 4: return LocalizationService.Get("GachaReport.Rank.Balanced");
+                case 3: return LocalizationService.Get("GachaReport.Rank.SmallUnlucky");
+                case 2: return LocalizationService.Get("GachaReport.Rank.BigUnlucky");
+                case 1: return LocalizationService.Get("GachaReport.Rank.TopUnlucky");
+                default: return LocalizationService.Get("GachaReport.Rank.TopUnluckySupreme");
             }
         }
     }

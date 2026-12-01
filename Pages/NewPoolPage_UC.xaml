@@ -23,20 +23,20 @@
                 <ColumnDefinition Width="240"/>
             </Grid.ColumnDefinitions>
 
-            <TextBlock Grid.Column="0" Text="卡池名称：" VerticalAlignment="Center" FontWeight="Bold" Margin="0,0,10,0"/>
+            <TextBlock Grid.Column="0" Text="{DynamicResource NewPool.NameLabel}" VerticalAlignment="Center" FontWeight="Bold" Margin="0,0,10,0"/>
             <TextBox Grid.Column="1" Name="PoolNameBox" Height="28"
                      VerticalContentAlignment="Center" Padding="5,0"
                      BorderBrush="{DynamicResource Bd_ABADB3}" BorderThickness="1"/>
-            <Button Grid.Column="2" Width="100" Height="28" Margin="10,0,0,0"
+            <Button Grid.Column="2" MinWidth="100" Height="28" Margin="10,0,0,0"
                     Click="SelectFile_Click" VerticalAlignment="Center">
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <TextBlock Text="&#xE8E5;" FontFamily="{StaticResource AppIconFont}"
                                FontSize="13" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                    <TextBlock Text="选择文档" VerticalAlignment="Center"/>
+                    <TextBlock Text="{DynamicResource NewPool.SelectDocument}" VerticalAlignment="Center"/>
                 </StackPanel>
             </Button>
 
-            <TextBlock Grid.Column="4" Text="个性化抽取对象：" VerticalAlignment="Center"
+            <TextBlock Grid.Column="4" Text="{DynamicResource NewPool.PersonalizeLabel}" VerticalAlignment="Center"
                        FontWeight="Bold" Margin="0,0,10,0"/>
             <Button Grid.Column="5" Name="BtnPersonalization" Height="28"
                     Click="BtnPersonalization_Click" VerticalAlignment="Center">
@@ -47,7 +47,7 @@
                                FontFamily="{StaticResource AppIconFont}"
                                FontSize="13" VerticalAlignment="Center" Margin="0,0,6,0"/>
                     <TextBlock Name="TxtPersonalizationDisplay"
-                               Text="自定义..."
+                               Text="{DynamicResource NewPool.Customize}"
                                VerticalAlignment="Center"
                                TextTrimming="CharacterEllipsis"/>
                 </StackPanel>
@@ -61,17 +61,17 @@
                 <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
-            <TextBlock Text="保存位置：" VerticalAlignment="Center" FontWeight="Bold" Margin="0,0,10,0"/>
+            <TextBlock Text="{DynamicResource NewPool.SaveLocationLabel}" VerticalAlignment="Center" FontWeight="Bold" Margin="0,0,10,0"/>
             <ComboBox Name="SaveLocationBox" Grid.Column="1" Width="260"
                       Style="{StaticResource AppComboBoxStyle}"
                       IsEditable="True"
-                      ToolTip="卡池文件保存的父目录。可从下拉列表选择已保存的卡池目录，也可手动输入或粘贴路径。"/>
-            <Button Grid.Column="2" Width="100" Height="28" Margin="10,0,0,0"
-                    HorizontalAlignment="Left" Click="BrowseSaveLocation_Click">
+                      ToolTip="{DynamicResource NewPool.SaveLocationTip}"/>
+            <Button Grid.Column="2" MinWidth="100" Height="28" Margin="10,0,0,0"
+                    HorizontalAlignment="Left" Click="BrowseSaveLocation_Click" MaxWidth="160" Padding="12,0">
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <TextBlock Text="&#xE8B7;" FontFamily="{StaticResource AppIconFont}"
                                FontSize="13" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                    <TextBlock Text="浏览" VerticalAlignment="Center"/>
+                    <TextBlock Text="{DynamicResource NewPool.Browse}" VerticalAlignment="Center"/>
                 </StackPanel>
             </Button>
         </Grid>
@@ -84,39 +84,39 @@
                 <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
-            <TextBlock Text="卡池封面：" VerticalAlignment="Center" FontWeight="Bold" Margin="0,0,10,0"/>
+            <TextBlock Text="{DynamicResource NewPool.CoverLabel}" VerticalAlignment="Center" FontWeight="Bold" Margin="0,0,10,0"/>
             <Button Grid.Column="1" Name="BtnEditCover" Height="28" Padding="12,0" Click="EditCover_Click">
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <TextBlock Text="&#xEB9F;" FontFamily="{StaticResource AppIconFont}"
                                FontSize="13" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                    <TextBlock Name="TxtEditCoverText" Text="添加封面" VerticalAlignment="Center"/>
+                    <TextBlock Name="TxtEditCoverText" Text="{DynamicResource NewPool.AddCover}" VerticalAlignment="Center"/>
                 </StackPanel>
             </Button>
             <Button Grid.Column="2" Name="BtnRemoveCover" Height="28" Padding="12,0" Margin="8,0,0,0"
                     Click="RemoveCover_Click" Visibility="Collapsed"
-                    ToolTip="删除当前自定义封面">
+                    ToolTip="{DynamicResource NewPool.RemoveCoverTip}">
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <TextBlock Text="&#xE74D;" FontFamily="{StaticResource AppIconFont}"
                                FontSize="13" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                    <TextBlock Text="删除封面" VerticalAlignment="Center"/>
+                    <TextBlock Text="{DynamicResource NewPool.RemoveCover}" VerticalAlignment="Center"/>
                 </StackPanel>
             </Button>
             <TextBlock Name="TxtCoverPath" Grid.Column="3" VerticalAlignment="Center" Margin="10,0,0,0"
-                       Foreground="{DynamicResource Fg_808080}" Text="未选择文件" TextTrimming="CharacterEllipsis"/>
+                       Foreground="{DynamicResource Fg_808080}" Text="{DynamicResource NewPool.NoFileSelected}" TextWrapping="Wrap" MaxHeight="40"/>
         </Grid>
 
         <!-- 行3：提示 + 概率勾选 + 高级按钮 -->
         <StackPanel Grid.Row="3" Margin="0,0,0,10">
-            <TextBlock Text="在下方输入文本，第一行作为表头（用空格分隔列），每一行数据作为一个抽取对象。"
+            <TextBlock Text="{DynamicResource NewPool.InputHint}"
                        TextWrapping="Wrap" Margin="0,0,0,8"/>
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <CheckBox Name="ChkProbability" Content="基于不同概率的抽取" VerticalAlignment="Center" Margin="0,0,15,0"
+                <CheckBox Name="ChkProbability" Content="{DynamicResource NewPool.Probability}" VerticalAlignment="Center" Margin="0,0,15,0"
                           Checked="ChkProbability_Checked" Unchecked="ChkProbability_Unchecked"/>
                 <Button Name="BtnAdvanced" Height="28" Padding="12,0" Visibility="Collapsed" Click="BtnAdvanced_Click">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <TextBlock Text="&#xE90F;" FontFamily="{StaticResource AppIconFont}"
                                    FontSize="13" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                        <TextBlock Text="高级" VerticalAlignment="Center"/>
+                        <TextBlock Text="{DynamicResource NewPool.Advanced}" VerticalAlignment="Center"/>
                     </StackPanel>
                 </Button>
                 <TextBlock Name="TxtActiveStrategy" VerticalAlignment="Center" Margin="12,0,0,0"
@@ -137,7 +137,7 @@
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="*"/>
                 </Grid.RowDefinitions>
-                <TextBlock Grid.Row="0" Text="文本输入" FontWeight="Bold" Margin="0,0,0,5"/>
+                <TextBlock Grid.Row="0" Text="{DynamicResource NewPool.TextInput}" FontWeight="Bold" Margin="0,0,0,5"/>
                 <TextBox Name="InputBox" Grid.Row="1" AcceptsReturn="True" TextWrapping="NoWrap"
                          VerticalScrollBarVisibility="Auto"
                          HorizontalScrollBarVisibility="Auto"
@@ -151,7 +151,7 @@
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="*"/>
                 </Grid.RowDefinitions>
-                <TextBlock Grid.Row="0" Text="预览 (双击可编辑)" FontWeight="Bold" Margin="0,0,0,5"/>
+                <TextBlock Grid.Row="0" Text="{DynamicResource NewPool.Preview}" FontWeight="Bold" Margin="0,0,0,5"/>
                 <Grid Grid.Row="1">
                     <Border CornerRadius="6" BorderBrush="{DynamicResource Bd_E5E7EB}" BorderThickness="1"
                             Background="{DynamicResource Bg_FFFFFF}" ClipToBounds="True">
@@ -183,23 +183,23 @@
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <TextBlock Text="&#xE72E;" FontFamily="{StaticResource AppIconFont}"
                                FontSize="13" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                    <TextBlock Text="锁定此卡池" VerticalAlignment="Center"/>
+                    <TextBlock Text="{DynamicResource NewPool.Lock}" VerticalAlignment="Center"/>
                 </StackPanel>
             </CheckBox>
 
-            <Button Width="90" Height="32" Margin="0,0,10,0" Click="Cancel_Click" VerticalAlignment="Center">
+            <Button MinWidth="90" Height="32" Margin="0,0,10,0" Click="Cancel_Click" VerticalAlignment="Center" MaxWidth="150" Padding="12,0">
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <TextBlock Text="&#xE711;" FontFamily="{StaticResource AppIconFont}"
                                FontSize="13" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                    <TextBlock Text="取消" VerticalAlignment="Center"/>
+                    <TextBlock Text="{DynamicResource NewPool.Cancel}" VerticalAlignment="Center"/>
                 </StackPanel>
             </Button>
 
-            <Button Width="90" Height="32" Click="Create_Click" VerticalAlignment="Center">
+            <Button MinWidth="90" Height="32" Click="Create_Click" VerticalAlignment="Center" MaxWidth="150" Padding="12,0">
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <TextBlock Text="&#xE73E;" FontFamily="{StaticResource AppIconFont}"
                                FontSize="13" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                    <TextBlock Text="创建" VerticalAlignment="Center"/>
+                    <TextBlock Text="{DynamicResource NewPool.Create}" VerticalAlignment="Center"/>
                 </StackPanel>
             </Button>
         </StackPanel>

@@ -212,6 +212,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		}
 		_initialized = true;
 		StartPoolWatcher();
+		StartLanguageWatcher();
 		UpdateDirectoryRowWidths();
 		if (EdgeScrollBar != null)
 		{
@@ -224,6 +225,9 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		LoadAppVersion();
 		LoadRenderPreferenceUI();
 		_isLoading = false;
+		LocalizationService.LanguageChanged -= OnNavLanguageChanged;
+		LocalizationService.LanguageChanged += OnNavLanguageChanged;
+		((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Action)(() => AlignNavContents()), (DispatcherPriority)6, Array.Empty<object>());
 		UpdateContextMenuStyleUI();
 		((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Action)(() =>
 		{
@@ -243,8 +247,89 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		}), (DispatcherPriority)6, Array.Empty<object>());
 	}
 
+		private void AlignNavContents()
+		{
+			try
+			{
+				StackPanel[] contents = new StackPanel[5]
+				{
+					NavContentNormal,
+					NavContentPool,
+					NavContentSystem,
+					NavContentHelp,
+					NavContentAbout
+				};
+				double available = NavPanel.ActualWidth;
+				if (available <= 0.0)
+				{
+					available = 150.0;
+				}
+				double textAvailable = Math.Max(24.0, available - 50.0);
+				double pixelsPerDip = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+				double maxText = 0.0;
+				foreach (StackPanel content in contents)
+				{
+					if (content == null || content.Children.Count < 2)
+					{
+						continue;
+					}
+					TextBlock label = content.Children[1] as TextBlock;
+					if (label == null || string.IsNullOrEmpty(label.Text))
+					{
+						continue;
+					}
+					FormattedText formatted = new FormattedText(label.Text, System.Globalization.CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, new Typeface(label.FontFamily, label.FontStyle, label.FontWeight, label.FontStretch), 16.0, Brushes.Black, pixelsPerDip);
+					double width = Math.Ceiling(formatted.WidthIncludingTrailingWhitespace) + 2.0;
+					if (width > maxText)
+					{
+						maxText = width;
+					}
+				}
+				maxText = Math.Min(Math.Max(maxText, 24.0), textAvailable);
+				double contentWidth = 24.0 + 8.0 + maxText;
+				foreach (StackPanel content2 in contents)
+				{
+					if (content2 == null || content2.Children.Count < 2)
+					{
+						continue;
+					}
+					TextBlock icon2 = content2.Children[0] as TextBlock;
+					TextBlock label2 = content2.Children[1] as TextBlock;
+					if (icon2 == null || label2 == null)
+					{
+						continue;
+					}
+					icon2.Width = 24.0;
+					icon2.TextAlignment = TextAlignment.Center;
+					icon2.VerticalAlignment = VerticalAlignment.Center;
+					label2.FontSize = 16.0;
+					label2.Width = maxText;
+					label2.TextAlignment = TextAlignment.Left;
+					label2.TextWrapping = TextWrapping.Wrap;
+					content2.Width = contentWidth;
+					content2.HorizontalAlignment = HorizontalAlignment.Center;
+					content2.Margin = new Thickness(0.0);
+					content2.MinHeight = 44.0;
+					content2.VerticalAlignment = VerticalAlignment.Center;
+				}
+			}
+			catch
+			{
+			}
+		}
+
+		private void OnNavLanguageChanged()
+		{
+			if (!IsLoaded)
+			{
+				return;
+			}
+			((DispatcherObject)this).Dispatcher.BeginInvoke((Delegate)(Action)(() => AlignNavContents()), (DispatcherPriority)6, Array.Empty<object>());
+		}
+
 	private void OptionsPage_UC_Unloaded(object sender, RoutedEventArgs e)
 	{
+		LocalizationService.LanguageChanged -= OnNavLanguageChanged;
 		try
 		{
 			ThemeManager.ThemeChanged -= OnThemeChangedForHelp;
@@ -260,6 +345,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		{
 		}
 		StopPoolWatcher();
+		StopLanguageWatcher();
 		try
 		{
 			VidCover.Stop();
@@ -560,15 +646,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 	private DispatcherTimer _mainBgBlurSaveTimer;
 
 	/// <summary>气泡提示的文字：和历史记录页搜索框用的是同一个气泡样式。</summary>
-	private const string WindowTitleHintText =
-		"窗口标题可以带参数，显示时会自动替换：\n" +
-		"{version}：软件版本\n" +
-		"{time}：当前时间（HH:mm:ss）\n" +
-		"{date}：当前日期（年/月/日）\n" +
-		"{pool}：当前卡池名称（仅主界面生效）\n" +
-		"{page}：当前页面标题\n" +
-		"自定义标题将在去除参数后写入拆分分享长图或分享PDF。\n" +
-		"留空则使用默认标题「随机抽取器」。";
+	private static string WindowTitleHintText => LocalizationService.Get("Options.WindowTitle.Help");
 
 	private void InitWindowTitleUI()
 	{
@@ -619,7 +697,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 			TxtWindowTitle.BorderBrush = red;
 			TxtWindowTitle.BorderThickness = new Thickness(2);
 
-			string message = "不可用符号：" + WindowTitleValidator.DescribeInvalid(text);
+			string message = LocalizationService.Format("Options.WindowTitle.InvalidCharsFormat", WindowTitleValidator.DescribeInvalid(text));
 			TxtWindowTitle.ToolTip = message;
 
 			if (TxtWindowTitleInvalid != null)
@@ -760,23 +838,11 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 	private readonly List<HintBubble> _infoHints = new List<HintBubble>();
 	private bool _infoHintsInited;
 
-	private const string RenderPreferenceHintText =
-		"流畅优先：优先确保界面加载流畅，但可能会增加加载时间。\n\n" +
-		"加载速度优先：优先考虑加载速度，可能导致部分动画消失或界面卡顿。";
+	private static string RenderPreferenceHintText => LocalizationService.Get("Options.InfoHint.RenderPreference");
 
-	private const string LowEndModeHintText =
-		"电脑较慢、内存较小时打开，能让切换页面和生成报告更顺一些。\n\n" +
-		"开启后：\n" +
-		"· 生成抽取报告图、分享预览图和 PDF 时占用内存更少，不容易卡住或提示内存不足；\n" +
-		"· 历史记录选择「全部显示」时分段加载，先显示一部分，滚动到底部再继续补上；\n" +
-		"· 封面、主页背景和报告头像这类大图会以更小的尺寸加载，画面会稍微模糊一点。\n\n" +
-		"电脑配置正常时保持关闭就好，关闭后所有图片都按原来的清晰度显示。";
+	private static string LowEndModeHintText => LocalizationService.Get("Options.InfoHint.LowEndMode");
 
-	private const string HideSectionHintText =
-		"· 开启「隐藏基于概率的抽取」会一并开启并锁定「隐藏高级抽卡规则」。\n" +
-		"· 「隐藏查看抽取报告」会同时隐藏主界面与历史记录页的报告入口。\n" +
-		"· 在任意界面按 F12 可临时显示 / 隐藏所有已隐藏的功能（重启恢复）。\n" +
-		"· 若连「功能隐藏」本身也被隐藏，只能用 F12 临时把它调出来。";
+	private static string HideSectionHintText => LocalizationService.Get("Options.InfoHint.HideSection");
 
 	private void AttachInfoHint(FrameworkElement target, string text)
 	{
@@ -796,7 +862,9 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 	{
 		if (_infoHintsInited) return;
 		_infoHintsInited = true;
-		AttachInfoHint(InfoMainBgBlur, "模糊选中的卡池封面并应用到主界面背景。");
+		AttachInfoHint(InfoMainBgBlur, LocalizationService.Get("Options.InfoHint.MainBgBlur"));
+		AttachInfoHint(InfoLanguage, LocalizationService.Get("Options.Language.Desc"));
+            AttachInfoHint(InfoFallback, LocalizationService.Get("Options.Language.FallbackDesc"));
 		AttachInfoHint(InfoRenderPreference, RenderPreferenceHintText);
 		AttachInfoHint(InfoLowEndMode, LowEndModeHintText);
 		AttachInfoHint(InfoHideSection, HideSectionHintText);
@@ -855,7 +923,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		}
 		catch (Exception ex)
 		{
-			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), "无法打开更新日志：" + ex.Message, "错误", MessageBoxButton.OK, MessageBoxImage.Hand);
+			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Format("Options.About.OpenChangelogFailedFormat", ex.Message), LocalizationService.Get("Main.Common.Error"), MessageBoxButton.OK, MessageBoxImage.Hand);
 		}
 	}
 
@@ -868,7 +936,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		}
 		catch (Exception ex)
 		{
-			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), "无法打开开源许可：" + ex.Message, "错误", MessageBoxButton.OK, MessageBoxImage.Hand);
+			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Format("Options.About.OpenLicenseFailedFormat", ex.Message), LocalizationService.Get("Main.Common.Error"), MessageBoxButton.OK, MessageBoxImage.Hand);
 		}
 	}
 
@@ -939,7 +1007,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		}
 		catch (Exception ex)
 		{
-			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), "无法打开反馈窗口：" + ex.Message, "错误", MessageBoxButton.OK, MessageBoxImage.Hand);
+			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Format("Options.About.OpenFeedbackFailedFormat", ex.Message), LocalizationService.Get("Main.Common.Error"), MessageBoxButton.OK, MessageBoxImage.Hand);
 		}
 	}
 
@@ -967,7 +1035,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		}
 		catch (Exception ex)
 		{
-			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), "打开链接失败：" + ex.Message, "错误", MessageBoxButton.OK, MessageBoxImage.Hand);
+			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Format("Options.Common.OpenLinkFailedFormat", ex.Message), LocalizationService.Get("Main.Common.Error"), MessageBoxButton.OK, MessageBoxImage.Hand);
 		}
 	}
 
@@ -1825,6 +1893,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 
 	private void LoadUIState()
 	{
+		LoadLanguageCombo();
 		InitInfoHints();
 		RefreshDirectoryUI();
 		if (TxtScreenshotDir != null)
@@ -1840,6 +1909,335 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		UpdateContextMenuStyleUI();
 		UpdateMainPageLayoutUI();
 		LoadMainBgBlurUI();
+	}
+
+	// ================================================================
+	// 3.79.0：资源目录语言文件监听（500ms 防抖后刷新下拉列表）
+	// ================================================================
+
+	private FileSystemWatcher? _languageWatcher;
+	private DispatcherTimer? _languageRefreshTimer;
+
+	private void StartLanguageWatcher()
+	{
+		try
+		{
+			StopLanguageWatcher();
+			string dir = LocalizationService.ExternalDir;
+			if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir)) return;
+			_languageWatcher = new FileSystemWatcher(dir, "*.lang")
+			{
+				NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.CreationTime,
+				IncludeSubdirectories = false,
+				EnableRaisingEvents = true
+			};
+			FileSystemEventHandler handler = (s, e) => ScheduleLanguageRefresh();
+			_languageWatcher.Created += handler;
+			_languageWatcher.Changed += handler;
+			_languageWatcher.Deleted += handler;
+			_languageWatcher.Renamed += (s, e) => ScheduleLanguageRefresh();
+		}
+		catch (Exception ex) { RuntimeLog.Error(ex, "启动语言目录监听失败"); }
+	}
+
+	private void StopLanguageWatcher()
+	{
+		try
+		{
+			if (_languageWatcher != null)
+			{
+				_languageWatcher.EnableRaisingEvents = false;
+				_languageWatcher.Dispose();
+				_languageWatcher = null;
+			}
+			if (_languageRefreshTimer != null)
+			{
+				_languageRefreshTimer.Stop();
+				_languageRefreshTimer = null;
+			}
+		}
+		catch { }
+	}
+
+	private void ScheduleLanguageRefresh()
+	{
+		try
+		{
+			Dispatcher.BeginInvoke(new Action(() =>
+			{
+				try
+				{
+					if (_languageRefreshTimer == null)
+					{
+						_languageRefreshTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+						_languageRefreshTimer.Tick += (s, e) =>
+						{
+							_languageRefreshTimer?.Stop();
+							try
+							{
+								LocalizationService.Scan();
+								LoadLanguageCombo();
+							}
+							catch (Exception ex) { RuntimeLog.Error(ex, "刷新语言列表失败"); }
+						};
+					}
+					_languageRefreshTimer.Stop();
+					_languageRefreshTimer.Start();
+				}
+				catch { }
+			}));
+		}
+		catch { }
+	}
+
+/// <summary>3.79.0-Snapshot-7：语言下拉框——Languages 列表（唯一标识 = Language + Region）。</summary>
+	private void LoadLanguageCombo()
+	{
+		if (ComboLanguage == null) return;
+		bool isLoading = _isLoading;
+		_isLoading = true;
+		try
+		{
+			ComboLanguage.Items.Clear();
+			int selected = -1;
+			string current = LocalizationService.CurrentKey;
+			foreach (var info in LocalizationService.Languages)
+			{
+				var item = new ComboBoxItem { Content = info.DisplayName, Tag = info.Key };
+				ComboLanguage.Items.Add(item);
+				if (string.Equals(info.Key, current, StringComparison.Ordinal)) selected = ComboLanguage.Items.Count - 1;
+			}
+			if (selected < 0 && ComboLanguage.Items.Count > 0) selected = 0;
+			ComboLanguage.SelectedIndex = selected;
+			if (TxtTranslationNote != null)
+			{
+				string hint = "";
+				if (string.IsNullOrWhiteSpace(LocalizationService.ExternalDir))
+					hint = LocalizationService.Get("Options.Language.NoResourceDirHint");
+				else if (LocalizationService.MissingCount > 0)
+				{
+					string altName = LocalizationService.DisplayNameOf(LocalizationService.FallbackKey);
+					hint = LocalizationService.Format("Options.Language.MissingFallbackFormat", LocalizationService.MissingCount, altName);
+				}
+				string note = LocalizationService.Get("Options.Language.TranslationNote");
+				TxtTranslationNote.Text = string.IsNullOrEmpty(hint) ? note : note + " " + hint;
+			}
+			// 3.79.0-Snapshot-5：只有当前语言不完整时才显示「替代语言」行
+			if (RowFallback != null)
+			{
+				var cur = LocalizationService.CurrentLanguage;
+				RowFallback.Visibility = (cur != null && !cur.IsComplete) ? Visibility.Visible : Visibility.Collapsed;
+			}
+			LoadFallbackCombo();
+			BuildDuplicateRows();
+		}
+		catch (Exception ex) { RuntimeLog.Error(ex, "加载语言列表失败"); }
+		finally { _isLoading = isLoading; }
+	}
+
+	/// <summary>3.79.0-Snapshot-7：替代语言下拉框——列出全部语言，不完整的加「（不完整）」后缀。</summary>
+	private void LoadFallbackCombo()
+	{
+		if (ComboFallback == null) return;
+		bool isLoading = _isLoading;
+		_isLoading = true;
+		try
+		{
+			ComboFallback.Items.Clear();
+			string current = LocalizationService.FallbackKey;
+			int selected = -1;
+			foreach (var info in LocalizationService.Languages)
+			{
+				string name = info.DisplayName;
+				if (!info.IsComplete) name += LocalizationService.Get("Options.Language.IncompleteSuffix");
+				var item = new ComboBoxItem { Content = name, Tag = info.Key };
+				ComboFallback.Items.Add(item);
+				if (string.Equals(info.Key, current, StringComparison.Ordinal)) selected = ComboFallback.Items.Count - 1;
+			}
+			if (selected < 0 && ComboFallback.Items.Count > 0) selected = 0;
+			ComboFallback.SelectedIndex = selected;
+		}
+		catch (Exception ex) { RuntimeLog.Error(ex, "加载替代语言列表失败"); }
+		finally { _isLoading = isLoading; }
+	}
+
+	/// <summary>3.79.0-Snapshot-7：同 Language+Region 多个文件时，逐组让用户选择生效文件。</summary>
+	private void BuildDuplicateRows()
+	{
+		if (PanelDuplicateFiles == null || PanelDuplicateRows == null) return;
+		PanelDuplicateRows.Children.Clear();
+		if (LocalizationService.DuplicateGroups.Count == 0)
+		{
+			PanelDuplicateFiles.Visibility = Visibility.Collapsed;
+			return;
+		}
+		PanelDuplicateFiles.Visibility = Visibility.Visible;
+		try
+		{
+			foreach (var group in LocalizationService.DuplicateGroups)
+			{
+				var row = new Grid { Margin = new Thickness(0, 0, 0, 6) };
+				row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+				row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(260) });
+				var label = new TextBlock
+				{
+					Text = group.DisplayName,
+					Style = TryFindResource("OptionsRowLabelStyle") as Style,
+					VerticalAlignment = VerticalAlignment.Center
+				};
+				Grid.SetColumn(label, 0);
+				row.Children.Add(label);
+
+				var combo = new ComboBox
+				{
+					Width = 260,
+					Height = 30,
+					FontSize = 13,
+					HorizontalAlignment = HorizontalAlignment.Right,
+					Style = TryFindResource("AppComboBoxStyle") as Style,
+					Tag = group.Key
+				};
+				foreach (var file in group.Files)
+				{
+					string name = string.IsNullOrWhiteSpace(file.FilePath) ? file.DisplayName : Path.GetFileName(file.FilePath);
+					if (file.IsBuiltIn) name += LocalizationService.Get("Options.Language.BuiltInFileSuffix");
+					var item = new ComboBoxItem { Content = name, Tag = file.FilePath };
+					combo.Items.Add(item);
+					if (group.Active != null && string.Equals(file.FilePath, group.Active.FilePath, StringComparison.OrdinalIgnoreCase))
+						combo.SelectedItem = item;
+				}
+				combo.SelectionChanged += DuplicateCombo_SelectionChanged;
+				Grid.SetColumn(combo, 1);
+				row.Children.Add(combo);
+				PanelDuplicateRows.Children.Add(row);
+			}
+		}
+		catch (Exception ex) { RuntimeLog.Error(ex, "构建重复语言文件列表失败"); }
+	}
+
+	/// <summary>重复语言文件：用户选择生效文件后重新扫描；SetFileChoice 会触发 LanguageChanged → 页面重建。</summary>
+	private void DuplicateCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+	{
+		if (_isLoading || sender is not ComboBox combo || combo.Tag is not string key) return;
+		if (combo.SelectedItem is not ComboBoxItem item) return;
+		string path = item.Tag as string ?? "";
+		if (string.IsNullOrWhiteSpace(path)) return;
+		try { LocalizationService.SetFileChoice(key, path); }
+		catch (Exception ex) { RuntimeLog.Error(ex, "切换重复语言文件失败"); }
+	}
+
+	/// <summary>3.79.0-Snapshot-5：切换替代语言；不完整 / 不可读的语言不能选，提示后恢复原值。</summary>
+	private void ComboFallback_SelectionChanged(object sender, SelectionChangedEventArgs e)
+	{
+		if (_isLoading || ComboFallback == null) return;
+		try
+		{
+			if (ComboFallback.SelectedItem is not ComboBoxItem item) return;
+			string key = item.Tag as string ?? "";
+			if (string.IsNullOrEmpty(key) || string.Equals(key, LocalizationService.FallbackKey, StringComparison.Ordinal)) return;
+
+			string? err = LocalizationService.SetFallbackLanguage(key);
+			if (err == null)
+			{
+				var alt = LocalizationService.FindByKey(key);
+				App.FallbackLanguageName = alt?.Name ?? LocalizationService.DefaultName;
+				App.FallbackLanguageRegion = alt?.Region ?? LocalizationService.DefaultRegion;
+				App.SaveSettings();
+				string display = LocalizationService.DisplayNameOf(key);
+				ToastNotification.ShowSuccess(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Format("Options.Language.FallbackAppliedFormat", display));
+				LoadLanguageCombo();
+				return;
+			}
+
+			CustomMessageBox.Show(Window.GetWindow(this), err,
+				LocalizationService.Get("Options.Language.FallbackIncompleteTitle"), MessageBoxButton.OK, MessageBoxImage.Warning);
+			LoadFallbackCombo();
+		}
+		catch (Exception ex) { RuntimeLog.Error(ex, "切换替代语言失败"); }
+	}
+
+	private void ComboLanguage_SelectionChanged(object sender, SelectionChangedEventArgs e)
+	{
+		if (_isLoading || ComboLanguage == null) return;
+		try
+		{
+			if (ComboLanguage.SelectedItem is not ComboBoxItem item) return;
+			string key = item.Tag as string ?? "";
+			if (string.IsNullOrEmpty(key) || string.Equals(key, LocalizationService.CurrentKey, StringComparison.Ordinal)) return;
+			// 3.79.0-Snapshot-10：切换语言时先覆盖灰色遮罩，渐入后应用语言，再渐出。
+			if (Window.GetWindow(this) is MainWindow main)
+				main.ShowLanguageSwitchOverlay(() => ApplyLanguageSelection(key));
+			else
+				ApplyLanguageSelection(key);
+		}
+		catch (Exception ex) { RuntimeLog.Error(ex, "切换语言失败"); }
+	}
+
+	private void ApplyLanguageSelection(string key)
+	{
+		try
+		{
+			LocalizationService.SetLanguage(key);
+			var cur = LocalizationService.CurrentLanguage;
+			App.LanguageName = cur?.Name ?? LocalizationService.DefaultName;
+			App.LanguageRegion = cur?.Region ?? LocalizationService.DefaultRegion;
+			App.SaveSettings();
+			string display = LocalizationService.DisplayNameOf(LocalizationService.CurrentKey);
+			ToastNotification.ShowSuccess(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Format("Options.Language.Applied", display));
+			LoadLanguageCombo();
+		}
+		catch (Exception ex) { RuntimeLog.Error(ex, "切换语言失败"); }
+	}
+
+	/// <summary>3.79.0-Snapshot-7：把用户选择的 .lang 文件导入资源目录（同语言已存在时询问替换，替换直接删除旧文件）。</summary>
+	private void BtnAddLanguage_Click(object sender, RoutedEventArgs e)
+	{
+		try
+		{
+			var dlg = new OpenFileDialog
+			{
+				Title = LocalizationService.Get("Options.Language.ImportTitle"),
+				Filter = LocalizationService.Get("Options.Language.ImportFilter") + "|*.lang|" + LocalizationService.Get("Options.Language.ImportFilterAll") + "|*.*",
+				Multiselect = false
+			};
+			if (dlg.ShowDialog() != true) return;
+
+			string fileName = Path.GetFileName(dlg.FileName);
+			string? err = LocalizationService.AddLanguageFile(dlg.FileName, overwrite: false);
+			if (err == null)
+			{
+				LoadLanguageCombo();
+				ToastNotification.ShowSuccess(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Format("Options.Language.ImportedFormat", fileName));
+				return;
+			}
+
+			if (err == "exists")
+			{
+				string display = fileName;
+				var probe = new Dictionary<string, string>(StringComparer.Ordinal);
+				if (LocalizationService.ReadLanguageFile(dlg.FileName, probe, out var srcInfo)) display = srcInfo.DisplayName;
+				var res = CustomMessageBox.Show(Window.GetWindow(this),
+					LocalizationService.Format("Options.Language.ConflictConfirmFormat", display),
+					LocalizationService.Get("Options.Language.ExistsTitle"), MessageBoxButton.YesNo, MessageBoxImage.Question);
+				if (res != MessageBoxResult.Yes) return;
+				err = LocalizationService.AddLanguageFile(dlg.FileName, overwrite: true);
+				if (err == null)
+				{
+					LoadLanguageCombo();
+					ToastNotification.ShowSuccess(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Format("Options.Language.ImportedFormat", fileName));
+					return;
+				}
+			}
+
+			CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Format("Options.Language.ImportFailedFormat", err),
+				LocalizationService.Get("Options.Language.ImportFailedTitle"), MessageBoxButton.OK, MessageBoxImage.Warning);
+		}
+		catch (Exception ex)
+		{
+			RuntimeLog.Error(ex, "导入语言文件失败");
+			CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Format("Options.Language.ImportFailedFormat", ex.Message),
+				LocalizationService.Get("Options.Language.ImportFailedTitle"), MessageBoxButton.OK, MessageBoxImage.Warning);
+		}
 	}
 
 	private void RefreshHideOptionsUI()
@@ -2593,7 +2991,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		}
 		catch (Exception ex)
 		{
-			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), "彩蛋触发失败：" + ex.Message, "彩蛋");
+			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Format("Options.System.FoolFailedFormat", ex.Message), LocalizationService.Get("Options.System.FoolTitle"));
 		}
 	}
 
@@ -2615,7 +3013,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		}
 		catch (Exception ex)
 		{
-			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), "打开链接失败：" + ex.Message, "错误", MessageBoxButton.OK, MessageBoxImage.Hand);
+			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Format("Options.Common.OpenLinkFailedFormat", ex.Message), LocalizationService.Get("Main.Common.Error"), MessageBoxButton.OK, MessageBoxImage.Hand);
 		}
 	}
 
@@ -2628,11 +3026,11 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 	{
 		if (TrySetClipboardText("ssssssss888777@163.com"))
 		{
-			ToastNotification.ShowSuccess(Window.GetWindow((DependencyObject)(object)this), "已成功复制");
+			ToastNotification.ShowSuccess(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Get("Options.PoolPage.Copied"));
 		}
 		else
 		{
-			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), "复制失败，剪贴板可能被其他程序占用，请稍后重试。", "错误", MessageBoxButton.OK, MessageBoxImage.Hand);
+			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Get("Options.PoolPage.CopyFailedClipboard"), LocalizationService.Get("Main.Common.Error"), MessageBoxButton.OK, MessageBoxImage.Hand);
 		}
 	}
 
@@ -2736,7 +3134,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		bool valueOrDefault = ChkHideOptionSection.IsChecked == true;
 		if (valueOrDefault)
 		{
-			MessageBoxResult messageBoxResult = CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), "确定要隐藏「功能隐藏」本身吗？\n\n隐藏后可在任意界面按 F12 临时显示此区块（重启后恢复隐藏）。", "确认隐藏", MessageBoxButton.YesNo, MessageBoxImage.Question, "隐藏", "取消", "\ue73e");
+			MessageBoxResult messageBoxResult = CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Get("Options.System.HideHideConfirm"), LocalizationService.Get("Options.System.HideHideConfirmTitle"), MessageBoxButton.YesNo, MessageBoxImage.Question, LocalizationService.Get("Options.Common.Hide"), LocalizationService.Get("Main.Common.Cancel"), "\ue73e");
 			if (messageBoxResult != MessageBoxResult.Yes)
 			{
 				_isLoading = true;
@@ -2820,11 +3218,8 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 			if (want && !App.ExperimentalCoverAudio)
 			{
 				var result = CustomMessageBox.Show(Window.GetWindow(this),
-					"「启用封面为视频的自带音频」是实验性功能，可能不稳定：\n\n" +
-					"· 开启后才会显示「视频封面音频」和「封面视频存在音频时静音背景音乐」；\n" +
-					"· 封面视频的原声可能与背景音乐、页面切换不同步；\n" +
-					"· 遇到问题请关闭此开关。\n\n确定开启吗？",
-					"实验性功能", MessageBoxButton.OKCancel, MessageBoxImage.Warning);
+					LocalizationService.Get("Options.System.ExpVideoConfirm"),
+					LocalizationService.Get("Options.System.ExpTitle"), MessageBoxButton.OKCancel, MessageBoxImage.Warning);
 				if (result != MessageBoxResult.OK)
 				{
 					ChkExperimentalCoverAudio.IsChecked = false;
@@ -2853,15 +3248,8 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 			if (want && !App.UnlimitedDrawCount)
 			{
 				var result = CustomMessageBox.Show(Window.GetWindow(this),
-					"「无上限抽取次数」是实验性功能，开启前请确认已了解以下影响：\n\n" +
-					"· 普通卡池的抽取次数上限从 9,999 提升到 2,147,483,647 次；\n" +
-					"· 带高级抽卡规则的卡池（蔚蓝档案 / 星铁等）不受影响，仍保持 1~9,999 次；\n" +
-					"· 第一次抽取之后就不能再对本次结果做撤销/修改，请确认次数无误；\n" +
-					"· 抽取会持续计算并写入历史记录，每 10,000 条自动分成一个文件（存放在卡池目录的 History 文件夹），数据量极大时可能占用几十 GB 甚至更多磁盘空间；\n" +
-					"· 结果页最多逐条展示前 1,000,000 条，其余只统计总次数；\n" +
-					"· 无上限抽取只在关闭「不重复抽取」时生效；\n" +
-					"· 遇到卡顿或问题，请随时关闭此开关。\n\n确定开启吗？",
-					"实验性功能", MessageBoxButton.OKCancel, MessageBoxImage.Warning);
+					LocalizationService.Get("Options.System.ExpUnlimitedConfirm"),
+					LocalizationService.Get("Options.System.ExpTitle"), MessageBoxButton.OKCancel, MessageBoxImage.Warning);
 				if (result != MessageBoxResult.OK)
 				{
 					ChkExperimentalUnlimitedDraw.IsChecked = false;
@@ -3014,7 +3402,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		{
 			// 资源目录还没建：这不是错误，导入音乐时会一并创建，这里只是列表为空
 			_musicDirMissing = true;
-			ComboMusic.ToolTip = "资源目录还没创建，点「导入音乐」选择音频并指定保存位置即可创建";
+			ComboMusic.ToolTip = LocalizationService.Get("Options.Sound.NoResTooltip");
 			return;
 		}
 		_musicDirMissing = false;
@@ -3046,7 +3434,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		}
 		catch (Exception ex)
 		{
-			_musicScanError = "扫描资源目录失败：\n\n" + (App.ResourcesDir ?? "(未设置)") + "\n\n" + ex.Message;
+			_musicScanError = LocalizationService.Format("Options.Sound.ScanFailedFormat", App.ResourcesDir ?? LocalizationService.Get("Options.Common.NotSet"), ex.Message);
 		}
 		if (!string.IsNullOrEmpty(text) && ComboMusic.Items.Contains(text))
 		{
@@ -3062,8 +3450,8 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 	{
 		OpenFileDialog openFileDialog = new OpenFileDialog
 		{
-			Filter = "音频文件|*.mp3;*.wav;*.wma;*.m4a;*.flac;*.aac;*.ogg|所有文件|*.*",
-			Title = "选择要导入的音频"
+			Filter = LocalizationService.Get("Options.Sound.ImportAudioFilter"),
+			Title = LocalizationService.Get("Options.Sound.ImportAudioTitle")
 		};
 		if (openFileDialog.ShowDialog() != true)
 		{
@@ -3072,7 +3460,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		string text = (ResourcesDirExists() ? App.ResourcesDir : App.BaseDir);
 		OpenFolderDialog openFolderDialog = new OpenFolderDialog
 		{
-			Title = "选择音频保存位置",
+			Title = LocalizationService.Get("Options.Sound.SaveAudioTitle"),
 			Multiselect = false
 		};
 		try
@@ -3096,7 +3484,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		}
 		if (!App.IsDirectoryWritable(folderName))
 		{
-			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), "所选保存位置不可写，请重新选择。\n\n" + folderName, "提示", MessageBoxButton.OK, MessageBoxImage.Exclamation);
+			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Format("Options.Sound.SaveNotWritableFormat", folderName), LocalizationService.Get("Main.Common.Hint"), MessageBoxButton.OK, MessageBoxImage.Exclamation);
 			return;
 		}
 		try
@@ -3123,11 +3511,11 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 			}
 			ChkMusic.IsChecked = true;
 			SaveMusicSettings();
-			ToastNotification.ShowSuccess(Window.GetWindow((DependencyObject)(object)this), "音频已导入");
+			ToastNotification.ShowSuccess(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Get("Options.Sound.ImportSuccess"));
 		}
 		catch (Exception ex)
 		{
-			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), "导入音乐失败：" + ex.Message, "错误", MessageBoxButton.OK, MessageBoxImage.Hand);
+			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Format("Options.Sound.ImportFailedFormat", ex.Message), LocalizationService.Get("Main.Common.Error"), MessageBoxButton.OK, MessageBoxImage.Hand);
 		}
 	}
 
@@ -3136,23 +3524,23 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		RefreshMusicList();
 		if (!string.IsNullOrEmpty(_musicScanError))
 		{
-			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), _musicScanError, "无法读取资源目录", MessageBoxButton.OK, MessageBoxImage.Exclamation);
+			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), _musicScanError, LocalizationService.Get("Options.Sound.ReadResFailedTitle"), MessageBoxButton.OK, MessageBoxImage.Exclamation);
 			return;
 		}
 		if (_musicDirMissing)
 		{
 			// 目录还没建时刷新是正常操作，给一句怎么做的提示就好
 			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this),
-				"资源目录还没创建。\n\n点「导入音乐」选择音频并指定保存位置，程序会创建该目录并导入。", "提示",
+				LocalizationService.Get("Options.Sound.NoResDirHint"), LocalizationService.Get("Main.Common.Hint"),
 				MessageBoxButton.OK, MessageBoxImage.Information);
 			return;
 		}
 		if (ComboMusic.Items.Count == 0)
 		{
-			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), "在资源目录中没有找到任何音频文件。\n\n资源目录：\n" + (App.ResourcesDir ?? "(未设置)"));
+			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Format("Options.Sound.NoAudioInResFormat", App.ResourcesDir ?? LocalizationService.Get("Options.Common.NotSet")));
 			return;
 		}
-		ToastNotification.ShowSuccess(Window.GetWindow((DependencyObject)(object)this), $"已同步 {ComboMusic.Items.Count} 个音频文件");
+		ToastNotification.ShowSuccess(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Format("Options.Sound.SyncedAudiosFormat", ComboMusic.Items.Count));
 	}
 
 	private void ComboMusic_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -3174,7 +3562,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 			if (!ResourcesDirExists())
 			{
 				CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this),
-					"资源目录还没创建。\n\n点「导入音乐」选择音频并指定保存位置，程序会创建该目录并导入。", "提示",
+					LocalizationService.Get("Options.Sound.NoResDirHint"), LocalizationService.Get("Main.Common.Hint"),
 					MessageBoxButton.OK, MessageBoxImage.Information);
 				ChkMusic.IsChecked = false;
 				UpdateMusicControlsEnabled();
@@ -3183,14 +3571,14 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 			RefreshMusicList();
 			if (!string.IsNullOrEmpty(_musicScanError))
 			{
-				CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), _musicScanError, "无法读取资源目录", MessageBoxButton.OK, MessageBoxImage.Exclamation);
+				CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), _musicScanError, LocalizationService.Get("Options.Sound.ReadResFailedTitle"), MessageBoxButton.OK, MessageBoxImage.Exclamation);
 				ChkMusic.IsChecked = false;
 				UpdateMusicControlsEnabled();
 				return;
 			}
 			if (ComboMusic.Items.Count == 0)
 			{
-				CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), "资源目录中没有找到任何音频文件。", "提示", MessageBoxButton.OK, MessageBoxImage.Exclamation);
+				CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Get("Options.Sound.NoAudio"), LocalizationService.Get("Main.Common.Hint"), MessageBoxButton.OK, MessageBoxImage.Exclamation);
 				ChkMusic.IsChecked = false;
 				UpdateMusicControlsEnabled();
 				return;
@@ -3368,12 +3756,12 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 			if (App.IsHistoryDisabled)
 			{
 				BtnToggleHistoryIcon.Text = "\ue72c";
-				BtnToggleHistoryText.Text = "启用历史记录";
+				BtnToggleHistoryText.Text = LocalizationService.Get("Options.History.Enable");
 			}
 			else
 			{
 				BtnToggleHistoryIcon.Text = "\ue711";
-				BtnToggleHistoryText.Text = "禁用历史记录";
+				BtnToggleHistoryText.Text = LocalizationService.Get("Options.History.Disable");
 			}
 		}
 	}
@@ -3382,14 +3770,14 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 	{
 		if (!App.IsHistoryDisabled)
 		{
-			MessageBoxResult messageBoxResult = CustomMessageBox.ShowCustom(Window.GetWindow((DependencyObject)(object)this), "确定要禁用历史记录吗？\n\n禁用后：\n  · 后续的抽取操作将不再记录到历史\n  · 已有的历史记录不会被清除\n\n是否继续？", "确认禁用历史记录", "继续", "\ue72a", "取消", "\ue711", MessageBoxImage.Exclamation);
+			MessageBoxResult messageBoxResult = CustomMessageBox.ShowCustom(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Get("Options.History.DisableConfirm"), LocalizationService.Get("Options.History.DisableConfirmTitle"), LocalizationService.Get("Options.Common.Continue"), "\ue72a", LocalizationService.Get("Main.Common.Cancel"), "\ue711", MessageBoxImage.Exclamation);
 			if (messageBoxResult == MessageBoxResult.Yes)
 			{
 				App.IsHistoryDisabled = true;
 				App.SaveSettings();
 				UpdateHistoryButtonUI();
 				MessageBus.Publish(new AppMessages.HistorySettingsChanged());
-				CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), "历史记录已禁用。\n\n已有的历史记录仍然保留。");
+				CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Get("Options.History.Disabled"));
 			}
 		}
 		else
@@ -3398,7 +3786,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 			App.SaveSettings();
 			UpdateHistoryButtonUI();
 			MessageBus.Publish(new AppMessages.HistorySettingsChanged());
-			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), "历史记录已重新启用。");
+			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Get("Options.History.Enabled"));
 		}
 	}
 
@@ -3414,12 +3802,12 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 			if (App.IsAnimationDisabled)
 			{
 				BtnToggleAnimationIcon.Text = "\ue72c";
-				BtnToggleAnimationText.Text = "启用动画";
+				BtnToggleAnimationText.Text = LocalizationService.Get("Options.Animation.Enable");
 			}
 			else
 			{
 				BtnToggleAnimationIcon.Text = "\ue711";
-				BtnToggleAnimationText.Text = "禁用动画";
+				BtnToggleAnimationText.Text = LocalizationService.Get("Options.Animation.Disable");
 			}
 		}
 	}
@@ -3428,13 +3816,13 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 	{
 		if (!App.IsAnimationDisabled)
 		{
-			MessageBoxResult messageBoxResult = CustomMessageBox.ShowCustom(Window.GetWindow((DependencyObject)(object)this), "确定要禁用动画吗？\n\n禁用后：\n  · 页面切换时将不再播放过渡动画\n  · 抽取结果动画也会被禁用\n\n（卡池封面的视频播放不受此设置影响）\n\n是否继续？", "确认禁用动画", "继续", "\ue72a", "取消", "\ue711", MessageBoxImage.Exclamation);
+			MessageBoxResult messageBoxResult = CustomMessageBox.ShowCustom(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Get("Options.Animation.DisableConfirm"), LocalizationService.Get("Options.Animation.DisableConfirmTitle"), LocalizationService.Get("Options.Common.Continue"), "\ue72a", LocalizationService.Get("Main.Common.Cancel"), "\ue711", MessageBoxImage.Exclamation);
 			if (messageBoxResult == MessageBoxResult.Yes)
 			{
 				App.IsAnimationDisabled = true;
 				App.SaveSettings();
 				UpdateAnimationButtonUI();
-				CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), "动画已禁用。");
+				CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Get("Options.Animation.Disabled"));
 			}
 		}
 		else
@@ -3442,7 +3830,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 			App.IsAnimationDisabled = false;
 			App.SaveSettings();
 			UpdateAnimationButtonUI();
-			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), "动画已重新启用。");
+			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Get("Options.Animation.Enabled"));
 		}
 	}
 
@@ -3450,7 +3838,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 	{
 		OpenFolderDialog openFolderDialog = new OpenFolderDialog
 		{
-			Title = "选择卡池文件夹",
+			Title = LocalizationService.Get("Options.PoolPage.SelectFolderTitle"),
 			Multiselect = false
 		};
 		if (openFolderDialog.ShowDialog() == true)
@@ -3458,7 +3846,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 			string folderName = openFolderDialog.FolderName;
 			if (!App.IsValidDirectoryPath(folderName))
 			{
-				CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), "所选目录无效。", "提示", MessageBoxButton.OK, MessageBoxImage.Exclamation);
+				CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Get("Options.Common.InvalidDir"), LocalizationService.Get("Main.Common.Hint"), MessageBoxButton.OK, MessageBoxImage.Exclamation);
 			}
 			else if (!App.SearchDirectories.Contains(folderName))
 			{
@@ -3474,12 +3862,12 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 	{
 		if (App.SearchDirectories.Count <= 1)
 		{
-			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), "至少需要保留一个卡池目录！", "提示", MessageBoxButton.OK, MessageBoxImage.Exclamation);
+			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Get("Options.PoolPage.KeepOneDir"), LocalizationService.Get("Main.Common.Hint"), MessageBoxButton.OK, MessageBoxImage.Exclamation);
 			return;
 		}
 		string text = (sender as Button).Tag.ToString();
 		// 3.67：按钮文字与图标都和「删除」动作一致（原来写「移除」、图标还是减号）
-		if (CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), "确定要删除目录“" + text + "”吗？(不会删除文件)", "确认", MessageBoxButton.YesNo, MessageBoxImage.Question, "删除", "取消", "\ue74d") == MessageBoxResult.Yes)
+		if (CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Format("Options.PoolPage.DeleteDirConfirmFormat", text), LocalizationService.Get("Main.Common.Confirm"), MessageBoxButton.YesNo, MessageBoxImage.Question, LocalizationService.Get("Options.Common.Delete"), LocalizationService.Get("Main.Common.Cancel"), "\ue74d") == MessageBoxResult.Yes)
 		{
 			App.SearchDirectories.Remove(text);
 			RefreshDirectoryUI();
@@ -3501,7 +3889,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 	{
 		OpenFolderDialog openFolderDialog = new OpenFolderDialog
 		{
-			Title = "选择资源文件夹",
+			Title = LocalizationService.Get("Options.System.ChooseResTitle"),
 			Multiselect = false
 		};
 		if (!string.IsNullOrEmpty(App.ResourcesDir) && Directory.Exists(App.ResourcesDir))
@@ -3525,7 +3913,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		}
 		if (!App.IsValidDirectoryPath(folderName))
 		{
-			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), "所选目录无效。", "提示", MessageBoxButton.OK, MessageBoxImage.Exclamation);
+			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Get("Options.Common.InvalidDir"), LocalizationService.Get("Main.Common.Hint"), MessageBoxButton.OK, MessageBoxImage.Exclamation);
 			return;
 		}
 		try
@@ -3541,11 +3929,11 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 			_isLoading = true;
 			RefreshMusicList();
 			_isLoading = isLoading;
-			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), "资源目录已更新：\n\n" + folderName);
+			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Format("Options.System.ResUpdatedFormat", folderName));
 		}
 		catch (Exception ex)
 		{
-			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), "设置资源目录失败：" + ex.Message, "错误", MessageBoxButton.OK, MessageBoxImage.Hand);
+			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Format("Options.System.ResSetFailedFormat", ex.Message), LocalizationService.Get("Main.Common.Error"), MessageBoxButton.OK, MessageBoxImage.Hand);
 		}
 	}
 
@@ -3556,7 +3944,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		if (string.IsNullOrEmpty(dir))
 		{
 			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this),
-				"还没有设置资源目录。\n\n点「选择文件夹」指定一个目录，或点「导入音乐」选择音频并指定保存位置。", "提示",
+				LocalizationService.Get("Options.System.NoResDirHint"), LocalizationService.Get("Main.Common.Hint"),
 				MessageBoxButton.OK, MessageBoxImage.Information);
 			return;
 		}
@@ -3583,7 +3971,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 			catch { }
 
 			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this),
-				"打不开资源目录：\n\n" + dir + "\n\n请点「选择文件夹」重新指定一个可用的目录。", "无法打开资源目录",
+				LocalizationService.Format("Options.System.OpenResFailedFormat", dir), LocalizationService.Get("Options.System.OpenResFailedTitle"),
 				MessageBoxButton.OK, MessageBoxImage.Warning);
 		}
 	}
@@ -3605,7 +3993,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		}
 		catch (Exception ex)
 		{
-			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), "无法打开截图目录：" + ex.Message, "错误", MessageBoxButton.OK, MessageBoxImage.Hand);
+			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Format("Options.System.OpenShotFailedFormat", ex.Message), LocalizationService.Get("Main.Common.Error"), MessageBoxButton.OK, MessageBoxImage.Hand);
 		}
 	}
 
@@ -3615,7 +4003,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		{
 			OpenFolderDialog openFolderDialog = new OpenFolderDialog
 			{
-				Title = "选择截图目录",
+				Title = LocalizationService.Get("Options.System.ChooseShotTitle"),
 				Multiselect = false
 			};
 			string screenshotDir = App.ScreenshotDir;
@@ -3634,7 +4022,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 			}
 			if (!App.IsValidDirectoryPath(folderName))
 			{
-				CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), "所选目录无效。", "提示", MessageBoxButton.OK, MessageBoxImage.Exclamation);
+				CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Get("Options.Common.InvalidDir"), LocalizationService.Get("Main.Common.Hint"), MessageBoxButton.OK, MessageBoxImage.Exclamation);
 				return;
 			}
 			if (!Directory.Exists(folderName))
@@ -3654,11 +4042,11 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 			{
 				TxtScreenshotDir.Text = folderName;
 			}
-			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), "截图目录已更新：\n\n" + folderName);
+			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Format("Options.System.ShotUpdatedFormat", folderName));
 		}
 		catch (Exception ex)
 		{
-			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), "设置截图目录失败：" + ex.Message, "错误", MessageBoxButton.OK, MessageBoxImage.Hand);
+			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Format("Options.System.ShotSetFailedFormat", ex.Message), LocalizationService.Get("Main.Common.Error"), MessageBoxButton.OK, MessageBoxImage.Hand);
 		}
 	}
 
@@ -3692,7 +4080,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		}
 		if (!App.IsValidDirectoryPath(text))
 		{
-			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), "截图目录路径无效。", "提示", MessageBoxButton.OK, MessageBoxImage.Exclamation);
+			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Get("Options.System.ShotPathInvalid"), LocalizationService.Get("Main.Common.Hint"), MessageBoxButton.OK, MessageBoxImage.Exclamation);
 			TxtScreenshotDir.Text = App.ScreenshotDir;
 			return;
 		}
@@ -3718,7 +4106,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		}
 		catch (Exception ex)
 		{
-			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), "无法使用该截图目录：" + ex.Message, "错误", MessageBoxButton.OK, MessageBoxImage.Hand);
+			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Format("Options.System.ShotUnavailableFormat", ex.Message), LocalizationService.Get("Main.Common.Error"), MessageBoxButton.OK, MessageBoxImage.Hand);
 			TxtScreenshotDir.Text = App.ScreenshotDir;
 		}
 	}
@@ -3741,11 +4129,11 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 			{
 				if (RuntimeLog.ClearLogs(out string error))
 				{
-					list.Add("运行日志");
+					list.Add(LocalizationService.Get("Options.System.CacheLog"));
 				}
 				else
 				{
-					list2.Add("运行日志：" + error);
+					list2.Add(LocalizationService.Format("Options.System.CacheLogFormat", error));
 				}
 			}
 			if (clearCacheDialog.ClearReportCache)
@@ -3753,11 +4141,11 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 				ReportCache.ClearAll();
 				if (ReportShareCache.ClearAll(out string error2))
 				{
-					list.Add("抽取报告缓存");
+					list.Add(LocalizationService.Get("Options.System.CacheReport"));
 				}
 				else
 				{
-					list2.Add("抽取报告缓存：" + error2);
+					list2.Add(LocalizationService.Format("Options.System.CacheReportFormat", error2));
 				}
 			}
 			if (clearCacheDialog.ClearTempImages)
@@ -3765,27 +4153,27 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 				try
 				{
 					int removed = PoolCover.CleanupTempOverlays();
-					list.Add(removed > 0 ? $"临时图片（{removed} 个）" : "临时图片");
+					list.Add(removed > 0 ? LocalizationService.Format("Options.System.CacheTempImagesFormat", removed) : LocalizationService.Get("Options.System.CacheTempImages"));
 				}
 				catch (Exception ex3)
 				{
-					list2.Add("临时图片：" + ex3.Message);
+					list2.Add(LocalizationService.Format("Options.System.CacheTempImagesFormat2", ex3.Message));
 				}
 			}
 			RuntimeLog.Info("清理缓存：" + ((list.Count > 0) ? string.Join("、", list) : "无"));
 			if (list2.Count > 0)
 			{
-				CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), "部分内容清理失败：\n\n" + string.Join("\n", list2), "清理缓存", MessageBoxButton.OK, MessageBoxImage.Exclamation);
+				CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Format("Options.System.CachePartialFailed", string.Join("\n", list2)), LocalizationService.Get("Options.System.CacheTitle"), MessageBoxButton.OK, MessageBoxImage.Exclamation);
 			}
 			else
 			{
-				CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), "已清理：" + string.Join("、", list) + "。\n\n卡池、历史记录和已保存的图片不会被删除。", "清理缓存");
+				CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Format("Options.System.CacheClearedFormat", string.Join("、", list)), LocalizationService.Get("Options.System.CacheTitle"));
 			}
 		}
 		catch (Exception ex)
 		{
 			RuntimeLog.Error(ex, "清理缓存失败");
-			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), "清理失败：" + ex.Message, "错误", MessageBoxButton.OK, MessageBoxImage.Hand);
+			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Format("Options.System.CacheFailedFormat", ex.Message), LocalizationService.Get("Main.Common.Error"), MessageBoxButton.OK, MessageBoxImage.Hand);
 		}
 	}
 
@@ -3808,12 +4196,12 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		}
 		catch (Exception ex)
 		{
-			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), "重置失败：" + ex.Message + "\n\n路径：" + App.SettingsFile, "错误", MessageBoxButton.OK, MessageBoxImage.Hand);
+			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Format("Options.System.ResetFailedFormat", ex.Message, App.SettingsFile), LocalizationService.Get("Main.Common.Error"), MessageBoxButton.OK, MessageBoxImage.Hand);
 			return;
 		}
 		if (File.Exists(App.SettingsFile))
 		{
-			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), "无法删除配置文件。", "重置失败", MessageBoxButton.OK, MessageBoxImage.Hand);
+			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Get("Options.System.CannotDeleteSettings"), LocalizationService.Get("Options.System.ResetFailedTitle"), MessageBoxButton.OK, MessageBoxImage.Hand);
 			return;
 		}
 		string text = null;
@@ -3857,7 +4245,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		}
 		catch (Exception ex2)
 		{
-			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), "配置已重置，但无法自动重启，请手动打开应用。\n\n错误：" + ex2.Message, "提示", MessageBoxButton.OK, MessageBoxImage.Exclamation);
+			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Format("Options.System.ResetRestartManualFormat", ex2.Message), LocalizationService.Get("Main.Common.Hint"), MessageBoxButton.OK, MessageBoxImage.Exclamation);
 			return;
 		}
 		Environment.Exit(0);
@@ -4181,7 +4569,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		{
 		}
 		TxtCoverPlaceholder.Visibility = Visibility.Visible;
-		TxtCoverPlaceholder.Text = "点击可选择文件";
+		TxtCoverPlaceholder.Text = LocalizationService.Get("Options.PoolPage.CoverPlaceholder");
 		string selectedPoolDir = GetSelectedPoolDir();
 		// 「圆角封面」是卡池自己的设置：选项页的封面预览也跟着变（图片 / GIF / 视频一起裁剪）
 		try { UpdateCoverRounding(selectedPoolDir); } catch { }
@@ -4330,7 +4718,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 			}
 
 			string[] headers = SplitPoolColumns(lines[0]);
-			if (headers.Length == 0) headers = new[] { "内容" };
+			if (headers.Length == 0) headers = new[] { LocalizationService.Get("Options.PoolPage.TableContent") };
 			for (int i = 0; i < headers.Length; i++)
 			{
 				if (headers[i] == "抽选对象") headers[i] = "抽取对象";
@@ -4340,7 +4728,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 			var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 			for (int i = 0; i < headers.Length; i++)
 			{
-				string name = string.IsNullOrWhiteSpace(headers[i]) ? "列" + (i + 1) : headers[i];
+				string name = string.IsNullOrWhiteSpace(headers[i]) ? LocalizationService.Format("Options.PoolPage.ColumnFormat", i + 1) : headers[i];
 				string unique = name;
 				int suffix = 2;
 				while (!names.Add(unique)) unique = name + "_" + suffix++;
@@ -4367,8 +4755,8 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 	private void SetPoolContentFailure()
 	{
 		var table = new DataTable();
-		table.Columns.Add("内容", typeof(string));
-		table.Rows.Add("加载失败");
+		table.Columns.Add(LocalizationService.Get("Options.PoolPage.TableContent"), typeof(string));
+		table.Rows.Add(LocalizationService.Get("Options.PoolPage.TableLoadFailed"));
 		GridPoolContent.ItemsSource = table.DefaultView;
 	}
 
@@ -4408,12 +4796,12 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		string selectedPoolDir = GetSelectedPoolDir();
 		if (string.IsNullOrEmpty(selectedPoolDir))
 		{
-			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), "请先选择一个卡池！", "提示", MessageBoxButton.OK, MessageBoxImage.Exclamation);
+			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Get("Options.PoolPage.SelectPoolFirst"), LocalizationService.Get("Main.Common.Hint"), MessageBoxButton.OK, MessageBoxImage.Exclamation);
 			return;
 		}
 		OpenFileDialog openFileDialog = new OpenFileDialog
 		{
-			Filter = "支持的媒体文件|*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.webp;*.mp4;*.avi;*.mkv;*.mov;*.wmv;*.m4v;*.webm|图片文件|*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.webp|视频文件|*.mp4;*.avi;*.mkv;*.mov;*.wmv;*.m4v;*.webm|所有文件|*.*",
+			Filter = LocalizationService.Get("Options.PoolPage.CoverFilter"),
 			FilterIndex = 1
 		};
 		if (openFileDialog.ShowDialog() != true)
@@ -4423,7 +4811,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		string text = Path.GetExtension(openFileDialog.FileName).ToLowerInvariant();
 		if (!VideoExts.Contains(text) && !ImageExts.Contains(text))
 		{
-			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), "不支持的文件类型：" + text, "不支持的格式", MessageBoxButton.OK, MessageBoxImage.Exclamation);
+			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Format("Options.PoolPage.UnsupportedFormatFormat", text), LocalizationService.Get("Options.PoolPage.UnsupportedFormatTitle"), MessageBoxButton.OK, MessageBoxImage.Exclamation);
 			return;
 		}
 		try
@@ -4434,7 +4822,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		}
 		catch (Exception ex)
 		{
-			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), "上传封面失败：" + ex.Message, "错误", MessageBoxButton.OK, MessageBoxImage.Hand);
+			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Format("Options.PoolPage.UploadCoverFailedFormat", ex.Message), LocalizationService.Get("Main.Common.Error"), MessageBoxButton.OK, MessageBoxImage.Hand);
 		}
 	}
 
@@ -4480,7 +4868,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		try
 		{
 			string selectedPoolName = GetSelectedPoolName();
-			TxtCoverPlaceholder.Text = (string.IsNullOrEmpty(selectedPoolName) ? "视频无法播放" : selectedPoolName);
+			TxtCoverPlaceholder.Text = (string.IsNullOrEmpty(selectedPoolName) ? LocalizationService.Get("Options.PoolPage.VideoCannotPlay") : selectedPoolName);
 			TxtCoverPlaceholder.Visibility = Visibility.Visible;
 		}
 		catch
@@ -4498,7 +4886,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 	{
 		var owner = Window.GetWindow((DependencyObject)(object)this);
 
-		var dialog = new PasswordDialog("要" + action + "锁定的卡池“" + poolName + "”需要验证密码") { Owner = owner };
+		var dialog = new PasswordDialog(LocalizationService.Format("Options.PoolPage.LockedNeedPasswordFormat", action, poolName)) { Owner = owner };
 		bool? result = dialog.ShowDialog();
 
 		if (dialog.ForgotPasswordRequested)
@@ -4509,7 +4897,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		if (result != true) return false;
 		if (!CryptoUtils.VerifyPassword(poolName, dialog.Password))
 		{
-			CustomMessageBox.Show(owner, "密码错误！", "错误", MessageBoxButton.OK, MessageBoxImage.Hand);
+			CustomMessageBox.Show(owner, LocalizationService.Get("Options.PoolPage.PasswordError"), LocalizationService.Get("Main.Common.Error"), MessageBoxButton.OK, MessageBoxImage.Hand);
 			return false;
 		}
 		return true;
@@ -4524,16 +4912,16 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		password = null;
 		var owner = Window.GetWindow((DependencyObject)(object)this);
 
-		var dialog = new PasswordDialog("要复制锁定的卡池“" + poolName + "”需要验证密码") { Owner = owner };
+		var dialog = new PasswordDialog(LocalizationService.Format("Options.PoolPage.CopyLockedNeedPasswordFormat", poolName)) { Owner = owner };
 		if (dialog.ShowDialog() != true)
 		{
-			CustomMessageBox.Show(owner, "已取消复制。");
+			CustomMessageBox.Show(owner, LocalizationService.Get("Options.PoolPage.CopyCancelled"));
 			return false;
 		}
 
 		if (!CryptoUtils.VerifyPassword(poolName, dialog.Password))
 		{
-			CustomMessageBox.Show(owner, "密码错误！", "错误", MessageBoxButton.OK, MessageBoxImage.Hand);
+			CustomMessageBox.Show(owner, LocalizationService.Get("Options.PoolPage.PasswordError"), LocalizationService.Get("Main.Common.Error"), MessageBoxButton.OK, MessageBoxImage.Hand);
 			return false;
 		}
 
@@ -4546,13 +4934,13 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		string selectedPoolDir = GetSelectedPoolDir();
 		if (string.IsNullOrEmpty(selectedPoolDir))
 		{
-			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), "请先选择一个卡池！", "提示", MessageBoxButton.OK, MessageBoxImage.Exclamation);
+			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Get("Options.PoolPage.SelectPoolFirst"), LocalizationService.Get("Main.Common.Hint"), MessageBoxButton.OK, MessageBoxImage.Exclamation);
 			return;
 		}
 		string selectedPoolName = GetSelectedPoolName();
 
 		// 编辑带密码的卡池：先输入密码
-		if (PoolFileOps.IsPoolLocked(selectedPoolDir) && !PromptPoolPassword(selectedPoolDir, selectedPoolName, "修改")) return;
+		if (PoolFileOps.IsPoolLocked(selectedPoolDir) && !PromptPoolPassword(selectedPoolDir, selectedPoolName, LocalizationService.Get("Options.PoolPage.ActionEdit"))) return;
 
 		MessageBus.Publish(new AppMessages.OpenPoolEditor(selectedPoolDir, fromMainPage: false, passwordVerified: true));
 	}
@@ -4562,18 +4950,18 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		string poolDir = GetSelectedPoolDir();
 		if (string.IsNullOrEmpty(poolDir))
 		{
-			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), "请先选择一个卡池！", "提示", MessageBoxButton.OK, MessageBoxImage.Exclamation);
+			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Get("Options.PoolPage.SelectPoolFirst"), LocalizationService.Get("Main.Common.Hint"), MessageBoxButton.OK, MessageBoxImage.Exclamation);
 			return;
 		}
 		// 删除不需要密码（即使卡池设置了密码）
 		string selectedPoolName = GetSelectedPoolName();
-		if (CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), "确定要删除“" + selectedPoolName + "”吗？", "确认", MessageBoxButton.YesNo, MessageBoxImage.Question, "删除", "取消", "\ue74d") != MessageBoxResult.Yes)
+		if (CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Format("Options.PoolPage.DeleteConfirmFormat", selectedPoolName), LocalizationService.Get("Main.Common.Confirm"), MessageBoxButton.YesNo, MessageBoxImage.Question, LocalizationService.Get("Options.Common.Delete"), LocalizationService.Get("Main.Common.Cancel"), "\ue74d") != MessageBoxResult.Yes)
 		{
 			return;
 		}
 		bool deleteOk = true;
 		string deleteError = "";
-		ProgressDialog.Run(Window.GetWindow((DependencyObject)(object)this), "正在删除卡池", "正在删除「" + selectedPoolName + "」…", (Action<int, int, string> report) =>
+		ProgressDialog.Run(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Get("Options.PoolPage.DeletingTitle"), LocalizationService.Format("Options.PoolPage.DeletingBodyFormat", selectedPoolName), (Action<int, int, string> report) =>
 		{
 			try
 			{
@@ -4587,7 +4975,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		});
 		if (!deleteOk)
 		{
-			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), "删除失败：" + deleteError, "错误", MessageBoxButton.OK, MessageBoxImage.Hand);
+			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Format("Options.PoolPage.DeleteFailedFormat", deleteError), LocalizationService.Get("Main.Common.Error"), MessageBoxButton.OK, MessageBoxImage.Hand);
 			return;
 		}
 		if (App.LastSelectedPoolDir == poolDir)
@@ -4625,7 +5013,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		catch
 		{
 		}
-		TxtCoverPlaceholder.Text = "点击可选择文件";
+		TxtCoverPlaceholder.Text = LocalizationService.Get("Options.PoolPage.CoverPlaceholder");
 		TxtCoverPlaceholder.Visibility = Visibility.Visible;
 		if (ListPools.Items.Count > 0)
 		{
@@ -4639,7 +5027,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 	{
 		if (_allPoolEntries == null || _allPoolEntries.Count == 0)
 		{
-			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), "当前没有可导出的卡池。");
+			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Get("Options.PoolPage.NoExportable"));
 			return;
 		}
 		List<(string, string)> pools = _allPoolEntries.Select((PoolEntry p) => (Name: p.DisplayName, Dir: p.Dir)).ToList();
@@ -4660,7 +5048,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		}
 		if (string.IsNullOrEmpty(text) || !App.IsDirectoryWritable(text))
 		{
-			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), "没有可以写入的卡池目录。\n\n请先到「选项 → 系统」添加一个卡池列表目录，并确认它有写入权限。", "无法导入", MessageBoxButton.OK, MessageBoxImage.Exclamation);
+			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Get("Options.Common.NoWritableDir"), LocalizationService.Get("Options.PoolPage.CannotImportTitle"), MessageBoxButton.OK, MessageBoxImage.Exclamation);
 			return;
 		}
 		ImportPoolsDialog dialog = new ImportPoolsDialog(text)
@@ -4693,12 +5081,12 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		string srcDir = GetSelectedPoolDir();
 		if (string.IsNullOrEmpty(srcDir))
 		{
-			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), "请先选择一个卡池！", "提示", MessageBoxButton.OK, MessageBoxImage.Exclamation);
+			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Get("Options.PoolPage.SelectPoolFirst"), LocalizationService.Get("Main.Common.Hint"), MessageBoxButton.OK, MessageBoxImage.Exclamation);
 			return;
 		}
 		string selectedPoolName = GetSelectedPoolName();
 		string defaultDir = Path.GetDirectoryName(srcDir) ?? "";
-		CopyPoolDialog copyPoolDialog = new CopyPoolDialog(selectedPoolName + "_副本", defaultDir)
+		CopyPoolDialog copyPoolDialog = new CopyPoolDialog(LocalizationService.Format("Options.PoolPage.CopyNameFormat", selectedPoolName), defaultDir)
 		{
 			Owner = Window.GetWindow((DependencyObject)(object)this)
 		};
@@ -4711,8 +5099,8 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		if (string.IsNullOrEmpty(poolName) || poolName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
 		{
 			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this),
-				"名称包含非法符号，请修改后再继续。\n\n以下符号不能使用：\n" + PoolTextRules.InvalidFileNameCharsText,
-				"名称不可用", MessageBoxButton.OK, MessageBoxImage.Hand);
+				LocalizationService.Format("Options.PoolPage.NameInvalidFormat", PoolTextRules.InvalidFileNameCharsText),
+				LocalizationService.Get("Options.PoolPage.NameInvalidTitle"), MessageBoxButton.OK, MessageBoxImage.Hand);
 			return;
 		}
 		string path = Path.GetDirectoryName(srcDir) ?? "";
@@ -4727,18 +5115,18 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		}
 		if (flag && string.Equals(poolName, selectedPoolName, StringComparison.OrdinalIgnoreCase))
 		{
-			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), "新名称与原来的卡池相同。", "提示", MessageBoxButton.OK, MessageBoxImage.Exclamation);
+			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Get("Options.PoolPage.NameSame"), LocalizationService.Get("Main.Common.Hint"), MessageBoxButton.OK, MessageBoxImage.Exclamation);
 			return;
 		}
 		string destDir = Path.Combine(targetDir, poolName);
 		if (Directory.Exists(destDir))
 		{
-			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), "该位置已存在相同名称的卡池！", "错误", MessageBoxButton.OK, MessageBoxImage.Hand);
+			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Get("Options.PoolPage.NameExists"), LocalizationService.Get("Main.Common.Error"), MessageBoxButton.OK, MessageBoxImage.Hand);
 			return;
 		}
 		try
 		{
-			ProgressDialog.Run(Window.GetWindow((DependencyObject)(object)this), "正在复制卡池", "正在复制「" + selectedPoolName + "」…", (Action<int, int, string> report) =>
+			ProgressDialog.Run(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Get("Options.PoolPage.CopyingTitle"), LocalizationService.Format("Options.PoolPage.CopyingBodyFormat", selectedPoolName), (Action<int, int, string> report) =>
 			{
 				CopyDirectoryWithProgress(srcDir, destDir, report);
 			});
@@ -4748,7 +5136,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 			{
 				try { CryptoUtils.SavePasswordHash(poolName, copyPassword); } catch { }
 			}
-			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), "复制成功！", "成功");
+			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Get("Options.PoolPage.Copied_"), LocalizationService.Get("Main.Common.Success"));
 			App.LastSelectedPoolDir = destDir;
 			LoadPoolComboBox();
 			MessageBus.Publish(new AppMessages.PoolListChanged());
@@ -4765,7 +5153,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 			catch
 			{
 			}
-			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), "复制失败：" + ex.Message, "错误", MessageBoxButton.OK, MessageBoxImage.Hand);
+			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Format("Options.PoolPage.CopyFailedFormat", ex.Message), LocalizationService.Get("Main.Common.Error"), MessageBoxButton.OK, MessageBoxImage.Hand);
 		}
 	}
 
@@ -4776,7 +5164,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		Collect(dir);
 		int num = files.Count + subDirs.Count + 1;
 		int num2 = 0;
-		report?.Invoke(0, num, "正在删除…");
+		report?.Invoke(0, num, LocalizationService.Get("Options.PoolPage.ProgressDeleting"));
 		foreach (string item2 in files)
 		{
 			try
@@ -4790,7 +5178,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 			num2++;
 			if (num2 % 8 == 0)
 			{
-				report?.Invoke(num2, num, "正在删除文件…");
+				report?.Invoke(num2, num, LocalizationService.Get("Options.PoolPage.ProgressDeletingFiles"));
 			}
 		}
 		foreach (string item3 in subDirs.OrderByDescending((string x) => x.Length))
@@ -4805,7 +5193,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 			num2++;
 			if (num2 % 4 == 0)
 			{
-				report?.Invoke(num2, num, "正在删除文件夹…");
+				report?.Invoke(num2, num, LocalizationService.Get("Options.PoolPage.ProgressDeletingFolder"));
 			}
 		}
 		try
@@ -4815,7 +5203,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		catch
 		{
 		}
-		report?.Invoke(num, num, "删除完成");
+		report?.Invoke(num, num, LocalizationService.Get("Options.PoolPage.ProgressDeleteDone"));
 		void Collect(string d)
 		{
 			try
@@ -4844,7 +5232,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		Collect(srcDir);
 		int num = Math.Max(1, files.Count);
 		int num2 = 0;
-		report?.Invoke(0, num, "正在复制…");
+		report?.Invoke(0, num, LocalizationService.Get("Options.PoolPage.ProgressCopying"));
 		foreach (string item2 in files)
 		{
 			string relativePath = Path.GetRelativePath(srcDir, item2);
@@ -4858,10 +5246,10 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 			num2++;
 			if (num2 % 8 == 0)
 			{
-				report?.Invoke(num2, num, "正在复制文件…");
+				report?.Invoke(num2, num, LocalizationService.Get("Options.PoolPage.ProgressCopyingFiles"));
 			}
 		}
-		report?.Invoke(num, num, "复制完成");
+		report?.Invoke(num, num, LocalizationService.Get("Options.PoolPage.ProgressCopyDone"));
 		void Collect(string d)
 		{
 			string[] files2 = Directory.GetFiles(d);
@@ -5018,7 +5406,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		var (text, correctAnswer) = ReadSecretQA(poolDir);
 		if (string.IsNullOrEmpty(text))
 		{
-			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), "该卡池未设置密保问题。", "提示", MessageBoxButton.OK, MessageBoxImage.Exclamation);
+			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Get("Options.PoolPage.NoRecovery"), LocalizationService.Get("Main.Common.Hint"), MessageBoxButton.OK, MessageBoxImage.Exclamation);
 			return false;
 		}
 		SecretQAWindow secretQAWindow = new SecretQAWindow(text, correctAnswer)
@@ -5034,13 +5422,13 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		{
 			return false;
 		}
-		PasswordDialog passwordDialog = new PasswordDialog("请设置新密码", setPassword: true)
+		PasswordDialog passwordDialog = new PasswordDialog(LocalizationService.Get("Options.PoolPage.SetNewPassword"), setPassword: true)
 		{
 			Owner = Window.GetWindow((DependencyObject)(object)this)
 		};
 		if (passwordDialog.ShowDialog() != true)
 		{
-			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), "已取消密码重置。");
+			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Get("Options.PoolPage.ResetCancelled"));
 			return false;
 		}
 		try
@@ -5049,14 +5437,14 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		}
 		catch (Exception ex)
 		{
-			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), "更新密码失败：" + ex.Message, "错误", MessageBoxButton.OK, MessageBoxImage.Hand);
+			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Format("Options.PoolPage.ResetPwdFailedFormat", ex.Message), LocalizationService.Get("Main.Common.Error"), MessageBoxButton.OK, MessageBoxImage.Hand);
 			return false;
 		}
 		if (!string.IsNullOrEmpty(passwordDialog.SecretQuestion))
 		{
 			WriteSecretQA(poolDir, passwordDialog.SecretQuestion, passwordDialog.SecretAnswer);
 		}
-		CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), "密码已重置成功！", "成功");
+		CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Get("Options.PoolPage.ResetPwdSuccess"), LocalizationService.Get("Main.Common.Success"));
 		return true;
 	}
 }

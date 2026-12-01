@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -41,7 +41,7 @@ namespace RandomDrawer
 
             int total = files.Count + subDirs.Count + 1;
             int done = 0;
-            report?.Invoke(0, total, "正在删除…");
+            report?.Invoke(0, total, LocalizationService.Get("Progress.Deleting"));
 
             foreach (var f in files)
             {
@@ -53,18 +53,18 @@ namespace RandomDrawer
                 catch { }
 
                 done++;
-                if (done % 8 == 0) report?.Invoke(done, total, "正在删除文件…");
+                if (done % 8 == 0) report?.Invoke(done, total, LocalizationService.Get("Progress.DeletingFiles"));
             }
 
             foreach (var d in subDirs.OrderByDescending(x => x.Length))
             {
                 try { Directory.Delete(d, true); } catch { }
                 done++;
-                if (done % 4 == 0) report?.Invoke(done, total, "正在删除文件夹…");
+                if (done % 4 == 0) report?.Invoke(done, total, LocalizationService.Get("Progress.DeletingFolders"));
             }
 
             try { Directory.Delete(dir, true); } catch { }
-            report?.Invoke(total, total, "删除完成");
+            report?.Invoke(total, total, LocalizationService.Get("Progress.DeleteDone"));
         }
 
         public static void CopyWithProgress(string srcDir, string destDir, Action<int, int, string> report)
@@ -83,7 +83,7 @@ namespace RandomDrawer
 
             int total = Math.Max(1, files.Count);
             int done = 0;
-            report?.Invoke(0, total, "正在复制…");
+            report?.Invoke(0, total, LocalizationService.Get("Progress.Copying"));
 
             foreach (var src in files)
             {
@@ -94,10 +94,10 @@ namespace RandomDrawer
 
                 File.Copy(src, target, true);
                 done++;
-                if (done % 8 == 0) report?.Invoke(done, total, "正在复制文件…");
+                if (done % 8 == 0) report?.Invoke(done, total, LocalizationService.Get("Progress.CopyingFiles"));
             }
 
-            report?.Invoke(total, total, "复制完成");
+            report?.Invoke(total, total, LocalizationService.Get("Progress.CopyDone"));
         }
     }
 }

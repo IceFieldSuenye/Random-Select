@@ -771,13 +771,13 @@ namespace RandomDrawer
 
             long total = _totalDrawn > 0 ? _totalDrawn : _items.Count;
             if (_lastDrawCount == 1)
-                TxtCountHint.Text = "单次抽取结果";
+                TxtCountHint.Text = LocalizationService.Get("DrawResult.SingleTitle");
             else
-                TxtCountHint.Text = total > 0 ? $"本次抽取 {total:N0} 项" : "";
+                TxtCountHint.Text = total > 0 ? LocalizationService.Format("DrawResult.CountFormat", total) : "";
 
             // 超出 100 万条的部分只计数、不逐条保留
             if (total > _items.Count)
-                TxtCountHint.Text += $"（只逐条展示前 {_items.Count:N0} 条）";
+                TxtCountHint.Text += LocalizationService.Format("DrawResult.CountTruncated", _items.Count);
 
             if (_displayMode == DrawResultDisplayMode.List)
             {
@@ -869,7 +869,7 @@ namespace RandomDrawer
                     int digits = _pageCount.ToString("N0").Length;
                     TxtPageInput.Width = Math.Max(52, 14 + digits * 9);
                 }
-                if (TxtPageTotal != null) TxtPageTotal.Text = $"页 / 共 {_pageCount:N0} 页";
+                if (TxtPageTotal != null) TxtPageTotal.Text = LocalizationService.Format("DrawResult.PageTotalFormat", _pageCount);
                 if (BtnPrevPage != null) BtnPrevPage.IsEnabled = _pageIndex > 1;
                 if (BtnNextPage != null) BtnNextPage.IsEnabled = _pageIndex < _pageCount;
             }

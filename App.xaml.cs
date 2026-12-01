@@ -84,6 +84,20 @@ namespace RandomDrawer
         /// </summary>
         public static string WindowTitleFormat = "";
 
+        /// <summary>3.79.0-Snapshot-7：界面语言自称与地区（唯一标识 = Language + Region），默认简体中文/中国大陆。</summary>
+        public static string LanguageName = "简体中文";
+        public static string LanguageRegion = "中国大陆";
+
+        /// <summary>3.79.0-Snapshot-5：替代语言（当前语言缺条目 / 读不了时用它补全，必须完整）。</summary>
+        public static string FallbackLanguageName = "简体中文";
+        public static string FallbackLanguageRegion = "中国大陆";
+
+        /// <summary>
+        /// 3.79.0-Snapshot-5：已询问过的语言文件（路径 → mtime|size 签名），持久化到 settings.ini，
+        /// 避免「发现新的语言文件」弹窗每次启动都重复出现。
+        /// </summary>
+        public static readonly Dictionary<string, string> SeenLanguageFiles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
         /// <summary>
         /// 真实系统构建号。兼容模式与 manifest 都会影响 Environment.OSVersion，
         /// 因此优先读取注册表里的 CurrentBuildNumber。
@@ -557,17 +571,19 @@ namespace RandomDrawer
                 try
                 {
                     MessageBox.Show(
-                        "无法读取或创建配置文件：\n\n" + SettingsFile + "\n\n"
-                        + (!string.IsNullOrEmpty(ConfigInitError) ? ConfigInitError
-                           : (!string.IsNullOrEmpty(IniHelper.LastError) ? IniHelper.LastError : "未知错误（可能是没有写入权限）"))
-                        + "\n\n程序将以默认设置继续运行，但本次的修改无法保存。\n"
-                        + "请检查该文件夹的写入权限，或将本程序加入杀毒软件的白名单。",
-                        "配置读写失败", MessageBoxButton.OK, MessageBoxImage.Warning);
+                        LocalizationService.Format("App.Error.ConfigBodyFormat", SettingsFile,
+                            !string.IsNullOrEmpty(ConfigInitError) ? ConfigInitError
+                            : (!string.IsNullOrEmpty(IniHelper.LastError) ? IniHelper.LastError : LocalizationService.Get("App.Error.UnknownWriteNoPermission"))),
+                        LocalizationService.Get("App.Error.ConfigTitle"), MessageBoxButton.OK, MessageBoxImage.Warning);
                 }
                 catch { }
             }
             // ★ 全局主题（浅色 / 深色 / 跟随系统），必须在主窗口创建前初始化
             try { ThemeManager.Initialize(); } catch { }
+
+            // 3.79.0：界面语言（中文基准 + 当前语言字典），必须在主窗口创建前完成，
+            // 页面里的 {DynamicResource 语言ID} 才能在加载时直接拿到文本。
+            try { LocalizationService.Initialize(LanguageName, LanguageRegion); } catch (Exception ex) { RuntimeLog.Error(ex, "初始化语言失败"); }
 
             try
             {
@@ -578,7 +594,7 @@ namespace RandomDrawer
             }
             catch (Exception ex)
             {
-                MessageBox.Show("主窗口初始化失败：\n\n" + ex.ToString(), "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+                MessageBox.Show(LocalizationService.Format("App.Error.InitFailedFormat", ex.ToString()), LocalizationService.Get("App.Error.Title"), MessageBoxButton.OK, MessageBoxImage.Error);
                 Environment.Exit(1);
             }
         }
@@ -706,13 +722,13 @@ namespace RandomDrawer
         /// <summary>把构建号转成可读的系统名称。</summary>
         private static string DescribeWindows(int build)
         {
-            if (build <= 0) return "未知系统";
-            if (build < 2600) return "Windows XP 或更早版本";
+            if (build <= 0) return LocalizationService.Get("App.Error.OS.Unknown");
+            if (build < 2600) return LocalizationService.Get("App.Error.OS.XpOrEarlier");
             if (build < 6000) return "Windows Vista";
-            if (build < 7600) return "Windows 7 之前的版本";
+            if (build < 7600) return LocalizationService.Get("App.Error.OS.BeforeWin7");
             if (build < 9200) return "Windows 7";
             if (build < 10240) return "Windows 8 / 8.1";
-            if (build < LegacyWindowsBuild) return $"Windows 10 早期版本（Build {build}）";
+            if (build < LegacyWindowsBuild) return LocalizationService.Format("App.Error.OS.Win10EarlyFormat", build);
             if (build < 22000) return $"Windows 10（Build {build}）";
             return $"Windows 11（Build {build}）";
         }
@@ -854,6 +870,34 @@ namespace RandomDrawer
                 // 3.75.1：0 = 不模糊，允许存 0
                 MainBackgroundBlurRadius = Math.Max(0, Math.Min(100, MainBackgroundBlurRadius));
                 WindowTitleFormat = IniHelper.ReadValue("UI", "WindowTitle", "", SettingsFile) ?? "";
+                // 3.79.0-Snapshot-7：界面语言（语言自称 + 地区，唯一标识 = Language + Region）
+                LanguageName = IniHelper.ReadValue("UI", "Language", "简体中文", SettingsFile) ?? "简体中文";
+                LanguageRegion = IniHelper.ReadValue("UI", "LanguageRegion", "中国大陆", SettingsFile) ?? "中国大陆";
+                // 3.79.0-Snapshot-5：替代语言 + 已询问过的语言文件（避免重复弹「发现新语言」）
+                FallbackLanguageName = IniHelper.ReadValue("UI", "FallbackLanguage", "简体中文", SettingsFile) ?? "简体中文";
+                FallbackLanguageRegion = IniHelper.ReadValue("UI", "FallbackLanguageRegion", "中国大陆", SettingsFile) ?? "中国大陆";
+                LocalizationService.FileChoices.Clear();
+                string choicesRaw = IniHelper.ReadValue("UI", "LanguageFileChoices", "", SettingsFile) ?? "";
+                foreach (var pair in choicesRaw.Split(';', StringSplitOptions.RemoveEmptyEntries))
+                {
+                    int eq = pair.IndexOf('=');
+                    if (eq <= 0 || eq >= pair.Length - 1) continue;
+                    try
+                    {
+                        string key = Uri.UnescapeDataString(pair.Substring(0, eq));
+                        string path = Uri.UnescapeDataString(pair.Substring(eq + 1));
+                        if (key.Length > 0 && path.Length > 0) LocalizationService.FileChoices[key] = path;
+                    }
+                    catch { }
+                }
+                SeenLanguageFiles.Clear();
+                string seenRaw = IniHelper.ReadValue("UI", "SeenLanguageFiles", "", SettingsFile) ?? "";
+                foreach (var pair in seenRaw.Split(';', StringSplitOptions.RemoveEmptyEntries))
+                {
+                    int bar = pair.LastIndexOf('|');
+                    if (bar <= 0 || bar >= pair.Length - 1) continue;
+                    SeenLanguageFiles[pair.Substring(0, bar)] = pair.Substring(bar + 1);
+                }
 
             // diagnostic: RS_TITLE_TAG lets a test build stamp its title, so a stale exe is obvious
             // format: <app name> <version> <tag>
@@ -908,12 +952,12 @@ namespace RandomDrawer
 
                     if (!IsDirectoryWritable(dir, createIfMissing: false))
                     {
-                        AddStartupError($"卡池目录无法读取或写入：\n{dir}\n\n请检查文件夹权限。");
+                        AddStartupError(LocalizationService.Format("App.Error.Startup.PoolDirReadWriteFormat", dir));
                         continue;
                     }
 
                     try { Directory.EnumerateDirectories(dir).Take(1).ToList(); }
-                    catch (Exception ex) { AddStartupError($"读取卡池目录失败：\n{dir}\n\n{ex.Message}"); }
+                    catch (Exception ex) { AddStartupError(LocalizationService.Format("App.Error.Startup.PoolDirReadFailedFormat", dir, ex.Message)); }
                 }
 
                 if (!Directory.Exists(ResourcesDir))
@@ -923,10 +967,10 @@ namespace RandomDrawer
                 else
                 {
                     if (!IsDirectoryWritable(ResourcesDir, createIfMissing: false))
-                        AddStartupError($"资源目录无法读取或写入：\n{ResourcesDir}\n\n请检查文件夹权限。");
+                        AddStartupError(LocalizationService.Format("App.Error.Startup.ResDirReadWriteFormat", ResourcesDir));
 
                     try { Directory.EnumerateFiles(ResourcesDir, "*", SearchOption.TopDirectoryOnly).Take(1).ToList(); }
-                    catch (Exception ex) { AddStartupError($"读取资源目录失败：\n{ResourcesDir}\n\n{ex.Message}"); }
+                    catch (Exception ex) { AddStartupError(LocalizationService.Format("App.Error.Startup.ResDirReadFailedFormat", ResourcesDir, ex.Message)); }
                 }
 
                 if (Directory.Exists(ResourcesDir) && !string.IsNullOrEmpty(LastMusicPath))
@@ -935,12 +979,12 @@ namespace RandomDrawer
                         ? LastMusicPath
                         : Path.Combine(ResourcesDir, LastMusicPath);
                     if (!File.Exists(fullMusicPath))
-                        AddStartupError($"背景音乐文件不存在：\n{fullMusicPath}\n\n请重新导入或选择音频文件。");
+                        AddStartupError(LocalizationService.Format("App.Error.Startup.MusicMissingFormat", fullMusicPath));
                 }
             }
             catch (Exception ex)
             {
-                AddStartupError("检查卡池/资源目录时发生错误：\n" + ex.Message);
+                AddStartupError(LocalizationService.Format("App.Error.Startup.GenericFormat", ex.Message));
             }
         }
 
@@ -1026,6 +1070,24 @@ namespace RandomDrawer
             }
             catch { }
                 IniHelper.WriteValue("UI", "ContextMenuStyle", UseModernContextMenu ? "modern" : "legacy", SettingsFile);
+                IniHelper.WriteValue("UI", "Language", LanguageName ?? "简体中文", SettingsFile);
+                IniHelper.WriteValue("UI", "LanguageRegion", LanguageRegion ?? "中国大陆", SettingsFile);
+                IniHelper.WriteValue("UI", "FallbackLanguage", FallbackLanguageName ?? "简体中文", SettingsFile);
+                IniHelper.WriteValue("UI", "FallbackLanguageRegion", FallbackLanguageRegion ?? "中国大陆", SettingsFile);
+                var sbChoices = new System.Text.StringBuilder();
+                foreach (var kv in LocalizationService.FileChoices)
+                {
+                    if (sbChoices.Length > 0) sbChoices.Append(';');
+                    sbChoices.Append(Uri.EscapeDataString(kv.Key)).Append('=').Append(Uri.EscapeDataString(kv.Value));
+                }
+                IniHelper.WriteValue("UI", "LanguageFileChoices", sbChoices.ToString(), SettingsFile);
+                var sbSeen = new System.Text.StringBuilder();
+                foreach (var kv in SeenLanguageFiles)
+                {
+                    if (sbSeen.Length > 0) sbSeen.Append(';');
+                    sbSeen.Append(kv.Key).Append('|').Append(kv.Value);
+                }
+                IniHelper.WriteValue("UI", "SeenLanguageFiles", sbSeen.ToString(), SettingsFile);
                 IniHelper.WriteBool("UI", "MainBackgroundBlur", MainBackgroundBlur, SettingsFile);
                 IniHelper.WriteValue("UI", "MainBackgroundBlurRadius",
                     ((int)Math.Round(Math.Max(0, Math.Min(100, MainBackgroundBlurRadius)))).ToString(), SettingsFile);

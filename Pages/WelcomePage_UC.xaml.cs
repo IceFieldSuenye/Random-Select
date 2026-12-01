@@ -56,8 +56,7 @@ public partial class WelcomePage_UC : UserControl, IPageAnimation
         {
             if (_renderHint != null || InfoWelcomeRender == null) return;
             _renderHint = new HintBubble(InfoWelcomeRender,
-                "流畅优先：优先确保界面加载流畅，但可能会增加加载时间。\n\n" +
-                "加载速度优先：优先考虑加载速度，可能导致部分动画消失或界面卡顿。");
+                LocalizationService.Get("Welcome.RenderTip"));
             InfoWelcomeRender.MouseEnter += (s, e) =>
                 _renderHint.Show(new Point(InfoWelcomeRender.ActualWidth / 2, InfoWelcomeRender.ActualHeight));
             InfoWelcomeRender.MouseMove += (s, e) => _renderHint.Show(e.GetPosition(InfoWelcomeRender));
@@ -89,7 +88,7 @@ public partial class WelcomePage_UC : UserControl, IPageAnimation
             PanelWelcomeLayout.Visibility = _step == 4 ? Visibility.Visible : Visibility.Collapsed;
 
             bool last = _step >= TotalSteps - 1;
-            TxtNextLabel.Text = last ? "开始使用" : "下一页";
+            TxtNextLabel.Text = last ? LocalizationService.Get("Welcome.StartUsing") : LocalizationService.Get("Welcome.Next");
             TxtNextIcon.Text = last ? "\uE73E" : "\uE72A";
 
             BtnPrev.IsEnabled = _step > 0;
@@ -224,14 +223,14 @@ public partial class WelcomePage_UC : UserControl, IPageAnimation
             if (existing.Count == 0)
             {
                 TxtPoolDirBox.Text = "";
-                TxtPoolDirHint.Text = "还没有可用的卡池文件夹，点「浏览文件夹」或「默认位置创建」；也可以直接输入路径。";
+                TxtPoolDirHint.Text = LocalizationService.Get("Welcome.PoolDirHint.Empty");
             }
             else
             {
                 TxtPoolDirBox.Text = existing[0];
                 TxtPoolDirHint.Text = existing.Count == 1
-                    ? "可直接输入路径按回车生效，或点「浏览文件夹」选择"
-                    : $"当前共 {existing.Count} 个卡池文件夹，这里显示并修改第一个；其余可在「选项 → 卡池」里管理";
+                    ? LocalizationService.Get("Welcome.Path.Hint")
+                    : LocalizationService.Format("Welcome.PoolDirHint.Multiple", existing.Count);
             }
 
             // 资源目录：直接显示成可编辑的路径；没设置时留空并给出提示
@@ -240,8 +239,8 @@ public partial class WelcomePage_UC : UserControl, IPageAnimation
             TxtResDirBox.Text = resOk ? resDir : "";
             if (TxtResDirHint != null)
                 TxtResDirHint.Text = resOk
-                    ? "已设置，可直接修改路径，按回车生效"
-                    : "可直接输入路径按回车生效，或点「浏览文件夹」选择";
+                    ? LocalizationService.Get("Welcome.Path.SetHint")
+                    : LocalizationService.Get("Welcome.Path.Hint");
 
             // ★ 欢迎页不默认勾选：只有用户以前在设置里主动开 / 关过低性能模式才沿用，
             //   首次运行即使检测到低配设备也保持标准模式，由用户自己决定。
@@ -277,8 +276,8 @@ public partial class WelcomePage_UC : UserControl, IPageAnimation
 
             if (TxtModeHint != null)
                 TxtModeHint.Text = low
-                    ? "低性能模式：更省内存，画面和图片清晰度会略降。"
-                    : "标准模式：画面更清晰，占用内存更多。";
+                    ? LocalizationService.Get("Welcome.ModeHint.Low")
+                    : LocalizationService.Get("Welcome.Perf.StandardHint");
         }
         catch { }
     }
@@ -312,8 +311,8 @@ public partial class WelcomePage_UC : UserControl, IPageAnimation
         if (_step == 1 && GetExistingPoolDirs().Count == 0)
         {
             CustomMessageBox.Show(Window.GetWindow(this),
-                "还没有可用的卡池文件夹。\n\n点「浏览文件夹」挑一个，或点「默认位置创建」自动建一个。",
-                "还差一步", MessageBoxButton.OK, MessageBoxImage.Information);
+                LocalizationService.Get("Welcome.PoolNeedHint"),
+                LocalizationService.Get("Welcome.LastStepTitle"), MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
 
@@ -389,14 +388,14 @@ public partial class WelcomePage_UC : UserControl, IPageAnimation
     {
         try
         {
-            var dialog = new OpenFolderDialog { Title = "选择卡池文件夹", Multiselect = false };
+            var dialog = new OpenFolderDialog { Title = LocalizationService.Get("Welcome.ChoosePoolFolder"), Multiselect = false };
             if (dialog.ShowDialog() != true) return;
 
             string folder = (dialog.FolderName ?? "").Trim();
             if (folder.Length == 0) return;
             if (!App.IsValidDirectoryPath(folder))
             {
-                CustomMessageBox.Show(Window.GetWindow(this), "所选目录无效，请换一个。", "提示",
+                CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Get("Welcome.Dialog.InvalidDir"), LocalizationService.Get("Welcome.Dialog.Hint"),
                     MessageBoxButton.OK, MessageBoxImage.Exclamation);
                 return;
             }
@@ -404,7 +403,7 @@ public partial class WelcomePage_UC : UserControl, IPageAnimation
         }
         catch (Exception ex)
         {
-            CustomMessageBox.Show(Window.GetWindow(this), "选择卡池目录失败：" + ex.Message, "错误",
+            CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Get("Welcome.PoolDirPickFailed") + ex.Message, LocalizationService.Get("Welcome.Dialog.Error"),
                 MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
@@ -419,7 +418,7 @@ public partial class WelcomePage_UC : UserControl, IPageAnimation
         }
         catch (Exception ex)
         {
-            CustomMessageBox.Show(Window.GetWindow(this), "创建默认卡池目录失败：" + ex.Message, "错误",
+            CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Get("Welcome.CreatePoolDirFailed") + ex.Message, LocalizationService.Get("Welcome.Dialog.Error"),
                 MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
@@ -483,7 +482,7 @@ public partial class WelcomePage_UC : UserControl, IPageAnimation
             if (!App.IsValidDirectoryPath(text))
             {
                 CustomMessageBox.Show(Window.GetWindow(this),
-                    "这个路径不能用，请选择一个文件夹路径（例如 D:\\SelectBox）。", "路径无效",
+                    LocalizationService.Get("Welcome.PathInvalid"), LocalizationService.Get("Welcome.PathInvalidTitle"),
                     MessageBoxButton.OK, MessageBoxImage.Exclamation);
                 LoadState();
                 return;
@@ -520,7 +519,7 @@ public partial class WelcomePage_UC : UserControl, IPageAnimation
         }
         catch (Exception ex)
         {
-            CustomMessageBox.Show(Window.GetWindow(this), "设置卡池目录失败：" + ex.Message, "错误",
+            CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Get("Welcome.SetPoolDirFailed") + ex.Message, LocalizationService.Get("Welcome.Dialog.Error"),
                 MessageBoxButton.OK, MessageBoxImage.Warning);
             LoadState();
         }
@@ -530,7 +529,7 @@ public partial class WelcomePage_UC : UserControl, IPageAnimation
     {
         try
         {
-            var dialog = new OpenFolderDialog { Title = "选择资源文件夹", Multiselect = false };
+            var dialog = new OpenFolderDialog { Title = LocalizationService.Get("Welcome.ChooseResFolder"), Multiselect = false };
             string current = (App.ResourcesDir ?? "").Trim();
             if (current.Length > 0 && Directory.Exists(current)) dialog.InitialDirectory = current;
             if (dialog.ShowDialog() != true) return;
@@ -539,7 +538,7 @@ public partial class WelcomePage_UC : UserControl, IPageAnimation
             if (folder.Length == 0) return;
             if (!App.IsValidDirectoryPath(folder))
             {
-                CustomMessageBox.Show(Window.GetWindow(this), "所选目录无效，请换一个。", "提示",
+                CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Get("Welcome.Dialog.InvalidDir"), LocalizationService.Get("Welcome.Dialog.Hint"),
                     MessageBoxButton.OK, MessageBoxImage.Exclamation);
                 return;
             }
@@ -551,7 +550,7 @@ public partial class WelcomePage_UC : UserControl, IPageAnimation
         }
         catch (Exception ex)
         {
-            CustomMessageBox.Show(Window.GetWindow(this), "选择资源目录失败：" + ex.Message, "错误",
+            CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Get("Welcome.ResDirPickFailed") + ex.Message, LocalizationService.Get("Welcome.Dialog.Error"),
                 MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
@@ -569,7 +568,7 @@ public partial class WelcomePage_UC : UserControl, IPageAnimation
         }
         catch (Exception ex)
         {
-            CustomMessageBox.Show(Window.GetWindow(this), "创建默认资源目录失败：" + ex.Message, "错误",
+            CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Get("Welcome.CreateResDirFailed") + ex.Message, LocalizationService.Get("Welcome.Dialog.Error"),
                 MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
@@ -625,7 +624,7 @@ public partial class WelcomePage_UC : UserControl, IPageAnimation
             if (!App.IsValidDirectoryPath(text))
             {
                 CustomMessageBox.Show(Window.GetWindow(this),
-                    "这个路径不能用，请选择一个文件夹路径（例如 D:\\Resources）。", "路径无效",
+                    LocalizationService.Get("Welcome.PathInvalidRes"), LocalizationService.Get("Welcome.PathInvalidTitle"),
                     MessageBoxButton.OK, MessageBoxImage.Exclamation);
                 TxtResDirBox.Text = current;
                 return;
@@ -638,7 +637,7 @@ public partial class WelcomePage_UC : UserControl, IPageAnimation
         }
         catch (Exception ex)
         {
-            CustomMessageBox.Show(Window.GetWindow(this), "设置资源目录失败：" + ex.Message, "错误",
+            CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Get("Welcome.SetResDirFailed") + ex.Message, LocalizationService.Get("Welcome.Dialog.Error"),
                 MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
@@ -749,8 +748,8 @@ public partial class WelcomePage_UC : UserControl, IPageAnimation
 
             if (TxtLayoutHint != null)
                 TxtLayoutHint.Text = detailed
-                    ? "详细：底部直接显示「不重复抽取」开关、抽取次数、重置与本次抽取详情。"
-                    : "简洁：状态信息收进「抽取详情」面板，底部只留「不重复抽取」开关。";
+                    ? LocalizationService.Get("Welcome.LayoutHint.Detailed")
+                    : LocalizationService.Get("Welcome.LayoutHint.Compact");
         }
         catch { }
     }

@@ -27,7 +27,7 @@
                 <TextBlock Text="&#xE721;" FontFamily="{StaticResource AppIconFont}"
                            FontSize="14" VerticalAlignment="Center" Margin="0,0,6,0"
                            Foreground="{DynamicResource Fg_666666}"/>
-                <TextBlock Text="搜索" FontSize="13" VerticalAlignment="Center"
+                <TextBlock Text="{DynamicResource Main.Search.Button}" FontSize="13" VerticalAlignment="Center"
                            Foreground="{DynamicResource Fg_666666}"/>
             </StackPanel>
         </Button>
@@ -56,7 +56,7 @@
                              GotKeyboardFocus="TxtSearch_GotKeyboardFocus"
                              KeyDown="TxtSearch_KeyDown"
                              Padding="0" Margin="0,0,4,0"/>
-                    <TextBlock x:Name="TxtPlaceholder" Text="搜索..."
+                    <TextBlock x:Name="TxtPlaceholder" Text="{DynamicResource Main.Search.Placeholder}"
                                FontSize="13" VerticalAlignment="Center"
                                IsHitTestVisible="False"
                                Foreground="{DynamicResource Fg_999999}"/>
@@ -65,7 +65,7 @@
                         Background="Transparent" BorderThickness="0"
                         Visibility="Collapsed"
                         Click="Clear_Click" FocusVisualStyle="{x:Null}"
-                        ToolTip="清除搜索">
+                        ToolTip="{DynamicResource Main.Search.ClearTooltip}">
                     <TextBlock Text="&#xE711;" FontFamily="{StaticResource AppIconFont}"
                                FontSize="12"
                                Foreground="{DynamicResource Fg_888888}"

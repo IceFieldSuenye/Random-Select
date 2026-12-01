@@ -126,17 +126,11 @@ namespace RandomDrawer
 
             this.StateChanged += MainWindow_StateChanged;
 
-            _pageCache["Main"] = new MainPage_UC();
-            _pageCache["Pool"] = new NewPoolPage_UC();
-            _pageCache["History"] = new HistoryPage_UC();
-            _pageCache["GachaReport"] = new GachaReportPage_UC();
-            _pageCache["Options"] = new OptionsPage_UC();
-            _pageCache["AdvancedGacha"] = new AdvancedGachaPage_UC();
-            _pageCache["Personalization"] = new PersonalizationPage_UC();
-            _pageCache["DrawResultPage"] = new DrawResultPage_UC();
-            _pageCache["DrawAnimation"] = new DrawAnimationPage_UC();
-            _pageCache["CoverEditor"] = new CoverEditorPage_UC();
-            _pageCache["Welcome"] = new WelcomePage_UC();
+            BuildPageCache();
+
+            // 3.79.0：切换语言后要重建缓存里的页面（DynamicResource 的文本由资源字典自动刷新，
+            // 代码里生成的文本和页面初始化时写死的文本需要重建才能更新）
+            LocalizationService.LanguageChanged += OnLanguageChanged;
 
             UpdateWindowTitle();
 
@@ -152,6 +146,84 @@ namespace RandomDrawer
 
             Loaded += MainWindow_Loaded;
             Closed += MainWindow_Closed;
+        }
+
+        /// <summary>3.79.0：创建全部页面（启动时创建一次；切换语言后重建一次）。</summary>
+        private void BuildPageCache()
+        {
+            _pageCache.Clear();
+            _pageCache["Main"] = new MainPage_UC();
+            _pageCache["Pool"] = new NewPoolPage_UC();
+            _pageCache["History"] = new HistoryPage_UC();
+            _pageCache["GachaReport"] = new GachaReportPage_UC();
+            _pageCache["Options"] = new OptionsPage_UC();
+            _pageCache["AdvancedGacha"] = new AdvancedGachaPage_UC();
+            _pageCache["Personalization"] = new PersonalizationPage_UC();
+            _pageCache["DrawResultPage"] = new DrawResultPage_UC();
+            _pageCache["DrawAnimation"] = new DrawAnimationPage_UC();
+            _pageCache["CoverEditor"] = new CoverEditorPage_UC();
+            _pageCache["Welcome"] = new WelcomePage_UC();
+        }
+
+        /// <summary>3.79.0-Snapshot-10：切换语言时显示灰色遮罩（渐入 → 应用语言 → 渐出）。</summary>
+        public void ShowLanguageSwitchOverlay(Action apply)
+        {
+            if (LanguageSwitchOverlay == null)
+            {
+                try { apply(); } catch (Exception ex) { RuntimeLog.Error(ex, "切换语言失败"); }
+                return;
+            }
+            try
+            {
+                LanguageSwitchOverlay.Visibility = Visibility.Visible;
+                LanguageSwitchOverlay.Opacity = 0;
+                if (App.IsAnimationDisabled)
+                {
+                    LanguageSwitchOverlay.Opacity = 1;
+                    try { apply(); } catch (Exception ex) { RuntimeLog.Error(ex, "切换语言失败"); }
+                    LanguageSwitchOverlay.Visibility = Visibility.Collapsed;
+                    return;
+                }
+
+                var fadeIn = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(160));
+                fadeIn.Completed += (s, e) =>
+                {
+                    try { apply(); } catch (Exception ex) { RuntimeLog.Error(ex, "切换语言失败"); }
+                    var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
+                    timer.Tick += (s2, e2) =>
+                    {
+                        timer.Stop();
+                        var fadeOut = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(220));
+                        fadeOut.Completed += (s3, e3) => LanguageSwitchOverlay.Visibility = Visibility.Collapsed;
+                        LanguageSwitchOverlay.BeginAnimation(UIElement.OpacityProperty, fadeOut);
+                    };
+                    timer.Start();
+                };
+                LanguageSwitchOverlay.BeginAnimation(UIElement.OpacityProperty, fadeIn);
+            }
+            catch
+            {
+                try { apply(); } catch { }
+                LanguageSwitchOverlay.Visibility = Visibility.Collapsed;
+            }
+        }
+
+        /// <summary>3.79.0：切换语言后重建页面缓存并回到当前页面（语言资源由 DynamicResource 自动刷新）。</summary>
+        private void OnLanguageChanged()
+        {
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                try
+                {
+                    string key = string.IsNullOrEmpty(_currentPageKey) ? "Main" : _currentPageKey;
+                    PageHost.Children.Clear();
+                    _currentPage = null;
+                    BuildPageCache();
+                    Navigate(key, force: true);
+                    UpdateWindowTitle();
+                }
+                catch (Exception ex) { RuntimeLog.Error(ex, "语言切换后重建页面失败"); }
+            }), DispatcherPriority.Background);
         }
 
         private void ApplyScreenAdaptation()
@@ -206,18 +278,18 @@ namespace RandomDrawer
             {
                 var lines = new List<string>
                 {
-                    $"检测到当前系统为 {App.WindowsDisplayName}，系统图标字体无法完整显示本软件的界面图标。"
+                    LocalizationService.Format("Main.IconCompat.Line1", App.WindowsDisplayName)
                 };
 
                 if (App.IsLegacyWindows)
-                    lines.Add("· 当前系统版本较低，部分界面效果可能无法正常显示。");
+                    lines.Add(LocalizationService.Get("Main.IconCompat.Line2"));
 
-                lines.Add("· 已自动启用「图标兼容模式」：无法显示的字体会替换为相近的旧版图标，或改用文字显示。");
-                lines.Add("· 请注意：即使启用兼容模式，仍然可能存在部分问题，例如个别图标缺失、图标样式与正常系统不同、排版出现细微差异。");
-                lines.Add("· 建议将系统升级到 Windows 10 1809 或更高版本（推荐 Windows 11），以获得完整的界面显示效果。");
+                lines.Add(LocalizationService.Get("Main.IconCompat.Line3"));
+                lines.Add(LocalizationService.Get("Main.IconCompat.Line4"));
+                lines.Add(LocalizationService.Get("Main.IconCompat.Line5"));
 
-                CustomMessageBox.ShowWithCheckbox(this, string.Join("\n", lines), "图标显示异常",
-                    "不再提示", out bool dontAskAgain, MessageBoxImage.Warning);
+                CustomMessageBox.ShowWithCheckbox(this, string.Join("\n", lines), LocalizationService.Get("Main.IconCompat.Title"),
+                    LocalizationService.Get("Dialogs.Common.DontAsk"), out bool dontAskAgain, MessageBoxImage.Warning);
 
                 if (dontAskAgain && !App.SuppressIconCompatNotice)
                 {
@@ -246,8 +318,8 @@ namespace RandomDrawer
                     try
                     {
                         CustomMessageBox.Show(this,
-                            "读取卡池或资源目录时遇到问题：\n\n" + string.Join("\n\n", startupErrors),
-                            "读取失败", MessageBoxButton.OK, MessageBoxImage.Warning);
+                            LocalizationService.Get("Main.Startup.ReadError") + "\n\n" + string.Join("\n\n", startupErrors),
+                            LocalizationService.Get("Main.Startup.ReadFailedTitle"), MessageBoxButton.OK, MessageBoxImage.Warning);
                     }
                     catch { }
                 }), DispatcherPriority.ApplicationIdle);
@@ -289,6 +361,32 @@ namespace RandomDrawer
             {
                 try { ShowLolLaunchNotice(); } catch { }
             }), DispatcherPriority.Loaded);
+
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                try { PromptNewLanguageFiles(); } catch (Exception ex) { RuntimeLog.Error(ex, "检查新语言文件失败"); }
+            }), DispatcherPriority.ApplicationIdle);
+        }
+
+        private bool _languagePromptShown;
+
+        /// <summary>3.79.0：启动时发现资源目录里有此前未询问过的 .lang 文件，逐个询问是否加入语言列表（不切换语言）。</summary>
+        private void PromptNewLanguageFiles()
+        {
+            if (App.IsSmokeTest || _languagePromptShown) return;
+            _languagePromptShown = true;
+            var files = LocalizationService.DiscoverNewFiles();
+            foreach (var info in files)
+            {
+                string fileName = System.IO.Path.GetFileName(info.FilePath ?? "");
+                string langName = string.IsNullOrWhiteSpace(info.Name) ? fileName : info.Name;
+                var result = CustomMessageBox.Show(this,
+                    LocalizationService.Format("Options.Language.DiscoveredBody", fileName, langName),
+                    LocalizationService.Get("Options.Language.DiscoveredTitle"),
+                    MessageBoxButton.YesNo, MessageBoxImage.Question);
+                if (result == MessageBoxResult.Yes) LocalizationService.AcceptDiscovered(info);
+                else LocalizationService.DismissDiscovered(info);
+            }
         }
 
         /// <summary>4 月 1 日 / --fool 启动时弹一次可点气泡；点它跳到选项页对应卡片。</summary>
@@ -342,7 +440,7 @@ namespace RandomDrawer
                     RuntimeLog.Info("正在处理中，已拦截关闭窗口：" + AppBusy.CurrentReasons);
                     try
                     {
-                        ToastNotification.ShowWarning(this, "有任务进行中，请稍后再试。");
+                        ToastNotification.ShowWarning(this, LocalizationService.Get("Main.BusyHint"));
                     }
                     catch { }
                     return;
@@ -668,10 +766,11 @@ namespace RandomDrawer
         }
 
         /// <summary>显示「正在抽取」遮罩（大量抽取时避免界面像未响应）。</summary>
-        public void ShowDrawBusy(string text = "正在抽取中，请稍候...")
+        public void ShowDrawBusy(string? text = null)
         {
             try
             {
+                text ??= LocalizationService.Get("Main.Draw.Busy");
                 AppBusy.Enter("draw");
                 if (TxtDrawBusy != null) TxtDrawBusy.Text = text;
                 if (DrawBusyOverlay != null) DrawBusyOverlay.Visibility = Visibility.Visible;
@@ -703,10 +802,11 @@ namespace RandomDrawer
         //   卡片也只会相对内容区居中，看起来偏下。
         // ================================================================
         /// <summary>显示「正在生成长图」遮罩（覆盖整个窗口，卡片居中）。</summary>
-        public void ShowShareBusy(string text = "正在生成长图…")
+        public void ShowShareBusy(string? text = null)
         {
             try
             {
+                text ??= LocalizationService.Get("Main.Busy.Sharing");
                 if (TxtShareBusy != null) TxtShareBusy.Text = text;
                 if (ShareBusyBar != null) ShareBusyBar.Value = 0;
                 if (TxtShareBusyPercent != null) TxtShareBusyPercent.Text = "0%";
@@ -766,8 +866,8 @@ namespace RandomDrawer
             else
             {
                 CustomMessageBox.Show(this,
-                    $"请输入有效的抽取次数（1~{_drawCountMax} 之间的整数）！",
-                    "提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    LocalizationService.Format("Main.InvalidDrawCountFormat", _drawCountMax),
+                    LocalizationService.Get("Main.Common.Hint"), MessageBoxButton.OK, MessageBoxImage.Warning);
                 TxtDrawCountInput.Focus();
                 TxtDrawCountInput.CaretIndex = TxtDrawCountInput.Text.Length;
             }
@@ -795,8 +895,8 @@ namespace RandomDrawer
             int count = msg.DrawCount <= 0 ? 1 : msg.DrawCount;
             var drawTimer = System.Diagnostics.Stopwatch.StartNew();
 
-            // ★ 3.77.0-snapshot-17：与主页一致——超大数据量且关闭不重复抽取时走独立批量路径
-            // ★ 3.77.0-snapshot-18：启用高级抽卡规则的卡池不能走批量路径，否则保底/状态机被绕过
+            // ★与主页一致——超大数据量且关闭不重复抽取时走独立批量路径
+            // ★启用高级抽卡规则的卡池不能走批量路径，否则保底/状态机被绕过
             bool advancedRules = session.Engine.HasActiveGachaStrategy(session.Pool.Dir);
             bool unlimitedPath = App.UnlimitedDrawCount && !advancedRules && count > 9999 && session.NoRepeat == false;
             if (unlimitedPath) session.UseAnimation = false;
@@ -810,13 +910,13 @@ namespace RandomDrawer
             {
                 if (unlimitedPath)
                 {
-                    ShowDrawBusy("正在抽取中，请稍候...");
+                    ShowDrawBusy(LocalizationService.Get("Main.Draw.Busy"));
                     await Dispatcher.Yield(DispatcherPriority.Background);
                     results = await Task.Run(() => session.PerformDrawUnlimited(count));
                 }
                 else if (heavyWork)
                 {
-                    if (showBusy) ShowDrawBusy("正在抽取中，请稍候...");
+                    if (showBusy) ShowDrawBusy(LocalizationService.Get("Main.Draw.Busy"));
                     await Dispatcher.Yield(DispatcherPriority.Background);
                     results = await Task.Run(() => session.PerformDraw(count));
                 }
@@ -830,8 +930,8 @@ namespace RandomDrawer
                 // ★ async void 里 throw 会变成未处理异常，改为提示后返回
                 RuntimeLog.Error(ex, $"继续抽取失败：卡池={session.Pool.UniqueName}，次数={count}");
                 CustomMessageBox.Show(this,
-                    "继续抽取失败：\n\n" + ex.Message,
-                    "抽取失败", MessageBoxButton.OK, MessageBoxImage.Error);
+                    LocalizationService.Format("Main.ContinueDrawFailedFormat", ex.Message),
+                    LocalizationService.Get("Main.DrawFailedTitle"), MessageBoxButton.OK, MessageBoxImage.Error);
                 return;
             }
             finally
@@ -969,9 +1069,9 @@ namespace RandomDrawer
             {
                 CustomMessageBox.Show(this,
                     App.IsHiddenRevealed
-                        ? "已暂时显示所有已隐藏的功能，再次按 F12 可恢复隐藏（重启后自动恢复）。"
-                        : "已恢复隐藏的功能。",
-                    "功能隐藏",
+                        ? LocalizationService.Get("Main.F12.Revealed")
+                        : LocalizationService.Get("Main.F12.Hidden"),
+                    LocalizationService.Get("Main.F12.Title"),
                     MessageBoxButton.OK, MessageBoxImage.Information);
             }
             catch { }
@@ -999,8 +1099,8 @@ namespace RandomDrawer
         {
             if (_currentPageKey == "Main")
             {
-                var r = CustomMessageBox.ShowCustom(this, "确定要退出应用吗？", "退出应用",
-                    "退出", "\uF3B1", "取消", "\uE711", MessageBoxImage.Question);
+                var r = CustomMessageBox.ShowCustom(this, LocalizationService.Get("Main.Exit.Confirm"), LocalizationService.Get("Main.Exit.Title"),
+                    LocalizationService.Get("Main.Exit.Yes"), "\uF3B1", LocalizationService.Get("Main.Common.Cancel"), "\uE711", MessageBoxImage.Question);
                 if (r == MessageBoxResult.Yes) this.Close();
                 return;
             }
@@ -1134,7 +1234,7 @@ namespace RandomDrawer
             catch { }
         }
 
-        /// <summary>3.76.10：实验性功能开启时，封面音频跟着「对应卡池」走进这些页面。</summary>
+        /// <summary>实验性功能开启时，封面音频跟着「对应卡池」走进这些页面。</summary>
         private static readonly string[] CoverAudioPages =
             { "History", "GachaReport", "DrawResultPage", "DrawAnimation" };
 
@@ -1532,22 +1632,22 @@ namespace RandomDrawer
         {
             switch (key)
             {
-                case "Main": return "主页";
+                case "Main": return LocalizationService.Get("Main.PageTitle.Main");
                 case "Pool":
                     if (_pageCache.TryGetValue("Pool", out var poolPage) && poolPage is NewPoolPage_UC newPoolPage)
                         return newPoolPage.CurrentTitle;
-                    return "卡池管理";
-                case "History": return "历史记录";
-                case "GachaReport": return "查看抽取报告";
-                case "Options": return "选项";
-                case "AdvancedGacha": return "高级抽卡规则";
-                case "MultiSelect": return "选择角色";
-                case "CelebrationUpSelector": return "选择庆典招募UP学生";
-                case "Personalization": return "个性化抽取对象";
-                case "DrawResultPage": return "抽取结果";
-                case "DrawAnimation": return "抽取动画";
-                case "CoverEditor": return "编辑卡池封面";
-                case "Welcome": return "欢迎";
+                    return LocalizationService.Get("Main.PageTitle.PoolFallback");
+                case "History": return LocalizationService.Get("Main.PageTitle.History");
+                case "GachaReport": return LocalizationService.Get("Main.PageTitle.GachaReport");
+                case "Options": return LocalizationService.Get("Main.PageTitle.Options");
+                case "AdvancedGacha": return LocalizationService.Get("Main.PageTitle.AdvancedGacha");
+                case "MultiSelect": return LocalizationService.Get("Main.PageTitle.MultiSelect");
+                case "CelebrationUpSelector": return LocalizationService.Get("Main.PageTitle.CelebrationUpSelector");
+                case "Personalization": return LocalizationService.Get("Main.PageTitle.Personalization");
+                case "DrawResultPage": return LocalizationService.Get("Main.PageTitle.DrawResultPage");
+                case "DrawAnimation": return LocalizationService.Get("Main.PageTitle.DrawAnimation");
+                case "CoverEditor": return LocalizationService.Get("Main.PageTitle.CoverEditor");
+                case "Welcome": return LocalizationService.Get("Main.PageTitle.Welcome");
                 default: return "";
             }
         }
@@ -1728,8 +1828,8 @@ namespace RandomDrawer
             {
                 string list = string.Join("\n", unsaved.Select(x => "  • " + x));
                 var choice = CustomMessageBox.ShowUnsavedChanges(this,
-                    "以下页面有未保存的修改：\n\n" + list +
-                    "\n\n是否放弃所有未保存的修改并返回主页？");
+                    LocalizationService.Get("Main.UnsavedPages.Header") + list +
+                    LocalizationService.Get("Main.UnsavedPages.Footer"));
                 if (choice != UnsavedChoice.Discard) return;
             }
 
@@ -1829,7 +1929,7 @@ namespace RandomDrawer
             {
                 try { _musicPlayer.Stop(); } catch { }
                 RuntimeLog.Warn("背景音乐文件不存在：" + newPath);
-                ShowMusicError($"背景音乐文件不存在：\n\n曲目：{newPath}\n路径：{fullPath}\n\n请在 选项 → 常规 中重新选择音频文件。");
+                ShowMusicError(LocalizationService.Format("Main.Music.MissingFormat", newPath, fullPath));
                 return;
             }
 
@@ -1848,7 +1948,7 @@ namespace RandomDrawer
                 catch (Exception ex)
                 {
                     RuntimeLog.Error(ex, "背景音乐加载失败：" + newPath);
-                    ShowMusicError($"无法加载音频文件。\n\n曲目：{newPath}\n错误：{ex.Message}");
+                    ShowMusicError(LocalizationService.Format("Main.Music.LoadFailedFormat", newPath, ex.Message));
                     return;
                 }
             }
@@ -1859,7 +1959,7 @@ namespace RandomDrawer
             if (!_musicShouldPlay || !App.IsMusicEnabled) return;
 
             try { _musicPlayer.Play(); }
-            catch (Exception ex) { ShowMusicError($"无法播放音频。\n\n曲目：{newPath}\n错误：{ex.Message}"); }
+            catch (Exception ex) { ShowMusicError(LocalizationService.Format("Main.Music.PlayFailedFormat", newPath, ex.Message)); }
         }
 
 
@@ -1876,8 +1976,8 @@ namespace RandomDrawer
 
         private void MusicPlayer_MediaFailed(object sender, ExceptionEventArgs e)
         {
-            string reason = e?.ErrorException?.Message ?? "未知错误";
-            ShowMusicError($"背景音乐播放失败。\n\n曲目：{_currentMusicPath}\n原因：{reason}\n\n请在 选项 → 常规 中重新选择音频文件。");
+            string reason = e?.ErrorException?.Message ?? LocalizationService.Get("Main.Music.UnknownError");
+            ShowMusicError(LocalizationService.Format("Main.Music.PlayErrorFormat", _currentMusicPath, reason));
         }
 
         private void MusicPlayer_MediaEnded(object sender, EventArgs e)
@@ -1905,7 +2005,7 @@ namespace RandomDrawer
             {
                 Dispatcher.BeginInvoke(new Action(() =>
                 {
-                    CustomMessageBox.Show(this, message, "背景音乐错误", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    CustomMessageBox.Show(this, message, LocalizationService.Get("Main.Music.ErrorTitle"), MessageBoxButton.OK, MessageBoxImage.Warning);
                     App.IsMusicEnabled = false;
                     try { _musicPlayer.Stop(); } catch { }
                     App.SaveSettings();

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Windows;
 
 namespace RandomDrawer
@@ -34,9 +34,9 @@ namespace RandomDrawer
             if (remaining <= 0)
             {
                 var r = CustomMessageBox.Show(owner,
-                    "当前卡池已经全部抽完，没有可抽取的对象了。\n\n是否重置抽取记录以重新开始？",
-                    "卡池已抽完",
-                    MessageBoxButton.YesNo, MessageBoxImage.Question, yesText: "重置", noText: "取消", yesIcon: "\uE72C");
+                    LocalizationService.Get("DrawFlow.ExhaustedBody"),
+                    LocalizationService.Get("DrawFlow.ExhaustedTitle"),
+                    MessageBoxButton.YesNo, MessageBoxImage.Question, yesText: LocalizationService.Get("DrawFlow.Reset"), noText: LocalizationService.Get("Dialogs.Common.Cancel"), yesIcon: "\uE72C");
 
                 if (r != MessageBoxResult.Yes) return null;
 
@@ -48,11 +48,10 @@ namespace RandomDrawer
             if (requestedCount > remaining)
             {
                 var r = CustomMessageBox.ShowCustom(owner,
-                    $"您输入的抽取次数（{requestedCount}）超过了当前卡池剩余可抽取对象数量（{remaining}）。\n\n" +
-                    "将改为抽取剩余的全部对象。\n\n是否继续？",
-                    "超过可抽取数量",
-                    "继续抽取", "\uE72A",
-                    "取消", "\uE711",
+                    LocalizationService.Format("DrawFlow.OverLimitFormat", requestedCount, remaining),
+                    LocalizationService.Get("DrawFlow.OverLimitTitle"),
+                    LocalizationService.Get("DrawFlow.Continue"), "\uE72A",
+                    LocalizationService.Get("Dialogs.Common.Cancel"), "\uE711",
                     MessageBoxImage.Warning);
 
                 if (r != MessageBoxResult.Yes) return null;

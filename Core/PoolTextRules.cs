@@ -18,7 +18,7 @@ namespace RandomDrawer
 
         /// <summary>用一句话列出所有不可用符号（用于提示框）。</summary>
         public static string IllegalCharsText =>
-            "|（竖线）、Tab（制表符）、空格（半角）、全角空格、换行（回车）";
+            LocalizationService.Get("PoolTextRules.IllegalChars");
 
         /// <summary>Windows 文件名里不可用的符号（用于卡池名称提示）。</summary>
         public static string InvalidFileNameCharsText => "\\  /  :  *  ?  \"  <  >  |";
@@ -39,12 +39,12 @@ namespace RandomDrawer
         {
             switch (c)
             {
-                case '|': return "|（竖线）";
-                case '\t': return "Tab（制表符）";
-                case '\r': return "回车";
-                case '\n': return "换行";
-                case ' ': return "半角空格";
-                case '\u3000': return "全角空格";
+                case '|': return LocalizationService.Get("PoolTextRules.Desc.Pipe");
+                case '\t': return LocalizationService.Get("PoolTextRules.Desc.Tab");
+                case '\r': return LocalizationService.Get("PoolTextRules.Desc.Cr");
+                case '\n': return LocalizationService.Get("PoolTextRules.Desc.Lf");
+                case ' ': return LocalizationService.Get("PoolTextRules.Desc.Space");
+                case '\u3000': return LocalizationService.Get("PoolTextRules.Desc.FullWidthSpace");
                 default: return c.ToString();
             }
         }
@@ -100,8 +100,7 @@ namespace RandomDrawer
         }
 
         public static string BuildIssueReport() =>
-            "内容包含非法符号，请修改后再保存。\n\n"
-            + "以下符号不能使用：\n"
+            LocalizationService.Get("PoolTextRules.IssueHeader")
             + IllegalCharsText;
     }
 }

@@ -542,7 +542,7 @@
                 <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,8">
                     <TextBlock Text="&#xE715;" FontFamily="{StaticResource AppIconFont}"
                                FontSize="14" VerticalAlignment="Center" Margin="0,0,6,0" Foreground="{DynamicResource Fg_333333}"/>
-                    <TextBlock Text="卡池列表" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource Fg_333333}"
+                    <TextBlock Text="{DynamicResource Main.PoolList.Title}" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource Fg_333333}"
                                VerticalAlignment="Center"/>
                 </StackPanel>
 
@@ -588,7 +588,7 @@
                             </Canvas>
                         </Grid>
                     </Viewbox>
-                    <TextBlock Text="同步中..." FontSize="13" Foreground="{DynamicResource Fg_0078D7}" VerticalAlignment="Center"/>
+                    <TextBlock Text="{DynamicResource Main.PoolList.Syncing}" FontSize="13" Foreground="{DynamicResource Fg_0078D7}" VerticalAlignment="Center"/>
             </StackPanel>
 
                 <!-- ★ 给 StackPanel 添加右侧 Margin，让按钮和滚动条之间产生 10px 的间隔 -->
@@ -611,20 +611,20 @@
                     <Rectangle Name="GrayPlaceholder" Fill="{DynamicResource Fl_D3D3D3}" Visibility="Visible"/>
 
                     <StackPanel Name="EmptyStatePanel" HorizontalAlignment="Center" VerticalAlignment="Center">
-                        <TextBlock Text="当前未找到任何卡池。" FontSize="20" HorizontalAlignment="Center" Foreground="{DynamicResource Fg_000000}" Margin="0,0,0,18"/>
-                        <Button Width="170" Height="38" HorizontalAlignment="Center" Click="BtnNewPoolFromMain_Click">
+                        <TextBlock Text="{DynamicResource Main.Empty.NoPools}" FontSize="20" HorizontalAlignment="Center" Foreground="{DynamicResource Fg_000000}" Margin="0,0,0,18"/>
+                        <Button MinWidth="170" Height="38" HorizontalAlignment="Center" Click="BtnNewPoolFromMain_Click" MaxWidth="230" Padding="12,0">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="&#xE710;" FontFamily="{StaticResource AppIconFont}" FontSize="14"
                                            VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                <TextBlock Text="新建卡池" VerticalAlignment="Center"/>
+                                <TextBlock Text="{DynamicResource Main.Empty.NewPool}" VerticalAlignment="Center"/>
                             </StackPanel>
                         </Button>
 
-                        <Button Width="170" Height="38" HorizontalAlignment="Center" Margin="0,10,0,0" Click="BtnImportPoolFromMain_Click">
+                        <Button MinWidth="170" Height="38" HorizontalAlignment="Center" Margin="0,10,0,0" Click="BtnImportPoolFromMain_Click" MaxWidth="230" Padding="12,0">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="&#xE838;" FontFamily="{StaticResource AppIconFont}" FontSize="14"
                                            VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                <TextBlock Text="导入卡池" VerticalAlignment="Center"/>
+                                <TextBlock Text="{DynamicResource Main.Empty.ImportPool}" VerticalAlignment="Center"/>
                             </StackPanel>
                         </Button>
                     </StackPanel>
@@ -707,7 +707,7 @@
                                     </Canvas>
                                 </Grid>
                             </Viewbox>
-                            <TextBlock Text="正在加载中..." FontSize="14" Foreground="{DynamicResource Fg_666666}"
+                            <TextBlock Text="{DynamicResource Main.Loading}" FontSize="14" Foreground="{DynamicResource Fg_666666}"
                                        HorizontalAlignment="Center" Margin="0,14,0,0"/>
                         </StackPanel>
                     </Border>
@@ -727,17 +727,17 @@
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
 
-                <Button Name="BtnOptions" Style="{StaticResource BottomBarButtonStyle}" VerticalAlignment="Center" Width="100" Height="40" Margin="0,0,10,0" Click="BtnOptions_Click">
+                <Button Name="BtnOptions" Style="{StaticResource BottomBarButtonStyle}" VerticalAlignment="Center" MinWidth="100" Height="40" Margin="0,0,10,0" Click="BtnOptions_Click" MaxWidth="160" Padding="12,0">
                     <StackPanel Orientation="Horizontal">
                         <TextBlock Text="&#xE713;" FontFamily="{StaticResource AppIconFont}" FontSize="16" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                        <TextBlock Text="选项" VerticalAlignment="Center"/>
+                        <TextBlock Text="{DynamicResource Main.BottomBar.Options}" VerticalAlignment="Center" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxWidth="90" ToolTip="{DynamicResource Main.BottomBar.Options}"/>
                     </StackPanel>
                 </Button>
 
-                <Button Name="BtnHistory" Style="{StaticResource BottomBarButtonStyle}" VerticalAlignment="Center" Width="120" Height="40" Grid.Column="1" Margin="0,0,10,0" Click="BtnHistory_Click">
+                <Button Name="BtnHistory" Style="{StaticResource BottomBarButtonStyle}" VerticalAlignment="Center" MinWidth="120" Height="40" Grid.Column="1" Margin="0,0,10,0" Click="BtnHistory_Click" MaxWidth="180" Padding="12,0">
                     <StackPanel Orientation="Horizontal">
                         <TextBlock Text="&#xE81C;" FontFamily="{StaticResource AppIconFont}" FontSize="16" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                        <TextBlock Text="历史记录" VerticalAlignment="Center"/>
+                        <TextBlock Text="{DynamicResource Main.BottomBar.History}" VerticalAlignment="Center" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxWidth="110" ToolTip="{DynamicResource Main.BottomBar.History}"/>
                     </StackPanel>
                 </Button>
 
@@ -761,7 +761,7 @@
                                         <ScaleTransform ScaleX="0.6" ScaleY="0.6"/>
                                     </local:OptionToggle.LayoutTransform>
                                 </local:OptionToggle>
-                                <TextBlock x:Name="TxtNoRepeatLabel" Text="不重复抽取" FontSize="13"
+                                <TextBlock x:Name="TxtNoRepeatLabel" Text="{DynamicResource Main.Stats.NoRepeat}" FontSize="13"
                                            VerticalAlignment="Center" Margin="8,0,0,0"
                                            Foreground="{DynamicResource Fg_000000}"/>
                             </StackPanel>
@@ -776,7 +776,7 @@
                                                FontSize="13" HorizontalAlignment="Center" VerticalAlignment="Center"
                                                Foreground="{DynamicResource Fg_000000}"/>
                                 </Grid>
-                                <TextBlock Name="TxtDrawCountNormal" Text="本次抽取次数：0" FontSize="13"
+                                <TextBlock Name="TxtDrawCountNormal" Text="" FontSize="13"
                                            Margin="29,0,0,0" HorizontalAlignment="Left"
                                            VerticalAlignment="Center"
                                            Foreground="{DynamicResource Fg_000000}"/>
@@ -786,7 +786,7 @@
                         <!-- ★ 重置 + 本次抽取详情：两行文本右侧，垂直排列
                              3.76：改成和「查看抽取报告」同款链接按钮，悬浮色 / 亚克力切换完全一致 -->
                         <StackPanel Orientation="Vertical" Margin="18,0,0,0" VerticalAlignment="Center">
-                            <Button Name="TxtResetHyperlink" Click="ResetText_Click" ToolTip="重置抽取记录"
+                            <Button Name="TxtResetHyperlink" Click="ResetText_Click" ToolTip="{DynamicResource Main.Stats.ResetTooltip}"
                                     Style="{StaticResource ReportLinkButtonStyle}"
                                     Height="20" Padding="8,1" HorizontalAlignment="Left">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -794,12 +794,12 @@
                                                FontFamily="{StaticResource AppIconFont}"
                                                FontSize="14" Width="16" TextAlignment="Center"
                                                VerticalAlignment="Center" Foreground="{DynamicResource Fg_000000}"/>
-                                    <TextBlock Text="重置" FontSize="13" VerticalAlignment="Center"
+                                    <TextBlock Text="{DynamicResource Main.Stats.Reset}" FontSize="13" VerticalAlignment="Center"
                                                Foreground="{DynamicResource Fg_000000}" Margin="4,0,0,0"/>
                                 </StackPanel>
                             </Button>
 
-                            <Button Name="TxtDrawDetailLink" Margin="0,0,0,0" Click="DrawDetail_Click" ToolTip="查看本次抽取详情"
+                            <Button Name="TxtDrawDetailLink" Margin="0,0,0,0" Click="DrawDetail_Click" ToolTip="{DynamicResource Main.Stats.DetailLinkTooltip}"
                                     Style="{StaticResource ReportLinkButtonStyle}"
                                     Height="20" Padding="8,1" HorizontalAlignment="Left">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -807,7 +807,7 @@
                                                FontFamily="{StaticResource AppIconFont}"
                                                FontSize="14" Width="16" TextAlignment="Center"
                                                VerticalAlignment="Center" Foreground="{DynamicResource Fg_000000}"/>
-                                    <TextBlock Text="本次抽取详情" FontSize="13" VerticalAlignment="Center"
+                                    <TextBlock Text="{DynamicResource Main.Stats.DetailLink}" FontSize="13" VerticalAlignment="Center"
                                                Foreground="{DynamicResource Fg_000000}" Margin="4,0,0,0"/>
                                 </StackPanel>
                             </Button>
@@ -823,17 +823,17 @@
                                        FontSize="13" Width="16" TextAlignment="Center"
                                        VerticalAlignment="Center" Margin="0,0,4,0"
                                        Foreground="{DynamicResource Fg_000000}"/>
-                            <TextBlock Name="TxtDrawCountAdvanced" Text="累计抽取次数：0" FontSize="13" Foreground="{DynamicResource Fg_000000}" HorizontalAlignment="Left" VerticalAlignment="Center"/>
+                            <TextBlock Name="TxtDrawCountAdvanced" Text="" FontSize="13" Foreground="{DynamicResource Fg_000000}" HorizontalAlignment="Left" VerticalAlignment="Center"/>
                             <Button Name="BtnAdvancedStats" Margin="10,0,0,0" Height="32" Padding="8,0"
                                     VerticalAlignment="Center" Click="BtnAdvancedStats_Click"
                                     MouseEnter="BtnAdvancedStats_MouseEnter" MouseLeave="BtnAdvancedStats_MouseLeave"
                                     Style="{StaticResource ReportLinkButtonStyle}" Visibility="Collapsed"
-                                    ToolTip="查看抽取详情">
+                                    ToolTip="{DynamicResource Main.Stats.ViewDetailTooltip}">
                                 <StackPanel Orientation="Horizontal">
                                     <TextBlock Text="&#xE721;" FontFamily="{StaticResource AppIconFont}"
                                                FontSize="13" VerticalAlignment="Center" Margin="0,0,5,0"
                                                Foreground="{DynamicResource Fg_333333}"/>
-                                    <TextBlock Text="抽取详情" FontSize="13" VerticalAlignment="Center"
+                                    <TextBlock Text="{DynamicResource Main.BottomBar.DrawDetails}" FontSize="13" VerticalAlignment="Center"
                                                Foreground="{DynamicResource Fg_333333}"/>
                                 </StackPanel>
                             </Button>
@@ -864,7 +864,7 @@
                                 <TextBlock Text="&#xE721;" FontFamily="{StaticResource AppIconFont}"
                                            FontSize="14" VerticalAlignment="Center" Margin="0,0,7,0"
                                            Foreground="{DynamicResource Fg_333333}"/>
-                                <TextBlock Text="抽取详情" FontSize="13" VerticalAlignment="Center"
+                                <TextBlock Text="{DynamicResource Main.BottomBar.DrawDetails}" FontSize="13" VerticalAlignment="Center"
                                            Foreground="{DynamicResource Fg_333333}"/>
                             </StackPanel>
                         </Button>
@@ -902,19 +902,19 @@
                                             <ScaleTransform ScaleX="0.6" ScaleY="0.6"/>
                                         </local:OptionToggle.LayoutTransform>
                                     </local:OptionToggle>
-                                    <TextBlock Text="抽取动画" FontSize="13" VerticalAlignment="Center" Margin="8,0,0,0"
+                                    <TextBlock Text="{DynamicResource Main.BottomBar.DrawAnimation}" FontSize="13" VerticalAlignment="Center" Margin="8,0,0,0"
                                                Foreground="{DynamicResource Fg_333333}"/>
                                 </StackPanel>
 
                                 <Button Name="BtnViewReport" Height="22" VerticalAlignment="Center"
                                         HorizontalContentAlignment="Center"
-                                        Visibility="Collapsed" Click="BtnViewReport_Click" ToolTip="查看抽取报告"
+                                        Visibility="Collapsed" Click="BtnViewReport_Click" ToolTip="{DynamicResource Main.Stats.ViewReportTooltip}"
                                         Style="{StaticResource ReportLinkButtonStyle}">
                                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
                                         <TextBlock Text="&#xE721;" FontFamily="{StaticResource AppIconFont}"
                                                    FontSize="13" VerticalAlignment="Center" Margin="0,0,7,0"
                                                    Foreground="{DynamicResource Fg_333333}"/>
-                                        <TextBlock Text="查看抽取报告" FontSize="13" VerticalAlignment="Center"
+                                        <TextBlock Text="{DynamicResource Main.Stats.ViewReport}" FontSize="13" VerticalAlignment="Center"
                                                    Foreground="{DynamicResource Fg_333333}"/>
                                     </StackPanel>
                                 </Button>
@@ -932,7 +932,7 @@
                                             <ScaleTransform ScaleX="0.6" ScaleY="0.6"/>
                                         </local:OptionToggle.LayoutTransform>
                                     </local:OptionToggle>
-                                    <TextBlock Text="不重复抽取" FontSize="13" VerticalAlignment="Center" Margin="8,0,0,0"
+                                    <TextBlock Text="{DynamicResource Main.Stats.NoRepeat}" FontSize="13" VerticalAlignment="Center" Margin="8,0,0,0"
                                                Foreground="{DynamicResource Fg_333333}"/>
                                 </StackPanel>
                             </StackPanel>
@@ -941,7 +941,7 @@
 
                     <!-- 查看抽取报告（仅启用高级抽卡规则的卡池显示，无边框样式） -->
 
-                    <Button Name="BtnDraw1" Style="{StaticResource BottomBarButtonStyle}" VerticalAlignment="Center" Grid.Row="0" Grid.Column="2" Width="120" Height="40" RenderTransformOrigin="0.5,0.5" Click="BtnDraw1_Click">
+                    <Button Name="BtnDraw1" Style="{StaticResource BottomBarButtonStyle}" VerticalAlignment="Center" Grid.Row="0" Grid.Column="2" MinWidth="120" Height="40" RenderTransformOrigin="0.5,0.5" Click="BtnDraw1_Click" MaxWidth="180" Padding="12,0">
                         <Button.RenderTransform>
                             <TransformGroup>
                                 <ScaleTransform/>
@@ -951,7 +951,7 @@
                         <StackPanel Orientation="Horizontal">
                             <TextBlock Text="&#xEA57;" FontFamily="{StaticResource AppIconFont}"
                                        FontSize="16" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                            <TextBlock Text="1次抽取" VerticalAlignment="Center"/>
+                            <TextBlock Text="{DynamicResource Main.BottomBar.DrawOnce}" VerticalAlignment="Center" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxWidth="110" ToolTip="{DynamicResource Main.BottomBar.DrawOnce}"/>
                         </StackPanel>
                     </Button>
                 </Grid>
@@ -962,7 +962,7 @@
                 <!-- 3.78.0-Snapshot-7：原来用 120×40 的容器包着按钮（容器与按钮同高），
                      按钮顶边灰线画在容器边界上被裁掉；容器已无其他内容（投降按钮在页面根层），
                      直接把按钮挂回列里，与「1次抽取」结构保持一致 -->
-                <Button Name="BtnDrawMulti" Style="{StaticResource BottomBarButtonStyle}" Grid.Column="4" VerticalAlignment="Center" Width="120" Height="40" RenderTransformOrigin="0.5,0.5" Panel.ZIndex="50" Click="BtnDrawMulti_Click">
+                <Button Name="BtnDrawMulti" Style="{StaticResource BottomBarButtonStyle}" Grid.Column="4" VerticalAlignment="Center" MinWidth="120" Height="40" RenderTransformOrigin="0.5,0.5" Panel.ZIndex="50" Click="BtnDrawMulti_Click" MaxWidth="180" Padding="12,0">
                     <Button.RenderTransform>
                         <TransformGroup>
                             <ScaleTransform/>
@@ -972,7 +972,7 @@
                     <StackPanel Orientation="Horizontal">
                         <TextBlock Text="&#xEA58;" FontFamily="{StaticResource AppIconFont}"
                                    FontSize="16" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                        <TextBlock Text="多次抽取" VerticalAlignment="Center"/>
+                        <TextBlock Text="{DynamicResource Main.BottomBar.DrawMulti}" VerticalAlignment="Center" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxWidth="110" ToolTip="{DynamicResource Main.BottomBar.DrawMulti}"/>
                     </StackPanel>
                 </Button>
             </Grid>
@@ -1058,7 +1058,7 @@
                                           Opacity="0.28" Color="#000000"/>
                     </Border.Effect>
                     <StackPanel>
-                        <TextBlock x:Name="TxtPopupTitle" Text="抽取详情" FontSize="13"
+                        <TextBlock x:Name="TxtPopupTitle" Text="{DynamicResource Main.Popup.Title}" FontSize="13"
                                    Foreground="{DynamicResource Fg_666666}" Margin="0,0,0,10"/>
 
                         <!-- 第一行：次数（左）+ 重置（右） -->
@@ -1067,15 +1067,15 @@
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
-                            <TextBlock x:Name="TxtPopupCount" Text="累计抽取次数：0" FontSize="13"
+                            <TextBlock x:Name="TxtPopupCount" Text="" FontSize="13"
                                        VerticalAlignment="Center" TextWrapping="Wrap"
                                        Foreground="{DynamicResource Ui.TitleText}"/>
-                            <Button x:Name="BtnPopupReset" Grid.Column="1" Width="96" Height="28" FontSize="13"
-                                    Margin="8,0,0,0" Click="StatsReset_Click" ToolTip="重置抽取记录">
+                            <Button x:Name="BtnPopupReset" Grid.Column="1" MinWidth="96" Height="28" FontSize="13"
+                                    Margin="8,0,0,0" Click="StatsReset_Click" ToolTip="{DynamicResource Main.Stats.ResetTooltip}" MaxWidth="156" Padding="12,0">
                                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
                                     <TextBlock Text="&#xE72C;" FontFamily="{StaticResource AppIconFont}"
                                                FontSize="13" VerticalAlignment="Center" Margin="0,0,4,0"/>
-                                    <TextBlock Text="重置" FontSize="13" VerticalAlignment="Center"/>
+                                    <TextBlock Text="{DynamicResource Main.Stats.Reset}" FontSize="13" VerticalAlignment="Center"/>
                                 </StackPanel>
                             </Button>
                         </Grid>
@@ -1099,19 +1099,19 @@
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
                             <StackPanel VerticalAlignment="Center">
-                                <TextBlock Text="本次抽取详情：" FontSize="13"
+                                <TextBlock Text="{DynamicResource Main.Popup.DetailLabel}" FontSize="13"
                                            Foreground="{DynamicResource Fg_666666}"/>
-                                <TextBlock x:Name="TxtPopupDetailCount" Text="已抽取 0 个对象" FontSize="13"
+                                <TextBlock x:Name="TxtPopupDetailCount" Text="" FontSize="13"
                                            Margin="0,3,0,0" TextWrapping="Wrap"
                                            Foreground="{DynamicResource Ui.TitleText}"/>
                             </StackPanel>
-                            <Button x:Name="BtnPopupDetail" Grid.Column="1" Width="96" Height="28" FontSize="13"
+                            <Button x:Name="BtnPopupDetail" Grid.Column="1" MinWidth="96" Height="28" FontSize="13"
                                     Margin="8,0,0,0" VerticalAlignment="Center"
-                                    Click="StatsDetail_Click" ToolTip="查看本次抽取详情">
+                                    Click="StatsDetail_Click" ToolTip="{DynamicResource Main.Stats.DetailLinkTooltip}" MaxWidth="156" Padding="12,0">
                                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
                                     <TextBlock Text="&#xE721;" FontFamily="{StaticResource AppIconFont}"
                                                FontSize="13" VerticalAlignment="Center" Margin="0,0,4,0"/>
-                                    <TextBlock Text="详情" FontSize="13" VerticalAlignment="Center"/>
+                                    <TextBlock Text="{DynamicResource Main.Popup.Detail}" FontSize="13" VerticalAlignment="Center"/>
                                 </StackPanel>
                             </Button>
                         </Grid>
@@ -1119,16 +1119,16 @@
                         <!-- 第三行：查看抽取报告 -->
                         <Button x:Name="BtnPopupReport" Height="30" Margin="0,8,0,0"
                                 HorizontalAlignment="Stretch" FontSize="13"
-                                Click="BtnViewReport_Click" ToolTip="查看抽取报告" Visibility="Collapsed">
+                                Click="BtnViewReport_Click" ToolTip="{DynamicResource Main.Stats.ViewReportTooltip}" Visibility="Collapsed">
                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
                                 <TextBlock Text="&#xE721;" FontFamily="{StaticResource AppIconFont}"
                                            FontSize="13" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                                <TextBlock Text="查看抽取报告" FontSize="13" VerticalAlignment="Center"/>
+                                <TextBlock Text="{DynamicResource Main.Stats.ViewReport}" FontSize="13" VerticalAlignment="Center"/>
                             </StackPanel>
                         </Button>
 
                         <Border Height="1" Background="{DynamicResource Ui.Separator}" Margin="0,8,0,7"/>
-                        <TextBlock Text="数据按当前卡池统计，抽取后自动更新。"
+                        <TextBlock Text="{DynamicResource Main.Popup.Footnote}"
                                    FontSize="13" Foreground="{DynamicResource Fg_888888}" TextWrapping="Wrap"/>
                     </StackPanel>
                 </Border>

@@ -28,7 +28,7 @@ namespace RandomDrawer
         {
             InitializeComponent();
 
-            Title = string.IsNullOrWhiteSpace(title) ? "选择角色" : title;
+            Title = string.IsNullOrWhiteSpace(title) ? LocalizationService.Get("MultiSelect.Title") : title;
 
             _allItems = (items ?? Enumerable.Empty<string>())
                 .Where(x => !string.IsNullOrWhiteSpace(x))
@@ -41,7 +41,7 @@ namespace RandomDrawer
             //   调用方传进来的数字可能和列表对不上（例如刚改过卡池内容），这里再做一次收敛。
             int limit = Math.Max(1, _allItems.Count - 1);
             _maxSelection = maxSelection > 0 ? Math.Min(maxSelection, limit) : limit;
-            TxtHint.Text = $"可勾选 1 ~ {_maxSelection} 个（当前共 {_allItems.Count} 个，最多保留 1 个不选）";
+            TxtHint.Text = LocalizationService.Format("MultiSelect.HintFormat", _maxSelection, _allItems.Count);
 
             _initialSelection = (preSelected ?? Enumerable.Empty<string>())
                 .Where(x => _allItems.Contains(x))
@@ -111,14 +111,14 @@ namespace RandomDrawer
             var selected = new List<string>(_selected);
             if (selected.Count < 1)
             {
-                CustomMessageBox.Show(Window.GetWindow(this), "至少选择 1 个 UP 角色。",
-                    "提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+                CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Get("MultiSelect.AtLeastOne"),
+                    LocalizationService.Get("Dialogs.Common.Title.Info"), MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
             if (selected.Count > _maxSelection)
             {
-                CustomMessageBox.Show(Window.GetWindow(this), $"最多只能选择 {_maxSelection} 个 UP 角色。",
-                    "提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+                CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Format("MultiSelect.MaxFormat", _maxSelection),
+                    LocalizationService.Get("Dialogs.Common.Title.Info"), MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
@@ -130,9 +130,9 @@ namespace RandomDrawer
             if (!_discardConfirmed && IsChanged())
             {
                 var r = CustomMessageBox.Show(Window.GetWindow(this),
-                    "您已修改了选择，确定要放弃并返回吗？",
-                    "确认放弃", MessageBoxButton.YesNo, MessageBoxImage.Question,
-                    yesText: "放弃", noText: "取消", yesIcon: "\uE926");
+                    LocalizationService.Get("Dialogs.DiscardConfirm.Body"),
+                    LocalizationService.Get("Dialogs.DiscardConfirm.Title"), MessageBoxButton.YesNo, MessageBoxImage.Question,
+                    yesText: LocalizationService.Get("Dialogs.Common.Discard"), noText: LocalizationService.Get("Dialogs.Common.Cancel"), yesIcon: "\uE926");
                 if (r != MessageBoxResult.Yes) return;
             }
 

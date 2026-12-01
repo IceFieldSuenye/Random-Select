@@ -29,13 +29,13 @@ namespace RandomDrawer
         {
             if (TrySetClipboardText(MailAddress))
             {
-                ToastNotification.ShowSuccess(Window.GetWindow(this), "已成功复制");
+                ToastNotification.ShowSuccess(Window.GetWindow(this), LocalizationService.Get("Feedback.Copied"));
             }
             else
             {
                 CustomMessageBox.Show(Window.GetWindow(this),
-                    "复制失败，剪贴板可能被其他程序占用，请稍后重试。",
-                    "错误", MessageBoxButton.OK, MessageBoxImage.Hand);
+                    LocalizationService.Get("Feedback.CopyFailed"),
+                    LocalizationService.Get("Feedback.ErrorTitle"), MessageBoxButton.OK, MessageBoxImage.Hand);
             }
         }
 
@@ -52,7 +52,7 @@ namespace RandomDrawer
             catch (Exception ex)
             {
                 CustomMessageBox.Show(Window.GetWindow(this),
-                    "打开链接失败：" + ex.Message, "错误", MessageBoxButton.OK, MessageBoxImage.Hand);
+                    LocalizationService.Format("Feedback.OpenFailedFormat", ex.Message), LocalizationService.Get("Feedback.ErrorTitle"), MessageBoxButton.OK, MessageBoxImage.Hand);
             }
         }
 

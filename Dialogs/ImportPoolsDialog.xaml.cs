@@ -74,16 +74,16 @@ namespace RandomDrawer
 
             if (string.IsNullOrWhiteSpace(dir))
             {
-                error = "请选择或输入导入目录。";
+                error = LocalizationService.Get("ImportPools.NeedTarget");
                 return false;
             }
 
             try { Path.GetFullPath(dir); }
-            catch { error = "目录路径无效。"; return false; }
+            catch { error = LocalizationService.Get("ImportPools.InvalidTarget"); return false; }
 
             if (dir.IndexOfAny(Path.GetInvalidPathChars()) >= 0)
             {
-                error = "目录路径包含非法符号，请修改后再继续。以下符号不能使用：" + PoolTextRules.InvalidFileNameCharsText;
+                error = LocalizationService.Format("ImportPools.InvalidCharsFormat", PoolTextRules.InvalidFileNameCharsText);
                 return false;
             }
 
@@ -96,7 +96,7 @@ namespace RandomDrawer
 
             var dialog = new OpenFolderDialog
             {
-                Title = "选择卡池导入目录",
+                Title = LocalizationService.Get("ImportPools.PickTargetTitle"),
                 Multiselect = false
             };
 
@@ -173,7 +173,7 @@ namespace RandomDrawer
                 {
                     var text = new TextBlock
                     {
-                        Text = "不是正确的卡池压缩包文件",
+                        Text = LocalizationService.Get("ImportPools.NotArchive"),
                         FontSize = 12
                     };
                     text.SetResourceReference(TextBlock.ForegroundProperty, "Ui.TitleText");
@@ -264,8 +264,8 @@ namespace RandomDrawer
 
             var dialog = new OpenFileDialog
             {
-                Title = "选择卡池压缩包",
-                Filter = "卡池压缩包 (*.zip)|*.zip",
+                Title = LocalizationService.Get("ImportPools.PickArchiveTitle"),
+                Filter = LocalizationService.Get("ExportPools.Filter"),
                 Multiselect = true
             };
 
@@ -285,7 +285,7 @@ namespace RandomDrawer
 
                 if (Directory.Exists(path))
                 {
-                    _unrecognized.Add($"{Path.GetFileName(path.TrimEnd(Path.DirectorySeparatorChar))}：暂不支持直接导入文件夹，请先压缩为 .zip");
+                    _unrecognized.Add(LocalizationService.Format("ImportPools.DirUnsupportedFormat", Path.GetFileName(path.TrimEnd(Path.DirectorySeparatorChar))));
                     continue;
                 }
 
@@ -293,7 +293,7 @@ namespace RandomDrawer
 
                 if (!path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
                 {
-                    _unrecognized.Add($"{Path.GetFileName(path)}：不是 .zip 卡池压缩包");
+                    _unrecognized.Add(LocalizationService.Format("ImportPools.NotZipFormat", Path.GetFileName(path)));
                     continue;
                 }
 
@@ -311,7 +311,7 @@ namespace RandomDrawer
                 RuntimeLog.Info($"导入卡池识别：{path}，可导入={items.Count}");
                 if (items.Count == 0)
                 {
-                    _unrecognized.Add($"{Path.GetFileName(path)}：压缩包里没有可导入的内容");
+                    _unrecognized.Add(LocalizationService.Format("ImportPools.EmptyZipFormat", Path.GetFileName(path)));
                     RuntimeLog.Error($"导入卡池为空：{path}");
                     continue;
                 }
@@ -333,8 +333,8 @@ namespace RandomDrawer
             };
 
             string infoText = item.IsValid
-                ? (item.ItemCount >= 0 ? $"{item.ItemCount} 个对象" : "加密卡池")
-                : "无法识别：" + item.Reason;
+                ? (item.ItemCount >= 0 ? LocalizationService.Format("ImportPools.ItemCountFormat", item.ItemCount) : LocalizationService.Get("ImportPools.Encrypted"))
+                : LocalizationService.Get("ImportPools.Unrecognized") + item.Reason;
 
             var info = new TextBlock
             {
@@ -382,8 +382,8 @@ namespace RandomDrawer
             int checkedCount = GetCheckedItems().Count;
 
             TxtListTitle.Text = _rows.Count == 0
-                ? "待导入的卡池："
-                : $"待导入的卡池：已选 {checkedCount} / 共 {_rows.Count} 个";
+                ? LocalizationService.Get("ImportPools.ListTitle")
+                : LocalizationService.Format("ImportPools.ListTitleSelectedFormat", checkedCount, _rows.Count);
 
             if (!_busy)
                 BtnImport.IsEnabled = checkedCount > 0 && !string.IsNullOrWhiteSpace(GetTargetDir());
@@ -400,7 +400,7 @@ namespace RandomDrawer
             Progress.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
             TxtStatus.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
             Progress.Value = 0;
-            TxtStatus.Text = busy ? "准备中…" : "";
+            TxtStatus.Text = busy ? LocalizationService.Get("ExportPools.Preparing") : "";
 
             if (!busy) UpdateUi();
         }
@@ -416,14 +416,14 @@ namespace RandomDrawer
             var items = GetCheckedItems();
             if (items.Count == 0)
             {
-                CustomMessageBox.Show(OwnerWindow, "请先添加并勾选要导入的卡池。", "提示",
+                CustomMessageBox.Show(OwnerWindow, LocalizationService.Get("ImportPools.NothingSelected"), LocalizationService.Get("Dialogs.Common.Title.Info"),
                     MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
             if (!ValidateTargetDir(out string targetError))
             {
-                CustomMessageBox.Show(OwnerWindow, targetError, "导入目录无效",
+                CustomMessageBox.Show(OwnerWindow, targetError, LocalizationService.Get("ImportPools.TargetInvalidTitle"),
                     MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
@@ -435,7 +435,7 @@ namespace RandomDrawer
             var progress = new Progress<(int done, int total, string name)>(p =>
             {
                 Progress.Value = p.total <= 0 ? 0 : p.done * 100.0 / p.total;
-                TxtStatus.Text = $"正在导入（{p.done}/{p.total}）：{p.name}";
+                TxtStatus.Text = LocalizationService.Format("ImportPools.ProgressFormat", p.done, p.total, p.name);
             });
 
             PoolTransfer.ImportResult result = null;
@@ -459,32 +459,32 @@ namespace RandomDrawer
 
             // ---- 全部操作结束后统一汇总 ----
             var message = new StringBuilder();
-            message.AppendLine($"成功导入 {ImportedCount} 个卡池。");
-            message.AppendLine("导入到：" + targetDir);
+            message.AppendLine(LocalizationService.Format("ImportPools.SuccessFormat", ImportedCount));
+            message.AppendLine(LocalizationService.Get("ImportPools.Into") + targetDir);
             RuntimeLog.Info($"导入卡池完成：成功={ImportedCount}，失败={result?.Failed?.Count ?? 0}，目标={targetDir}");
 
             var failed = result?.Failed ?? new List<string>();
             if (failed.Count > 0)
             {
                 message.AppendLine();
-                message.AppendLine("以下卡池导入失败：");
+                message.AppendLine(LocalizationService.Get("ImportPools.FailedList"));
                 foreach (var line in failed.Take(12)) message.AppendLine("· " + line);
-                if (failed.Count > 12) message.AppendLine($"· …… 另有 {failed.Count - 12} 条");
+                if (failed.Count > 12) message.AppendLine(LocalizationService.Format("ExportPools.MoreFormat", failed.Count - 12));
             }
 
             if (_unrecognized.Count > 0)
             {
                 message.AppendLine();
-                message.AppendLine("以下文件无法识别，已跳过：");
+                message.AppendLine(LocalizationService.Get("ImportPools.SkippedList"));
                 foreach (var line in _unrecognized.Take(12)) message.AppendLine("· " + line);
-                if (_unrecognized.Count > 12) message.AppendLine($"· …… 另有 {_unrecognized.Count - 12} 条");
+                if (_unrecognized.Count > 12) message.AppendLine(LocalizationService.Format("ExportPools.MoreFormat", _unrecognized.Count - 12));
             }
 
             bool hasProblem = failed.Count > 0 || _unrecognized.Count > 0;
             CustomMessageBox.Show(
                 OwnerWindow,
                 message.ToString().TrimEnd(),
-                ImportedCount > 0 ? "导入完成" : "导入失败",
+                ImportedCount > 0 ? LocalizationService.Get("ImportPools.DoneTitle") : LocalizationService.Get("ImportPools.FailedTitle"),
                 MessageBoxButton.OK,
                 hasProblem ? MessageBoxImage.Warning : MessageBoxImage.Information);
 

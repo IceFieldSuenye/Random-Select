@@ -328,7 +328,7 @@ namespace RandomDrawer
             string poolName = string.IsNullOrEmpty(poolDir) ? "" : Path.GetFileName(poolDir);
             if (string.IsNullOrEmpty(poolName)) poolName = App.LastSelectedPoolName ?? "";
 
-            TxtIntroPool.Text = string.IsNullOrEmpty(poolName) ? "" : $"当前卡池：{poolName}";
+            TxtIntroPool.Text = string.IsNullOrEmpty(poolName) ? "" : LocalizationService.Format("GachaReport.CurrentPoolFormat", poolName);
 
             if (ReportCache.HasCache(poolDir))
             {
@@ -455,7 +455,7 @@ namespace RandomDrawer
                 catch (Exception ex)
                 {
                     RuntimeLog.Error(ex, $"整理抽取报告失败：卡池={poolName}");
-                    result = new GachaReportData { SubTitle = "整理数据失败：" + ex.Message };
+                    result = new GachaReportData { SubTitle = LocalizationService.Get("GachaReport.PrepareFailed") + ex.Message };
                 }
 
                 try
@@ -561,8 +561,8 @@ namespace RandomDrawer
             _rowTops.Clear();
             _rowTopsWidth = -1;
             _lastStripeOffset = double.NaN;
-            TxtTitle.Text = string.IsNullOrEmpty(data.Title) ? "数据不足" : data.Title;
-            TxtPoolLine.Text = string.IsNullOrEmpty(data.PoolName) ? "" : $"卡池：{data.PoolName}";
+            TxtTitle.Text = string.IsNullOrEmpty(data.Title) ? LocalizationService.Get("GachaReport.Insufficient") : data.Title;
+            TxtPoolLine.Text = string.IsNullOrEmpty(data.PoolName) ? "" : LocalizationService.Format("GachaReport.PoolFormat", data.PoolName);
 
             string summary = string.IsNullOrWhiteSpace(data.Summary) ? data.SubTitle : data.Summary;
             TxtSummary.Text = summary ?? "";
@@ -581,7 +581,7 @@ namespace RandomDrawer
             // ★ 无抽取记录 / 数据不足时：不显示分享按钮，也不显示「仅供娱乐」说明
             bool hasUsableReport = data.HasData
                 && data.Entries != null && data.Entries.Count > 0
-                && !string.Equals((data.Title ?? "").Trim(), "数据不足", StringComparison.Ordinal);
+                && !string.Equals((data.Title ?? "").Trim(), LocalizationService.Get("GachaReport.Insufficient"), StringComparison.Ordinal);
 
             if (BtnShare != null)
                 BtnShare.Visibility = hasUsableReport ? Visibility.Visible : Visibility.Collapsed;
@@ -851,7 +851,7 @@ namespace RandomDrawer
 
             var count = new TextBlock
             {
-                Text = $"{entry.Pulls} 次",
+                Text = LocalizationService.Format("GachaReport.EntryPullsFormat", entry.Pulls),
                 FontSize = 14,
                 VerticalAlignment = VerticalAlignment.Center,
                 HorizontalAlignment = HorizontalAlignment.Right,
@@ -875,7 +875,7 @@ namespace RandomDrawer
 
             var name = new TextBlock
             {
-                Text = "抽取对象",
+                Text = LocalizationService.Get("GachaReport.TableHeader.Target"),
                 FontSize = 12,
                 Foreground = ThemeManager.GetBrush("Fg_888888")
             };
@@ -886,7 +886,7 @@ namespace RandomDrawer
 
             var count = new TextBlock
             {
-                Text = "次数",
+                Text = LocalizationService.Get("GachaReport.TableHeader.Count"),
                 FontSize = 12,
                 HorizontalAlignment = HorizontalAlignment.Right,
                 Foreground = ThemeManager.GetBrush("Fg_888888")
@@ -1060,7 +1060,7 @@ namespace RandomDrawer
 
             var pullText = new TextBlock
             {
-                Text = entry.Name == "？？？" ? $"已垫{entry.Pulls}抽" : $"{entry.Pulls}抽",
+                Text = entry.Name == "？？？" ? LocalizationService.Format("GachaReport.PityFormat", entry.Pulls) : LocalizationService.Format("GachaReport.PullsFormat", entry.Pulls),
                 FontSize = 14,
                 FontWeight = FontWeights.SemiBold,
                 Margin = new Thickness(12, 0, 0, 0),
@@ -1096,7 +1096,7 @@ namespace RandomDrawer
 
                 badge.Child = new TextBlock
                 {
-                    Text = "歪",
+                    Text = LocalizationService.Get("GachaReport.BadgeOffRate"),
                     FontSize = 15,
                     FontWeight = FontWeights.Bold,
                     Foreground = FrozenBrush(Color.FromRgb(0xD3, 0x2F, 0x2F)),
@@ -1156,7 +1156,7 @@ namespace RandomDrawer
                     ReportShareCache.TryGetMulti(poolDir, out long multiTicks, out List<string> cachedPages) &&
                     multiTicks == historyTicks)
                 {
-                    var cachedImages = await LoadCachedImagesAsync(cachedPages, "正在加载分享图片…");
+                    var cachedImages = await LoadCachedImagesAsync(cachedPages, LocalizationService.Get("GachaReport.LoadingShareImage"));
                     if (cachedImages.Count == cachedPages.Count && cachedImages.TrueForAll(i => i != null))
                     {
                         pageImages.AddRange(cachedImages);
@@ -1181,7 +1181,7 @@ namespace RandomDrawer
 
                         var choice = CustomMessageBox.ShowCustom(Window.GetWindow(this),
                             LongReportPrompt,
-                            "图片过大", "拆分生成", "\uF571", "生成PDF", "\uEA90", MessageBoxImage.Warning, "取消");
+                            LocalizationService.Get("GachaReport.ImageTooLarge"), LocalizationService.Get("GachaReport.SplitGenerate"), "\uF571", LocalizationService.Get("GachaReport.GeneratePdf"), "\uEA90", MessageBoxImage.Warning, LocalizationService.Get("GachaReport.Cancel"));
                         if (choice == MessageBoxResult.Cancel) return;   // ✕ 关闭 = 取消，不生成
 
                         if (choice == MessageBoxResult.No)
@@ -1274,8 +1274,8 @@ namespace RandomDrawer
 
                 try
                 {
-                    CustomMessageBox.Show(Window.GetWindow(this), "生成分享图片失败：" + ex.Message,
-                        "分享失败", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    CustomMessageBox.Show(Window.GetWindow(this), string.Format(LocalizationService.Get("GachaReport.ShareFailedFormat"), ex.Message),
+                        LocalizationService.Get("GachaReport.ShareFailedTitle"), MessageBoxButton.OK, MessageBoxImage.Warning);
                 }
                 catch { }
             }
@@ -1312,8 +1312,8 @@ namespace RandomDrawer
             try
             {
                 var r = CustomMessageBox.ShowCustom(Window.GetWindow(this),
-                    "报告内容过长，无法在保持原有清晰度的前提下生成一张长图。\n是否拆分为多张图片生成？",
-                    "单张长图过大", "拆分生成", "\uF571", "取消", "\uE711", MessageBoxImage.Warning);
+                    LocalizationService.Get("GachaReport.LongReportPrompt"),
+                    LocalizationService.Get("GachaReport.LongReportTitle"), LocalizationService.Get("GachaReport.SplitGenerate"), "\uF571", LocalizationService.Get("GachaReport.Cancel"), "\uE711", MessageBoxImage.Warning);
                 return r == MessageBoxResult.Yes;
             }
             catch { return false; }
@@ -1370,7 +1370,7 @@ namespace RandomDrawer
             string pdfPath = null)
         {
             shared = false;
-            copiedMessage = "图片文件已复制到剪贴板";
+            copiedMessage = LocalizationService.Get("GachaReport.CopiedToClipboard");
 
             try
             {
@@ -1432,8 +1432,9 @@ namespace RandomDrawer
         }
 
         /// <summary>显示 / 收起「正在生成长图」遮罩（不再挂起页面动画）。</summary>
-        private async System.Threading.Tasks.Task ShowShareProgressAsync(bool show, string title = "正在生成长图…")
+        private async System.Threading.Tasks.Task ShowShareProgressAsync(bool show, string title = null)
         {
+                title ??= LocalizationService.Get("GachaReport.GeneratingLongImage");
             try
             {
                 var host = Window.GetWindow(this) as MainWindow;
@@ -1491,8 +1492,8 @@ namespace RandomDrawer
         // 分页图顶部留给「随机抽取器 … 第X张，共N张」标注的高度（DIP）
         private const double SharePageHeaderPad = 44;
         // 「报告过长」询问弹窗的正文：只有最新版本用这一句，测试直接比对这条常量。
-        private const string LongReportPrompt =
-            "该抽取报告过长，无法生成完整长图。\n是否转换为生成PDF或拆分为多张图片生成？";
+        private static readonly string LongReportPrompt =
+            LocalizationService.Get("GachaReport.LongReportPrompt");
         // 拆图时每张的高度（像素）
         private const int SharePagePixelHeight = 8000;
         // 分页图片的目标像素宽度（越宽越清晰，内存与耗时也越大）
@@ -1713,15 +1714,15 @@ namespace RandomDrawer
         private string BuildPageHeader(int index, int total, bool pdfMode = false)
         {
             string version = GetAppVersionText();
-            string pool = string.IsNullOrWhiteSpace(_reportPoolName) ? "未知卡池" : _reportPoolName.Trim();
+            string pool = string.IsNullOrWhiteSpace(_reportPoolName) ? LocalizationService.Get("GachaReport.UnknownPool") : _reportPoolName.Trim();
             // ★ 页眉左上角显示用户自定义的窗口标题（{…} 关键词在这里不展开、直接去掉）；
             //   没设置标题时仍然是「随机抽取器 版本号」。
             string app = WindowTitleFormatter.GetShareHeaderAppText(version);
             string time = _shareTimestamp.ToString("yyyy/M/d H:mm:ss");
 
             // ★ 图片用「第X张/共N张」，PDF 用「第X页/共N页」（单位按类型区分，中间统一用斜杠）
-            string pageText = pdfMode ? $"第{index}页/共{total}页" : $"第{index}张/共{total}张";
-            return $"{app}   卡池：{pool}   {pageText}   {time}";
+            string pageText = pdfMode ? LocalizationService.Format("GachaReport.PdfPageFormat", index, total) : LocalizationService.Format("GachaReport.ImagePageFormat", index, total);
+            return LocalizationService.Format("GachaReport.PageFooterFormat", app, pool, pageText, time);
         }
 
         /// <summary>本次生成长图的时间（同一批分页共用一个时间戳）。</summary>
@@ -2033,9 +2034,9 @@ namespace RandomDrawer
             }
             catch { }
 
-            string poolName = string.IsNullOrEmpty(_reportPoolName) ? "抽取报告" : _reportPoolName;
+            string poolName = string.IsNullOrEmpty(_reportPoolName) ? LocalizationService.Get("GachaReport.ReportName") : _reportPoolName;
             foreach (char c in Path.GetInvalidFileNameChars()) poolName = poolName.Replace(c, '_');
-            string fileName = $"抽取报告_{poolName}{nameSuffix}_{DateTime.Now:yyyyMMdd_HHmmss}{extension}";
+            string fileName = LocalizationService.Format("GachaReport.FileNameFormat", poolName, nameSuffix, DateTime.Now.ToString("yyyyMMdd_HHmmss"), extension);
 
             foreach (var dir in candidates)
             {
@@ -2089,7 +2090,7 @@ namespace RandomDrawer
             var pageCachePaths = new List<string>();
             string path = "";
 
-            await ShowShareProgressAsync(true, "正在生成PDF...");
+            await ShowShareProgressAsync(true, LocalizationService.Get("GachaReport.GeneratingPdf"));
             try
             {
                 pages = await RenderReportPagesAsync(SharePagePixelHeight, percent => UpdateShareProgress(percent), pdfMode: true);
@@ -2115,15 +2116,15 @@ namespace RandomDrawer
 
             if (pages == null || pages.Count == 0)
             {
-                CustomMessageBox.Show(Window.GetWindow(this), "生成 PDF 失败：没有可写入的内容。",
-                    "生成失败", MessageBoxButton.OK, MessageBoxImage.Warning);
+                CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Get("GachaReport.PdfEmpty"),
+                    LocalizationService.Get("GachaReport.GenerateFailedTitle"), MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
             if (string.IsNullOrEmpty(path))
             {
-                CustomMessageBox.Show(Window.GetWindow(this), "生成 PDF 失败：保存目录不可写。",
-                    "生成失败", MessageBoxButton.OK, MessageBoxImage.Warning);
+                CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Get("GachaReport.PdfNotWritable"),
+                    LocalizationService.Get("GachaReport.GenerateFailedTitle"), MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
@@ -2149,7 +2150,7 @@ namespace RandomDrawer
                 if (cachedTicks != historyTicks) return false;
                 if (!ReportShareCache.IsValidPdf(cachedPdf)) return false;
 
-                var images = await LoadCachedImagesAsync(cachedPages, "正在加载PDF预览…");
+                var images = await LoadCachedImagesAsync(cachedPages, LocalizationService.Get("GachaReport.LoadingPdfPreview"));
                 if (images.Count != cachedPages.Count) return false;
                 foreach (var img in images) if (img == null) return false;
 

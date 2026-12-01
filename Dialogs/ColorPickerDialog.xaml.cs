@@ -39,7 +39,7 @@ namespace RandomDrawer
         {
             InitializeComponent();
 
-            Title = string.IsNullOrWhiteSpace(title) ? "编辑颜色" : title;
+            Title = string.IsNullOrWhiteSpace(title) ? LocalizationService.Get("ColorPicker.Title") : title;
             BtnClear.Visibility = allowClear ? Visibility.Visible : Visibility.Collapsed;
 
             BuildPresets();
@@ -129,18 +129,18 @@ namespace RandomDrawer
 
                 if (_hsvMode)
                 {
-                    TxtRLabel.Text = "色相";
-                    TxtGLabel.Text = "饱和度";
-                    TxtBLabel.Text = "明度";
+                    TxtRLabel.Text = LocalizationService.Get("ColorPicker.Hue");
+                    TxtGLabel.Text = LocalizationService.Get("ColorPicker.Saturation");
+                    TxtBLabel.Text = LocalizationService.Get("ColorPicker.Value");
                     TxtR.Text = Math.Round(_hue).ToString(CultureInfo.InvariantCulture);
                     TxtG.Text = Math.Round(_sat * 100).ToString(CultureInfo.InvariantCulture);
                     TxtB.Text = Math.Round(_val * 100).ToString(CultureInfo.InvariantCulture);
                 }
                 else
                 {
-                    TxtRLabel.Text = "红色";
-                    TxtGLabel.Text = "绿色";
-                    TxtBLabel.Text = "蓝色";
+                    TxtRLabel.Text = LocalizationService.Get("ColorPicker.Red");
+                    TxtGLabel.Text = LocalizationService.Get("ColorPicker.Green");
+                    TxtBLabel.Text = LocalizationService.Get("ColorPicker.Blue");
                     TxtR.Text = color.R.ToString(CultureInfo.InvariantCulture);
                     TxtG.Text = color.G.ToString(CultureInfo.InvariantCulture);
                     TxtB.Text = color.B.ToString(CultureInfo.InvariantCulture);

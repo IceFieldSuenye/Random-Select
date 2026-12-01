@@ -11,13 +11,13 @@ namespace RandomDrawer
     public static class LolChallenge
     {
         /// <summary>挑战激活时替换默认窗口标题。</summary>
-        public const string Title = "随机乱抽器";
+        public static string Title => LocalizationService.Get("Main.Lol.Title");
 
         /// <summary>4 月 1 日启动时的顶部气泡文案。</summary>
-        public const string NoticeText = "特殊挑战已开启。";
+        public static string NoticeText => LocalizationService.Get("Main.Lol.NoticeText");
 
         /// <summary>点「投降」后的提示文案。</summary>
-        public const string SurrenderText = "挑战失败。";
+        public static string SurrenderText => LocalizationService.Get("Main.Lol.SurrenderText");
 
         /// <summary>启动参数：主动触发本次挑战。</summary>
         public const string StartArgument = "--fool";

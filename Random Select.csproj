@@ -9,7 +9,7 @@
     <UseWPF>true</UseWPF>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <ApplicationManifest>Assets\app.manifest</ApplicationManifest>
-    <Version>3.78.0</Version>
+    <Version>3.79.0</Version>
     <Authors>冰原雪奈</Authors>
     <Company>冰原雪奈</Company>
     <Product>Random Select</Product>
@@ -34,6 +34,15 @@
   <!-- 更新日志是「关于 → 更新日志」的唯一数据源（Assets\更新日志.md 参与编译；Agent\更新日志.md 只是备份副本） -->
   <ItemGroup>
     <EmbeddedResource Include="Assets\更新日志.md" />
+  </ItemGroup>
+
+  <!-- 3.79.0：内置语言文件同时嵌入程序集——exe 旁的 Resource 目录被删/未复制时仍能加载中文基准与英文 -->
+  <ItemGroup>
+    <EmbeddedResource Include="Resource\zh-CN.lang" />
+    <EmbeddedResource Include="Resource\en-US.lang" />
+    <None Update="Resource\*.lang">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
   </ItemGroup>
 
 </Project>
