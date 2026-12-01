@@ -13,9 +13,7 @@ Pre-Delete/
 Properties/PublishProfiles/
 CHANGELOG.txt
 
-Release/*
-!Release/Random-Select-3.78.0.exe
-
+Release/
 Release-DSH/
 
 backup/

@@ -43,7 +43,6 @@
 
 启动参数（可选）：
 
-- `--fool`：以愚人节彩蛋模式启动（4 月 1 日正常启动也会触发）。
 - `--mute`：静音启动，关闭背景音乐与音效，仅对本次运行生效。
 
 设置与日志保存在 `%APPDATA%\Random Select`（`settings.ini` 为设置，`logs` 为运行日志）。
@@ -131,8 +130,6 @@ dotnet publish "Random Select.csproj" -c Release -r win-x64 --self-contained fal
 
 软件图标、默认封面、界面截图等美术素材版权归原作者所有，不在 MIT 许可范围内。
 
-## 反馈
+## 反馈与建议
 
-- 邮箱：ssssssss888777@163.com
-- B站：<https://space.bilibili.com/353824557>
-- 也可以在 [Issues](https://github.com/IceFieldSuenye/Random-Select/issues) 中反馈。
+- 在 [Issues](https://github.com/IceFieldSuenye/Random-Select/issues) 中反馈。
