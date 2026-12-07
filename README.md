@@ -11,12 +11,12 @@
 
 ## 下载
 
-最新版本：**3.80.0**
+最新版本：**3.80.1**
 
-- [下载 Random-Select-3.80.0.exe](https://github.com/IceFieldSuenye/Random-Select/releases/latest)
+- [下载 Random-Select-3.80.1.exe](https://github.com/IceFieldSuenye/Random-Select/releases/latest)
 - [全部版本与历史源码](https://github.com/IceFieldSuenye/Random-Select/releases)
 
-> 发布包只提供 3.80.0 一个 exe；更早的版本以源码形式提供，不再提供 exe。
+> 发布包只提供 3.80.1 一个 exe；更早的版本以源码形式提供，不再提供 exe。
 
 ## 功能
 
@@ -37,7 +37,7 @@
 
 ## 使用
 
-1. 下载 `Random-Select-3.80.0.exe` 并双击运行；如果提示缺少运行时，先安装 .NET 10 Desktop Runtime。
+1. 下载 `Random-Select-3.80.1.exe` 并双击运行；如果提示缺少运行时，先安装 .NET 10 Desktop Runtime。
 2. 首次启动时按欢迎页提示选择卡池文件夹与资源文件夹。
 3. 在「选项 → 帮助」中查看卡池结构、抽取规则和各项设置的详细说明。
 
@@ -116,7 +116,8 @@ dotnet publish "Random Select.csproj" -c Release -r win-x64 --self-contained fal
 
 ## 历史版本说明
 
-- **3.80.0** 是当前最新版本：在主界面卡池列表、封面编辑、抽取报告、多语言、选项页与底部工具条等方面集中修复与优化。
+- **3.80.1** 是当前最新版本：修复抽取报告「歪」标记长文本显示、结果页底部留白、窗口标题空态提示与语言提示弹窗遮挡的问题。
+- **3.80.0**：在主界面卡池列表、封面编辑、抽取报告、多语言、选项页与底部工具条等方面集中修复与优化。
 - **3.79.0** 新增多语言支持并重构了帮助页。
 - **3.9.3 之前的版本源码在早期整理时被误删，无法恢复。** 那些版本已经具备基础的随机抽取功能；由于源码缺失，不再提供对应版本。
 - 每个历史版本在 Releases 中以源码压缩包形式提供，不再提供 exe。

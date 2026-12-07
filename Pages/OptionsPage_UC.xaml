@@ -324,14 +324,26 @@
                             <TextBlock Text="{DynamicResource Options.Appearance.WindowTitle}" Style="{StaticResource OptionsRowLabelStyle}"/>
                             <StackPanel Grid.Column="1" Orientation="Horizontal"
                                         VerticalAlignment="Center" HorizontalAlignment="Right">
-                                <TextBox Name="TxtWindowTitle"
-                                         AutomationProperties.Name="{DynamicResource Options.Appearance.WindowTitle}"
-                                         Width="320" Height="30" MaxLength="120" FontSize="13"
-                                         VerticalContentAlignment="Center" Padding="8,0"
-                                         TextChanged="TxtWindowTitle_TextChanged"
-                                         MouseEnter="TxtWindowTitle_MouseEnter"
-                                         MouseMove="TxtWindowTitle_MouseMove"
-                                         MouseLeave="TxtWindowTitle_MouseLeave"/>
+                                <Grid Width="320" Height="30">
+                                    <TextBox Name="TxtWindowTitle"
+                                             AutomationProperties.Name="{DynamicResource Options.Appearance.WindowTitle}"
+                                             Width="320" Height="30" MaxLength="120" FontSize="13"
+                                             VerticalContentAlignment="Center" Padding="8,0"
+                                             TextChanged="TxtWindowTitle_TextChanged"
+                                             GotFocus="TxtWindowTitle_GotFocus"
+                                             LostFocus="TxtWindowTitle_LostFocus"
+                                             MouseEnter="TxtWindowTitle_MouseEnter"
+                                             MouseMove="TxtWindowTitle_MouseMove"
+                                             MouseLeave="TxtWindowTitle_MouseLeave"/>
+                                    <!-- 3.80.1-Snapshot-2：空值时的灰色默认标题提示；点击进入输入状态（获得焦点）即隐藏 -->
+                                    <TextBlock Name="TxtWindowTitlePlaceholder"
+                                               Text="{DynamicResource WindowTitle.Default}"
+                                               FontSize="13"
+                                               Foreground="{DynamicResource Fg_999999}"
+                                               VerticalAlignment="Center"
+                                               Margin="10,0,0,0"
+                                               IsHitTestVisible="False"/>
+                                </Grid>
                                 <!-- 输入了会导致错误的字符时显示（正常时隐藏，不占位） -->
                                 <TextBlock Name="TxtWindowTitleInvalid" Text="" FontSize="12"
                                            VerticalAlignment="Center" Margin="8,0,0,0"

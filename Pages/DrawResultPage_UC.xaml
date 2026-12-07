@@ -65,17 +65,24 @@
 
     <!-- ★ 修复：给根节点加上 x:Name，以便在后台代码中动态设置背景 -->
     <Grid x:Name="ResultRoot" Background="{DynamicResource Bg_F0F0F0}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
         <TextBlock x:Name="TxtCountHint"
+                   Grid.Row="0"
                    HorizontalAlignment="Left" VerticalAlignment="Top"
                    Margin="24,20,0,0"
                    FontSize="20"
                    FontWeight="SemiBold"
                    Foreground="{DynamicResource Fg_333333}"/>
 
-        <ScrollViewer x:Name="ResultScrollViewer" PanningMode="VerticalOnly"
+        <ScrollViewer x:Name="ResultScrollViewer" Grid.Row="1" PanningMode="VerticalOnly"
                       VerticalScrollBarVisibility="Auto"
                       HorizontalScrollBarVisibility="Disabled"
-                      Margin="20,70,20,140">
+                      Margin="20,20,20,8">
             <Grid x:Name="CardsHost"
                   HorizontalAlignment="Stretch"
                   VerticalAlignment="Stretch">
@@ -85,8 +92,8 @@
             </Grid>
         </ScrollViewer>
 
-        <!-- 贴边滚动条：占满整个右边界高度，无上下箭头 -->
-        <ScrollBar x:Name="PageScrollBar" Panel.ZIndex="30" Orientation="Vertical"
+        <!-- 贴边滚动条：只覆盖内容行（底部按钮行不放表格，也不放滚动条），无上下箭头 -->
+        <ScrollBar x:Name="PageScrollBar" Grid.Row="1" Panel.ZIndex="30" Orientation="Vertical"
                    HorizontalAlignment="Right" VerticalAlignment="Stretch"
                    Margin="0" Visibility="Collapsed">
             <!-- 常态显示导轨：半透明灰的槽，浅色 / 深色 / 自定义纯色或图片背景上都看得见 -->
@@ -96,6 +103,9 @@
         </ScrollBar>
 
 
+        <!-- 3.80.1-Snapshot-2：底栏单独成行（56 高）——表格只到这一行上方；
+             有页码时页码与按钮同行，不再为页码长期预留 140 的底部空白。 -->
+        <Grid x:Name="BottomBar" Grid.Row="2" Height="56">
         <!-- 3.77.0-snapshot-17：大量结果按页渲染，底部居中翻页（样式取自历史记录页） -->
         <StackPanel x:Name="PagerPanel" Orientation="Horizontal"
                     Panel.ZIndex="40"
@@ -173,9 +183,10 @@
                 </Grid>
             </Button>
         </StackPanel>
+        </Grid>
 
         <!-- ★ 结果渲染遮罩：大量结果分批生成时保持加载动画 -->
-        <Grid x:Name="RenderLoadingPanel" Panel.ZIndex="80"
+        <Grid x:Name="RenderLoadingPanel" Grid.RowSpan="3" Panel.ZIndex="80"
               Background="{DynamicResource Bg_F0F0F0}"
               Visibility="Collapsed">
             <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">

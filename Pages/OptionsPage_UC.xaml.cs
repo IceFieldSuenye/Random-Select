@@ -718,6 +718,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		}
 		catch { }
 		_loadingWindowTitle = false;
+		UpdateWindowTitlePlaceholder();
 	}
 
 	/// <summary>输入合法：恢复默认边框、隐藏提示；不合法：红框 + 列出不可用符号。</summary>
@@ -760,6 +761,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 
 	private void TxtWindowTitle_TextChanged(object sender, TextChangedEventArgs e)
 	{
+		UpdateWindowTitlePlaceholder();
 		if (_loadingWindowTitle || TxtWindowTitle == null) return;
 
 		// ★ 只拦「会导致错误」的字符：回车 / 换行 / 制表符这类控制字符会把 settings.ini 的一行拆成两行
@@ -775,6 +777,30 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		catch { }
 
 		ScheduleWindowTitleSave();
+	}
+
+	/// <summary>点击进入输入状态：提示立即隐藏（不依赖 IsKeyboardFocusWithin 的更新时机）。</summary>
+	private void TxtWindowTitle_GotFocus(object sender, RoutedEventArgs e)
+	{
+		if (TxtWindowTitlePlaceholder != null)
+			TxtWindowTitlePlaceholder.Visibility = Visibility.Collapsed;
+	}
+
+	private void TxtWindowTitle_LostFocus(object sender, RoutedEventArgs e)
+	{
+		// 失焦时键盘焦点已经离开；直接按文本决定，不再看 IsKeyboardFocusWithin
+		if (TxtWindowTitlePlaceholder == null || TxtWindowTitle == null) return;
+		TxtWindowTitlePlaceholder.Visibility = string.IsNullOrEmpty(TxtWindowTitle.Text)
+			? Visibility.Visible
+			: Visibility.Collapsed;
+	}
+
+	/// <summary>空值且没有键盘焦点时显示灰色默认标题；有输入或正在输入时隐藏。</summary>
+	private void UpdateWindowTitlePlaceholder()
+	{
+		if (TxtWindowTitlePlaceholder == null || TxtWindowTitle == null) return;
+		bool show = string.IsNullOrEmpty(TxtWindowTitle.Text) && !TxtWindowTitle.IsKeyboardFocusWithin;
+		TxtWindowTitlePlaceholder.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
 	}
 
 	// ================================================================

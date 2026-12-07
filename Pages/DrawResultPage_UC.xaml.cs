@@ -805,7 +805,8 @@ namespace RandomDrawer
             if (_displayMode == DrawResultDisplayMode.List)
             {
                 // 列表模式：垂直滚动条由页面右侧单独提供，滚动区贴到窗口边缘
-                ResultScrollViewer.Margin = new Thickness(20, 70, 20, 140);
+                // 3.80.1-Snapshot-2：底部不再预留 140；表格只到固定底栏（56）上方
+                ResultScrollViewer.Margin = new Thickness(20, 20, 20, 8);
                 CardsHost.Margin = new Thickness(0);
                 ResultScrollViewer.VerticalScrollBarVisibility = ScrollBarVisibility.Disabled;
                 ResultScrollViewer.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
@@ -821,7 +822,8 @@ namespace RandomDrawer
             {
                 // ★ 网格模式：内置滚动条不显示，改用页面右侧整高的 PageScrollBar
                 //   （贴住窗口右边、占满高度、跟随主题，不会因为自定义背景而显出一条浅色槽）
-                ResultScrollViewer.Margin = new Thickness(20, 70, 20, 140);
+                // 3.80.1-Snapshot-2：底部不再预留 140；表格只到固定底栏（56）上方
+                ResultScrollViewer.Margin = new Thickness(20, 20, 20, 8);
                 CardsHost.Margin = new Thickness(0);
                 ResultScrollViewer.VerticalScrollBarVisibility = ScrollBarVisibility.Hidden;
                 ResultScrollViewer.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;

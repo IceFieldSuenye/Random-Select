@@ -1370,11 +1370,36 @@ namespace RandomDrawer
         }
         private FrameworkElement BuildEntryRow(GachaReportData data, GachaReportEntry entry, bool showBadge)
         {
+            // ---- 「歪」标记先按语言文本算出实际宽度，第 4 列跟着它走 ----
+            // 3.80.1-Snapshot-1：此前第 4 列写死 44，胶囊（>44）只能溢出、被视口裁掉，
+            // 第 3 列的进度条也不会让位。这里改成「标记多宽、列就多宽」，1* 进度条自动缩短。
+            bool showOffRate = showBadge && !entry.IsUp;
+            string badgeText = showOffRate ? LocalizationService.Get("GachaReport.BadgeOffRate") : "";
+            FontFamily badgeFont = null;
+            bool capsuleBadge = false;
+            double badgeWidth = 0;
+
+            if (showOffRate)
+            {
+                // 3.79.1-Snapshot-3：语言文件可用 \uXXXX 引用 Windows 图标（如 \uE711 取消图标），
+                // 命中私有区字符时改用 Segoe MDL2 Assets，避免普通字体渲染出很小的字形。
+                bool iconBadge = ContainsIconGlyph(badgeText);
+                badgeFont = iconBadge ? new FontFamily("Segoe MDL2 Assets") : new FontFamily("Segoe UI");
+                double pixelsPerDip = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+                var badgeTypeface = new Typeface(badgeFont, FontStyles.Normal, FontWeights.Bold, FontStretches.Normal);
+                var badgeFormatted = new FormattedText(badgeText, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, badgeTypeface, 15.0, Brushes.Black, pixelsPerDip);
+                double badgeTextWidth = badgeFormatted.WidthIncludingTrailingWhitespace;
+                // 圆章内可用宽度约 26（34 - 2×边框 - 左右留白）；超过则用胶囊形并放平
+                capsuleBadge = badgeTextWidth > 26.0;
+                badgeWidth = capsuleBadge ? Math.Min(160.0, badgeTextWidth + 16.0) : 34.0;
+            }
+
             var row = new Grid { Margin = new Thickness(0, 6, 0, 6), MinHeight = 48 };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(44) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(118) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(44) });
+            // 有「歪」标记时按实际宽度 + 右距（6）分配，最短保持 44；无标记时仍占 44，行与行保持对齐
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(showOffRate ? Math.Max(44.0, badgeWidth + 6.0) : 44.0) });
 
             // ---- 头像（独立列） ----
             if (entry.HasAvatar)
@@ -1486,23 +1511,11 @@ namespace RandomDrawer
             row.Children.Add(barHost);
 
             // ---- 歪标记：短文本为圆章（倾斜 15°）；导入语言文本过长时改为胶囊、水平放平 ----
-            if (showBadge && !entry.IsUp)
+            if (showOffRate)
             {
-                string badgeText = LocalizationService.Get("GachaReport.BadgeOffRate");
-                // 3.79.1-Snapshot-3：语言文件可用 \uXXXX 引用 Windows 图标（如 \uE711 取消图标），
-                // 命中私有区字符时改用 Segoe MDL2 Assets，避免普通字体渲染出很小的字形。
-                bool iconBadge = ContainsIconGlyph(badgeText);
-                FontFamily badgeFont = iconBadge ? new FontFamily("Segoe MDL2 Assets") : new FontFamily("Segoe UI");
-                double pixelsPerDip = VisualTreeHelper.GetDpi(this).PixelsPerDip;
-                var badgeTypeface = new Typeface(badgeFont, FontStyles.Normal, FontWeights.Bold, FontStretches.Normal);
-                var badgeFormatted = new FormattedText(badgeText, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, badgeTypeface, 15.0, Brushes.Black, pixelsPerDip);
-                double badgeTextWidth = badgeFormatted.WidthIncludingTrailingWhitespace;
-                // 圆章内可用宽度约 26（34 - 2×边框 - 左右留白）；超过则用胶囊形并放平
-                bool capsuleBadge = badgeTextWidth > 26.0;
-
                 var badge = new Border
                 {
-                    Width = capsuleBadge ? Math.Min(160.0, badgeTextWidth + 16.0) : 34.0,
+                    Width = badgeWidth,
                     Height = 34,
                     CornerRadius = new CornerRadius(17),
                     BorderThickness = new Thickness(2),

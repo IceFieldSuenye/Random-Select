@@ -76,6 +76,9 @@ namespace RandomDrawer
                 return;
             }
 
+            // 3.80.1-Snapshot-1：ComboBox 的下拉是独立顶层 Popup，不先收起会一直压在浮层上面
+            // （例如在「替代语言」下拉里选中不完整语言后，弹「警語不全」时下拉还盖在弹窗上）。
+            CloseOpenDropDowns(host);
             BuildLayer(entry, title, preferredWidth, titleIcon);
 
             var frame = new DispatcherFrame();
@@ -85,6 +88,31 @@ namespace RandomDrawer
             AttachKeys(host);
 
             Dispatcher.PushFrame(frame);
+        }
+
+        /// <summary>
+        /// 打开浮层前收起宿主窗口里已经展开的 ComboBox 下拉。
+        /// 下拉内容挂在独立的顶层 Popup 窗口上，主窗口内加的浮层永远盖不住它；
+        /// 关闭 IsDropDownOpen 后 Popup 才会收起，浮层才能完整遮住界面。
+        /// </summary>
+        private static void CloseOpenDropDowns(Window host)
+        {
+            if (host == null) return;
+            try
+            {
+                var pending = new Stack<DependencyObject>();
+                pending.Push(host.Content as DependencyObject ?? host);
+                while (pending.Count > 0)
+                {
+                    var node = pending.Pop();
+                    if (node is ComboBox combo && combo.IsDropDownOpen)
+                        combo.IsDropDownOpen = false;
+                    int count = VisualTreeHelper.GetChildrenCount(node);
+                    for (int i = 0; i < count; i++)
+                        pending.Push(VisualTreeHelper.GetChild(node, i));
+                }
+            }
+            catch { }
         }
 
         private static void BuildLayer(Entry entry, string title, double preferredWidth, string titleIcon)
