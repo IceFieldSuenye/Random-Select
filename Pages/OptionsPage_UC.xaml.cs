@@ -114,6 +114,10 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 
 	private ScrollViewer _edgeTarget;
 
+	// 3.79.1-Snapshot-3：切换页签时边缘滚动条还可能停在旧页面位置，直接写 Value 会把新页面滚到中间。
+	// 同步 Maximum/Value 期间置位，ValueChanged 里忽略，避免跨页滚动。
+	private bool _syncingEdgeScrollBar;
+
 	public bool IsAboutVisible => PanelAbout != null && PanelAbout.Visibility == Visibility.Visible;
 
 	public OptionsPage_UC()
@@ -211,6 +215,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 			return;
 		}
 		_initialized = true;
+		UpdateHelpAiNoticeVisibility();
 		StartPoolWatcher();
 		StartLanguageWatcher();
 		UpdateDirectoryRowWidths();
@@ -233,7 +238,8 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		{
 			try
 			{
-				double y = (double)_currentNavIndex * 50.0;
+				double y = GetNavOffset(_currentNavIndex);
+				UpdateNavHighlightHeight(_currentNavIndex);
 				NavFillTransform.BeginAnimation(TranslateTransform.YProperty, null);
 				NavIndicatorTransform.BeginAnimation(TranslateTransform.YProperty, null);
 				NavFillTransform.Y = y;
@@ -315,6 +321,49 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 			}
 			catch
 			{
+			}
+		}
+
+		private RadioButton? GetNavButton(int index)
+		{
+			if (NavStack == null || index < 0 || index >= NavStack.Children.Count)
+			{
+				return null;
+			}
+			return NavStack.Children[index] as RadioButton;
+		}
+
+		private double GetNavItemHeight(int index)
+		{
+			RadioButton? button = GetNavButton(index);
+			double height = button != null ? button.ActualHeight : 0.0;
+			if (double.IsNaN(height) || height <= 0.0)
+			{
+				height = button != null ? button.MinHeight : 0.0;
+			}
+			return Math.Max(50.0, height);
+		}
+
+		private double GetNavOffset(int index)
+		{
+			double y = 0.0;
+			for (int i = 0; i < index; i++)
+			{
+				y += GetNavItemHeight(i);
+			}
+			return y;
+		}
+
+		private void UpdateNavHighlightHeight(int index)
+		{
+			double height = GetNavItemHeight(index);
+			if (NavFill != null)
+			{
+				NavFill.Height = height;
+			}
+			if (NavIndicator != null)
+			{
+				NavIndicator.Height = height;
 			}
 		}
 
@@ -421,7 +470,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		}));
 	}
 
-	/// <summary>「？？？」卡片只在 4 月 1 日 / --fool 启动时出现，开关跟着当前运行状态走。</summary>
+	/// <summary>「？？？」卡片只在 4 月 1 日启动时出现，开关跟着当前运行状态走。</summary>
 	private void RefreshSpecialChallengeUI()
 	{
 		if (CardSpecialChallenge == null) return;
@@ -1836,6 +1885,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 			if (!(block is TextBlock tb) || string.IsNullOrWhiteSpace(GetHelpText(tb))) continue;
 			// 「快速导航」按钮里也有文字，搜索时跳过它们，只搜正文
 			if (IsInsideHelpToc(tb)) continue;
+			if (IsInsideHelpAiNotice(tb)) continue;
 			yield return tb;
 		}
 	}
@@ -1849,6 +1899,20 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		for (int depth = 0; depth < 24 && current != null; depth++)
 		{
 			if (ReferenceEquals(current, HelpToc)) return true;
+			try { current = VisualTreeHelper.GetParent(current); } catch { return false; }
+		}
+		return false;
+	}
+
+	/// <summary>该元素是否位于帮助页顶部 AI 辅助生成提示框内。</summary>
+	private bool IsInsideHelpAiNotice(DependencyObject node)
+	{
+		if (HelpAiNotice == null) return false;
+
+		var current = node;
+		for (int depth = 0; depth < 24 && current != null; depth++)
+		{
+			if (ReferenceEquals(current, HelpAiNotice)) return true;
 			try { current = VisualTreeHelper.GetParent(current); } catch { return false; }
 		}
 		return false;
@@ -2173,15 +2237,36 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		catch (Exception ex) { RuntimeLog.Error(ex, "切换语言失败"); }
 	}
 
+	/// <summary>3.80：帮助页 AI 提示只在使用内置语言时显示；用户导入的语言（含与内置同 key 的副本）不显示。</summary>
+	private void UpdateHelpAiNoticeVisibility()
+	{
+		if (HelpAiNotice == null) return;
+		var current = LocalizationService.CurrentLanguage;
+		bool builtIn = current != null && current.IsBuiltIn && current.IsEmbedded;
+		HelpAiNotice.Visibility = builtIn ? Visibility.Visible : Visibility.Collapsed;
+	}
+
 	private void ApplyLanguageSelection(string key)
 	{
 		try
 		{
 			LocalizationService.SetLanguage(key);
+			if (!string.Equals(LocalizationService.CurrentKey, key, StringComparison.Ordinal))
+			{
+				// 3.79.1-Snapshot-3：目标语言文件暂时读不到时，SetLanguage 会回退中文。
+				// 这里不能把回退结果写进设置——保持原来的界面语言，下拉框恢复，只提示用户。
+				CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this),
+					LocalizationService.Get("Options.Language.ErrorUnreadable"),
+					LocalizationService.Get("Options.Language.ImportFailedTitle"),
+					MessageBoxButton.OK, MessageBoxImage.Warning);
+				LoadLanguageCombo();
+				return;
+			}
 			var cur = LocalizationService.CurrentLanguage;
 			App.LanguageName = cur?.Name ?? LocalizationService.DefaultName;
 			App.LanguageRegion = cur?.Region ?? LocalizationService.DefaultRegion;
 			App.SaveSettings();
+			UpdateHelpAiNoticeVisibility();
 			string display = LocalizationService.DisplayNameOf(LocalizationService.CurrentKey);
 			ToastNotification.ShowSuccess(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Format("Options.Language.Applied", display));
 			LoadLanguageCombo();
@@ -2197,7 +2282,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 			var dlg = new OpenFileDialog
 			{
 				Title = LocalizationService.Get("Options.Language.ImportTitle"),
-				Filter = LocalizationService.Get("Options.Language.ImportFilter") + "|*.lang|" + LocalizationService.Get("Options.Language.ImportFilterAll") + "|*.*",
+				Filter = LocalizationService.SafeFilter(LocalizationService.Get("Options.Language.ImportFilter") + "|*.lang|" + LocalizationService.Get("Options.Language.ImportFilterAll") + "|*.*"),
 				Multiselect = false
 			};
 			if (dlg.ShowDialog() != true) return;
@@ -2661,6 +2746,18 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 				{
 					_edgeTarget.ScrollChanged += EdgeTarget_ScrollChanged;
 					_edgeTarget.SizeChanged += EdgeTarget_SizeChanged;
+					// 切到新页面时，边缘滚动条往往仍带着上一页的值；先静默同步为新页面的位置，
+					// 否则旧值在新页面 Maximum 下被钳制会触发 ValueChanged，把新页面滚到中间。
+					_syncingEdgeScrollBar = true;
+					try
+					{
+						EdgeScrollBar.Maximum = Math.Max(0.0, _edgeTarget.ExtentHeight - _edgeTarget.ViewportHeight);
+						EdgeScrollBar.Value = _edgeTarget.VerticalOffset;
+					}
+					finally
+					{
+						_syncingEdgeScrollBar = false;
+					}
 				}
 			}
 			UpdateEdgeScrollBar();
@@ -2694,15 +2791,23 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 				return;
 			}
 			double num = Math.Max(0.0, _edgeTarget.ExtentHeight - _edgeTarget.ViewportHeight);
-			EdgeScrollBar.Maximum = num;
-			EdgeScrollBar.ViewportSize = Math.Max(1.0, _edgeTarget.ViewportHeight);
-			EdgeScrollBar.LargeChange = Math.Max(1.0, _edgeTarget.ViewportHeight);
-			EdgeScrollBar.SmallChange = 48.0;
-			if (Math.Abs(EdgeScrollBar.Value - _edgeTarget.VerticalOffset) > 0.5)
+			_syncingEdgeScrollBar = true;
+			try
 			{
-				EdgeScrollBar.Value = _edgeTarget.VerticalOffset;
+				EdgeScrollBar.Maximum = num;
+				EdgeScrollBar.ViewportSize = Math.Max(1.0, _edgeTarget.ViewportHeight);
+				EdgeScrollBar.LargeChange = Math.Max(1.0, _edgeTarget.ViewportHeight);
+				EdgeScrollBar.SmallChange = 48.0;
+				if (Math.Abs(EdgeScrollBar.Value - _edgeTarget.VerticalOffset) > 0.5)
+				{
+					EdgeScrollBar.Value = _edgeTarget.VerticalOffset;
+				}
+				EdgeScrollBar.Visibility = ((!(num > 1.0)) ? Visibility.Collapsed : Visibility.Visible);
 			}
-			EdgeScrollBar.Visibility = ((!(num > 1.0)) ? Visibility.Collapsed : Visibility.Visible);
+			finally
+			{
+				_syncingEdgeScrollBar = false;
+			}
 		}
 		catch
 		{
@@ -2711,6 +2816,10 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 
 	private void EdgeScrollBar_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
 	{
+		if (_syncingEdgeScrollBar)
+		{
+			return;
+		}
 		try
 		{
 			if (_edgeTarget != null && Math.Abs(_edgeTarget.VerticalOffset - EdgeScrollBar.Value) > 0.5)
@@ -2752,8 +2861,9 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 
 	private void PlayTabSwitchAnimation(int oldIndex, int newIndex, UIElement oldPanel, UIElement newPanel)
 	{
-		double oldY = (double)oldIndex * 50.0;
-		double newY = (double)newIndex * 50.0;
+		UpdateNavHighlightHeight(newIndex);
+		double oldY = GetNavOffset(oldIndex);
+		double newY = GetNavOffset(newIndex);
 		if (App.IsAnimationDisabled)
 		{
 			if (oldPanel != null)
@@ -3450,7 +3560,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 	{
 		OpenFileDialog openFileDialog = new OpenFileDialog
 		{
-			Filter = LocalizationService.Get("Options.Sound.ImportAudioFilter"),
+			Filter = LocalizationService.SafeFilter(LocalizationService.Get("Options.Sound.ImportAudioFilter")),
 			Title = LocalizationService.Get("Options.Sound.ImportAudioTitle")
 		};
 		if (openFileDialog.ShowDialog() != true)
@@ -4801,7 +4911,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		}
 		OpenFileDialog openFileDialog = new OpenFileDialog
 		{
-			Filter = LocalizationService.Get("Options.PoolPage.CoverFilter"),
+			Filter = LocalizationService.SafeFilter(LocalizationService.Get("Options.PoolPage.CoverFilter")),
 			FilterIndex = 1
 		};
 		if (openFileDialog.ShowDialog() != true)

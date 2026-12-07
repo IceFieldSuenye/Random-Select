@@ -9,7 +9,7 @@
     <UseWPF>true</UseWPF>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <ApplicationManifest>Assets\app.manifest</ApplicationManifest>
-    <Version>3.79.0</Version>
+    <Version>3.80.0</Version>
     <Authors>冰原雪奈</Authors>
     <Company>冰原雪奈</Company>
     <Product>Random Select</Product>
@@ -23,12 +23,14 @@
   <ItemGroup>
     <None Remove="Assets\default_cover.jpg" />
     <None Remove="Assets\ico.png" />
+    <None Remove="Assets\author.png" />
   </ItemGroup>
 
   <!-- ★ 只写 Include，不要加 CopyToOutputDirectory -->
   <ItemGroup>
     <Resource Include="Assets\default_cover.jpg" />
     <Resource Include="Assets\ico.png" />
+    <Resource Include="Assets\author.png" />
   </ItemGroup>
 
   <!-- 更新日志是「关于 → 更新日志」的唯一数据源（Assets\更新日志.md 参与编译；Agent\更新日志.md 只是备份副本） -->
@@ -46,3 +48,4 @@
   </ItemGroup>
 
 </Project>
+

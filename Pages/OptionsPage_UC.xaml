@@ -6,7 +6,8 @@
 
     <UserControl.Resources>
         <Style x:Key="NavRadioButtonStyle" TargetType="RadioButton">
-            <Setter Property="Height" Value="50"/>
+            <Setter Property="MinHeight" Value="50"/>
+            <Setter Property="Padding" Value="0,6"/>
             <Setter Property="FontSize" Value="16"/>
             <Setter Property="Foreground" Value="{DynamicResource Fg_333333}"/>
             <Setter Property="Background" Value="Transparent"/>
@@ -16,7 +17,7 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="RadioButton">
-                        <Border x:Name="Bd" Background="{TemplateBinding Background}" SnapsToDevicePixels="True">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         </Border>
                         <ControlTemplate.Triggers>
@@ -123,7 +124,7 @@
         </Grid.ColumnDefinitions>
 
         <Border Name="NavPanel" Background="{DynamicResource Ui.NavBg}" BorderBrush="{DynamicResource Bd_DDDDDD}" BorderThickness="0,0,1,0"
-                Opacity="0" RenderTransformOrigin="0,0.5">
+                Opacity="0" RenderTransformOrigin="0,0.5" ClipToBounds="True">
             <Border.RenderTransform>
                 <TranslateTransform x:Name="NavPanelTransform" X="-150"/>
             </Border.RenderTransform>
@@ -1166,7 +1167,7 @@
                         </StackPanel>
                     </local:ShadowCard>
 
-                    <!-- 3.78.0-Snapshot-1：仅在 4 月 1 日（或 fool 启动参数）启动时出现的特殊挑战 -->
+                    <!-- 3.78.0-Snapshot-1：仅在 4 月 1 日启动时出现的特殊挑战 -->
                     <local:ShadowCard x:Name="CardSpecialChallenge" Style="{StaticResource OptionsCardStyle}" Margin="0,0,0,16" Visibility="Collapsed">
                         <StackPanel>
                             <TextBlock Text="？？？" Style="{StaticResource OptionsCardTitleStyle}"/>
@@ -1244,7 +1245,7 @@
                 <StackPanel Margin="14,0,14,20" MaxWidth="820">
 
                     <!-- 帮助页顶部 AI 辅助生成提示：与关于页同款蓝色提示，位于「使用帮助」标题下方，随内容滚动、不置顶 -->
-                    <Border Background="{DynamicResource Bg_E5F3FF}"
+                    <Border x:Name="HelpAiNotice" Background="{DynamicResource Bg_E5F3FF}"
                             BorderBrush="{DynamicResource Bd_0078D7}"
                             BorderThickness="1" CornerRadius="10"
                             Padding="12,8" Margin="0,0,0,10">
@@ -1503,10 +1504,14 @@
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
-                            <TextBlock Grid.Column="0" Text="&#xE77B;" FontFamily="{StaticResource AppIconFont}"
-                                       FontSize="30" Width="46" TextAlignment="Center"
-                                       VerticalAlignment="Center" Margin="0,0,14,0"
-                                       Foreground="{DynamicResource Fg_666666}"/>
+                            <!-- 3.79.2：作者头像改用真实图片，圆形裁剪 -->
+                            <Ellipse Grid.Column="0" Width="46" Height="46"
+                                     VerticalAlignment="Center" Margin="0,0,14,0">
+                                <Ellipse.Fill>
+                                    <ImageBrush ImageSource="pack://application:,,,/随机抽取器;component/Assets/author.png"
+                                                Stretch="UniformToFill"/>
+                                </Ellipse.Fill>
+                            </Ellipse>
                             <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                 <TextBlock Text="{DynamicResource About.AuthorName}" FontSize="16" Foreground="{DynamicResource Fg_333333}"/>
                                 <TextBlock Text="{DynamicResource About.Author}" FontSize="13" Margin="0,2,0,0"

@@ -140,23 +140,37 @@
             </Button>
         </StackPanel>
 
+        <!-- 3.79.1-Snapshot-3：右侧操作按钮改垂直排列——长语言（如英文）并排会超宽，
+                 改上下两行等宽、图标固定在左、文字单行省略（ResizeRightActionButtons）。 -->
         <StackPanel x:Name="ButtonBar" Orientation="Horizontal"
                     HorizontalAlignment="Right" VerticalAlignment="Bottom"
                     Margin="0,0,30,20">
-            <Button Name="BtnContinueDraw" MinWidth="120" Height="36" Margin="0,0,10,0"
-                    Click="BtnContinueDraw_Click" MaxWidth="180" Padding="12,0">
-                <StackPanel Orientation="Horizontal">
-                    <TextBlock Text="&#xE72A;" FontFamily="{StaticResource AppIconFont}"
+            <Button Name="BtnContinueDraw" Height="36" Margin="0,0,10,0"
+                    MinWidth="120" MaxWidth="240" Padding="12,0"
+                    VerticalAlignment="Center" Click="BtnContinueDraw_Click">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="&#xE72A;" FontFamily="{StaticResource AppIconFont}"
                                FontSize="14" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                    <TextBlock Text="{DynamicResource DrawCommon.ContinueDraw}" VerticalAlignment="Center"/>
-                </StackPanel>
+                    <TextBlock Grid.Column="1" Text="{DynamicResource DrawCommon.ContinueDraw}"
+                               VerticalAlignment="Center" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
+                </Grid>
             </Button>
-            <Button Name="BtnOk" MinWidth="100" Height="36" Click="BtnOk_Click" IsDefault="True" MaxWidth="160" Padding="12,0">
-                <StackPanel Orientation="Horizontal">
-                    <TextBlock Text="&#xE73E;" FontFamily="{StaticResource AppIconFont}"
+            <Button Name="BtnOk" Height="36" MinWidth="100" MaxWidth="240" Padding="12,0"
+                    VerticalAlignment="Center" Click="BtnOk_Click" IsDefault="True">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="&#xE73E;" FontFamily="{StaticResource AppIconFont}"
                                FontSize="14" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                    <TextBlock Text="{DynamicResource DrawCommon.Confirm}" VerticalAlignment="Center"/>
-                </StackPanel>
+                    <TextBlock Grid.Column="1" Text="{DynamicResource DrawCommon.Confirm}"
+                               VerticalAlignment="Center" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
+                </Grid>
             </Button>
         </StackPanel>
 

@@ -265,7 +265,7 @@ namespace RandomDrawer
             var dialog = new OpenFileDialog
             {
                 Title = LocalizationService.Get("ImportPools.PickArchiveTitle"),
-                Filter = LocalizationService.Get("ExportPools.Filter"),
+                Filter = LocalizationService.SafeFilter(LocalizationService.Get("ExportPools.Filter")),
                 Multiselect = true
             };
 

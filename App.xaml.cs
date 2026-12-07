@@ -155,7 +155,7 @@ namespace RandomDrawer
 
         /// <summary>
         /// 3.78.0-Snapshot-1：4 月 1 日「特殊挑战」开关（选项 → 系统 → ？？？，默认关闭）。
-        /// 是否真正触发还要看 LolChallenge.IsLolDay / --fool 与本次运行是否已经结束。
+        /// 是否真正触发还要看 LolChallenge.IsLolDay 与本次运行是否已经结束。
         /// </summary>
         public static bool SpecialChallenge = false;
 
@@ -457,24 +457,6 @@ namespace RandomDrawer
             catch { }
             if (MuteOnStartup) RuntimeLog.Info("启动参数 --mute：本次运行静音启动");
 
-            // 3.78.0-Snapshot-1：--fool 主动触发特殊挑战（仅本次运行，不写配置）
-            try
-            {
-                if (e != null && e.Args != null)
-                {
-                    foreach (string arg in e.Args)
-                    {
-                        if (string.Equals(arg, LolChallenge.StartArgument, StringComparison.OrdinalIgnoreCase))
-                        {
-                            LolChallenge.MarkForcedByArgument();
-                            RuntimeLog.Info("启动参数 --fool：本次运行主动触发特殊挑战");
-                            break;
-                        }
-                    }
-                }
-            }
-            catch { }
-
             EventManager.RegisterClassHandler(typeof(TextBox), FrameworkElement.LoadedEvent,
                 new RoutedEventHandler(TextInput_Loaded));
             // 3.37：RichTextBox（封面编辑页的文本框）以前没挂到主题菜单，右键弹的是系统白底菜单
@@ -551,7 +533,7 @@ namespace RandomDrawer
             try { LoadSettings(); }
             catch (Exception ex) { ConfigInitError = ex.Message; }
 
-            // 配置读完后才算日期；跨天运行不重新触发，--fool 已在读配置前登记。
+            // 配置读完后才算日期；跨天运行不重新触发。
             try { LolChallenge.InitializeForLaunch(DateTime.Now); } catch { }
 
             bool configReady = false;

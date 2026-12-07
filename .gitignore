@@ -21,3 +21,7 @@ backup/
 *_wpftmp.csproj
 *.wpftmp.csproj
 /Assets/更新日志.md
+
+AGENTS.md
+
+tests-tmp-*/

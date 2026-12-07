@@ -56,6 +56,7 @@ namespace RandomDrawer
                 {
                     ResultRoot.SizeChanged += ResultRoot_SizeChanged;
                     ResultRoot.PreviewMouseWheel += ResultRoot_PreviewMouseWheel;
+                    ResizeRightActionButtons();
                 }
                 catch { }
             };
@@ -610,6 +611,28 @@ namespace RandomDrawer
                 if (RenderLoadingPanel != null) RenderLoadingPanel.Background = _loadingBrush ?? ResultRoot.Background;
             }
             catch { }
+        }
+
+        /// <summary>
+        /// 3.79.2-Snapshot-2：右侧两个操作按钮恢复横向排列，各自宽度随文字自适应（120/100~240），
+        /// 长语言时按钮内文字单行省略（XAML 的 TextTrimming）。
+        /// </summary>
+        private void ResizeRightActionButtons()
+        {
+            if (ButtonBar == null || BtnContinueDraw == null || BtnOk == null) return;
+
+            var buttons = new[] { (BtnContinueDraw, 120.0), (BtnOk, 100.0) };
+            foreach (var (btn, minWidth) in buttons)
+            {
+                try
+                {
+                    btn.Width = double.NaN;
+                    btn.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                    double width = Math.Min(240.0, Math.Max(minWidth, btn.DesiredSize.Width));
+                    btn.Width = width;
+                }
+                catch { }
+            }
         }
 
         /// <summary>

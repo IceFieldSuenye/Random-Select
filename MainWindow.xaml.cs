@@ -97,6 +97,9 @@ namespace RandomDrawer
         {
             InitializeComponent();
 
+            // 3.79.1-Snapshot-2：全局省略号提示（截断的 TextBlock 悬浮显示完整文本）
+            EllipsisHint.Install(this);
+
             ApplyScreenAdaptation();
 
             try { _musicPlayer.Volume = App.MusicVolume; } catch { }
@@ -389,7 +392,7 @@ namespace RandomDrawer
             }
         }
 
-        /// <summary>4 月 1 日 / --fool 启动时弹一次可点气泡；点它跳到选项页对应卡片。</summary>
+        /// <summary>4 月 1 日启动时弹一次可点气泡；点它跳到选项页对应卡片。</summary>
         private void ShowLolLaunchNotice()
         {
             if (App.IsSmokeTest) return;
@@ -800,6 +803,7 @@ namespace RandomDrawer
         // 「生成长图」进度遮罩
         // ★ 必须挂在窗口根 Grid（跨两行）：放在页面里会被 PageHost 裁掉顶部导航栏，
         //   卡片也只会相对内容区居中，看起来偏下。
+        // ================================================================
         // ================================================================
         /// <summary>显示「正在生成长图」遮罩（覆盖整个窗口，卡片居中）。</summary>
         public void ShowShareBusy(string? text = null)

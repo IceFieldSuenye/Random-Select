@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -302,6 +303,21 @@ namespace RandomDrawer
             catch { return template; }
         }
 
+        /// <summary>语言文件里的文件对话框筛选器是不可信数据，结构非法时回退默认值，避免对话框崩溃。</summary>
+        public static string SafeFilter(string raw, string fallback = "All files|*.*")
+        {
+            string fb = string.IsNullOrWhiteSpace(fallback) ? "All files|*.*" : fallback;
+            if (string.IsNullOrWhiteSpace(raw)) return fb;
+            var parts = raw.Split('|');
+            if (parts.Length < 2 || (parts.Length % 2) != 0) return fb;
+            for (int i = 0; i < parts.Length; i += 2)
+            {
+                if (string.IsNullOrWhiteSpace(parts[i]) || string.IsNullOrWhiteSpace(parts[i + 1])) return fb;
+                if (parts[i + 1].IndexOf('*') < 0 && parts[i + 1].IndexOf('.') < 0) return fb;
+            }
+            return raw;
+        }
+
         /// <summary>3.79.0-Snapshot-11：预设名（gacha_settings.ini 中的数据值）按界面语言显示。</summary>
         public static string PresetDisplayName(string? presetName)
         {
@@ -330,13 +346,22 @@ namespace RandomDrawer
         /// <summary>重新扫描内置目录与资源目录（不改变当前语言）。同 Language+Region 的多个文件按用户选择/规则选一个生效。</summary>
         public static void Scan()
         {
+            // 3.79.1-Snapshot-3：记住上次扫描成功的条目。语言文件被占用 / 被临时改坏时，
+            // 旧条目继续留在列表里，不会「从下拉框消失 → 界面悄悄回退中文 → 设置被固化」。
+            var previous = new Dictionary<string, LanguageInfo>(StringComparer.OrdinalIgnoreCase);
+            foreach (var info in Languages)
+            {
+                if (!string.IsNullOrWhiteSpace(info.FilePath) && !previous.ContainsKey(info.FilePath))
+                    previous[info.FilePath] = info;
+            }
+
             Languages.Clear();
             DuplicateGroups.Clear();
 
             var byKey = new Dictionary<string, List<LanguageInfo>>(StringComparer.OrdinalIgnoreCase);
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            AddFilesFromDirectory(BuiltInDir, isBuiltIn: true, byKey, seen);
-            AddFilesFromDirectory(ExternalDir, isBuiltIn: false, byKey, seen);
+            AddFilesFromDirectory(BuiltInDir, isBuiltIn: true, byKey, seen, previous);
+            AddFilesFromDirectory(ExternalDir, isBuiltIn: false, byKey, seen, previous);
 
             // 内置语言文件缺失（单文件发布 / 用户删了目录）→ 用嵌入资源兜底
             foreach (var (code, name, region) in new[] { ("zh-CN", DefaultName, DefaultRegion), ("en-US", EnglishName, EnglishRegion) })
@@ -391,7 +416,8 @@ namespace RandomDrawer
             });
         }
 
-        private static void AddFilesFromDirectory(string dir, bool isBuiltIn, Dictionary<string, List<LanguageInfo>> byKey, HashSet<string> seen)
+        private static void AddFilesFromDirectory(string dir, bool isBuiltIn, Dictionary<string, List<LanguageInfo>> byKey, HashSet<string> seen,
+            Dictionary<string, LanguageInfo> previous)
         {
             if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir)) return;
             IEnumerable<string> files;
@@ -407,7 +433,19 @@ namespace RandomDrawer
                 var dict = new Dictionary<string, string>(StringComparer.Ordinal);
                 if (!ReadLanguageFile(full, dict, out var info))
                 {
-                    RuntimeLog.Info($"语言文件读取失败，已跳过：{full}");
+                    RuntimeLog.Info($"语言文件读取失败：{full}");
+                    // 上一次能读、这一次读失败：保留旧条目（标记不可读），避免语言从列表里消失
+                    if (previous.TryGetValue(full, out var kept))
+                    {
+                        kept.IsReadable = false;
+                        RuntimeLog.Info($"保留上次扫描到的语言条目：{kept.DisplayName}（{full}）");
+                        if (!byKey.TryGetValue(kept.Key, out var keptList))
+                        {
+                            keptList = new List<LanguageInfo>();
+                            byKey[kept.Key] = keptList;
+                        }
+                        if (!keptList.Contains(kept)) keptList.Add(kept);
+                    }
                     continue;
                 }
                 info.FilePath = full;
@@ -440,6 +478,9 @@ namespace RandomDrawer
             }
             var outside = files.Where(f => !f.IsBuiltIn).ToList();
             var pool = outside.Count > 0 ? outside : files;
+            // 3.79.1-Snapshot-3：优先选能读的文件——读失败被保留的旧条目只用于列表展示，不当生效语言。
+            var readable = pool.Where(f => f.IsReadable).ToList();
+            if (readable.Count > 0) pool = readable;
             return pool
                 .OrderByDescending(SafeWriteTime)
                 .ThenBy(f => f.FilePath, StringComparer.OrdinalIgnoreCase)
@@ -562,7 +603,7 @@ namespace RandomDrawer
         /// <summary>
         /// 「添加语言」：把用户选择的 .lang 复制到资源目录。不切换语言。
         /// 返回 null 表示成功；返回错误文本表示失败；已存在声明同一语言（Language+Region）的文件且 overwrite=false 时返回 "exists"。
-        /// overwrite=true 时直接删除外部旧文件（内置文件不动），再复制新文件（保留新文件名）。
+        /// overwrite=true 时不覆盖也不删除正在使用的文件，而是复制成带序号的副本，由用户在「重复文件」里选择生效项。
         /// </summary>
         public static string? AddLanguageFile(string sourcePath, bool overwrite)
         {
@@ -584,18 +625,12 @@ namespace RandomDrawer
                 if (!overwrite && (conflict || (!sameFile && File.Exists(dest))))
                     return "exists";
 
-                if (overwrite)
+                if (!sameFile)
                 {
-                    // 直接删除旧的外部文件（内置语言文件不能删）
-                    var old = FindConflictFile(key, sourcePath);
-                    if (old != null && !old.IsBuiltIn && !string.IsNullOrWhiteSpace(old.FilePath)
-                        && !string.Equals(Path.GetFullPath(old.FilePath), Path.GetFullPath(dest), StringComparison.OrdinalIgnoreCase))
-                        SafeDelete(old.FilePath);
-
-                    if (!sameFile && File.Exists(dest)) SafeDelete(dest);
+                    // 3.79.1-Snapshot-3：新文件一律写成不冲突的副本名，绝不覆盖 / 删除正在生效的语言文件。
+                    dest = UniqueLanguagePath(dir, Path.GetFileNameWithoutExtension(sourcePath));
+                    File.Copy(sourcePath, dest, false);
                 }
-
-                if (!sameFile) File.Copy(sourcePath, dest, true);
 
                 FileChoices.Remove(key);
                 App.SeenLanguageFiles[dest] = SignatureOf(dest);
@@ -610,16 +645,17 @@ namespace RandomDrawer
             }
         }
 
-        private static void SafeDelete(string path)
+        /// <summary>在资源目录里生成一个不冲突的语言文件名（name.lang → name (2).lang → …）。</summary>
+        private static string UniqueLanguagePath(string dir, string baseName)
         {
-            try
+            string path = Path.Combine(dir, baseName + ".lang");
+            int n = 2;
+            while (File.Exists(path))
             {
-                if (File.Exists(path)) File.Delete(path);
+                path = Path.Combine(dir, baseName + " (" + n + ").lang");
+                n++;
             }
-            catch (Exception ex)
-            {
-                RuntimeLog.Warn($"删除旧语言文件失败（已忽略）：{path}：{ex.Message}");
-            }
+            return path;
         }
 
         // ================================================================
@@ -696,6 +732,9 @@ namespace RandomDrawer
 
         private static string Unescape(string value)
         {
+            // 语言文件里的图标统一写成 {icon:E711} 或 {E711}，解析时直接换成字符；
+            // 不再支持 \uXXXX（旧写法已全部迁移，避免两套语法并存）。
+            if (value.IndexOf('{') >= 0) value = ResolveIconRefs(value);
             if (value.IndexOf('\\') < 0) return value;
             var sb = new StringBuilder(value.Length);
             for (int i = 0; i < value.Length; i++)
@@ -714,6 +753,27 @@ namespace RandomDrawer
                 sb.Append(c);
             }
             return sb.ToString();
+        }
+
+        /// <summary>语言文件中的图标引用：{icon:E711} 或 {E711}（4~6 位十六进制且含字母）。</summary>
+        private static readonly System.Text.RegularExpressions.Regex IconRefPattern =
+            new System.Text.RegularExpressions.Regex(@"\{(?:icon:)?([0-9A-Fa-f]{4,6})\}",
+                System.Text.RegularExpressions.RegexOptions.Compiled);
+
+        private static string ResolveIconRefs(string value)
+        {
+            if (value.IndexOf('{') < 0) return value;
+            return IconRefPattern.Replace(value, match =>
+            {
+                string raw = match.Value;
+                string hex = match.Groups[1].Value;
+                bool explicitIcon = raw.StartsWith("{icon:", StringComparison.OrdinalIgnoreCase);
+                // 不带 icon: 前缀时只认带字母的十六进制，避免把 {2026} 之类的数字当成图标
+                if (!explicitIcon && hex.All(char.IsDigit)) return raw;
+                if (int.TryParse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out int codePoint))
+                    return ((char)codePoint).ToString();
+                return raw;
+            });
         }
 
         private static string SignatureOf(string path)

@@ -71,6 +71,15 @@
                                TextWrapping="Wrap" TextAlignment="Center"/>
 
                     <StackPanel x:Name="EntriesHost" Margin="0,20,0,0"/>
+                    <!-- 3.79.1-Snapshot-3：高级报告的行容器。总高度按出金条数×固定行高撑开，
+                         只挂当前可视区附近的行；旧写法把所有出金明细都塞进 StackPanel，
+                         几万条时布局会直接卡死。
+                         3.79.2-Snapshot-2：VirtualHost 与 ExportHost 叠在同一个 Grid 里、同位置，
+                         导出时只切换可见性，页面布局和分页坐标都不变。 -->
+                    <Grid x:Name="RowHostGrid" Margin="0,20,0,0" Visibility="Collapsed">
+                        <Canvas x:Name="VirtualHost"/>
+                        <Canvas x:Name="ExportHost" Visibility="Collapsed"/>
+                    </Grid>
                 </StackPanel>
             </ScrollViewer>
 

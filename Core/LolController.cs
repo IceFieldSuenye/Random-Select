@@ -9,6 +9,8 @@ namespace RandomDrawer
     /// <summary>
     /// 把 LolPhysics 接到主界面的两个抽取按钮上，坐标与 PCL 参考实现一致：
     /// 鼠标缓存在窗口坐标，按钮内坐标和 PanRoot 内坐标每帧用 TranslatePoint 求。
+    /// 本文件是愚人节彩蛋的一部分，参考自 Plain Craft Launcher 2（PCL2）的 TimerFool()，
+    /// 署名与许可说明见 THIRD-PARTY-NOTICES.md 第 1.1 节。
     /// </summary>
     public sealed class LolController : IDisposable
     {

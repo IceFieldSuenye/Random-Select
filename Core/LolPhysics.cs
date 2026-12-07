@@ -55,6 +55,11 @@ namespace RandomDrawer
     /// Plain Craft Launcher 2\Modules\ModMain.vb 的 TimerFool()。
     /// 15.6ms 一帧、难度随累计距离衰减、5 秒不动回归、越界从另一侧绕回。
     /// 这里仅把投降提示改成 bool，不输出 PCL 原文案。
+    /// 来源项目：Plain Craft Launcher 2（PCL2，作者：龙腾猫跃 / Meloong），
+    /// https://github.com/Meloong-Git/PCL ；PCL2 采用《PCL 分发有限许可》与
+    /// 《PCL 存储库合理使用指南》（https://shimo.im/docs/rGrd8pY8xWkt6ryW ），
+    /// 本项目按其中的「轻度使用」条款署名，详见 THIRD-PARTY-NOTICES.md 第 1.1 节；
+    /// 本软件与 PCL 官方无任何关联。
     /// </summary>
     public static class LolPhysics
     {

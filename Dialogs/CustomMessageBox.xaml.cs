@@ -262,8 +262,8 @@ namespace RandomDrawer
         {
             var btn = new Button
             {
-                Width = 90,
                 Height = 32,
+                Padding = new Thickness(12, 0, 12, 0),
                 Margin = new Thickness(10, 0, 0, 0),
                 IsDefault = isDefault,
                 MinWidth = 90
@@ -311,8 +311,8 @@ namespace RandomDrawer
         {
             var btn = new Button
             {
-                Width = 90,
                 Height = 32,
+                Padding = new Thickness(12, 0, 12, 0),
                 Margin = new Thickness(10, 0, 0, 0),
                 IsDefault = isDefault,
                 MinWidth = 90

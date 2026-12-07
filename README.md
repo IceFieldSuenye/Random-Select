@@ -11,12 +11,12 @@
 
 ## 下载
 
-最新版本：**3.79.0**
+最新版本：**3.80.0**
 
-- [下载 Random-Select-3.79.0.exe](https://github.com/IceFieldSuenye/Random-Select/releases/latest)
+- [下载 Random-Select-3.80.0.exe](https://github.com/IceFieldSuenye/Random-Select/releases/latest)
 - [全部版本与历史源码](https://github.com/IceFieldSuenye/Random-Select/releases)
 
-> 发布包只提供 3.79.0 一个 exe；更早的版本以源码形式提供，不再提供 exe。
+> 发布包只提供 3.80.0 一个 exe；更早的版本以源码形式提供，不再提供 exe。
 
 ## 功能
 
@@ -37,7 +37,7 @@
 
 ## 使用
 
-1. 下载 `Random-Select-3.79.0.exe` 并双击运行；如果提示缺少运行时，先安装 .NET 10 Desktop Runtime。
+1. 下载 `Random-Select-3.80.0.exe` 并双击运行；如果提示缺少运行时，先安装 .NET 10 Desktop Runtime。
 2. 首次启动时按欢迎页提示选择卡池文件夹与资源文件夹。
 3. 在「选项 → 帮助」中查看卡池结构、抽取规则和各项设置的详细说明。
 
@@ -110,19 +110,20 @@ dotnet publish "Random Select.csproj" -c Release -r win-x64 --self-contained fal
 | `Models/` | 高级抽卡规则等数据模型 |
 | `Assets/` | 图标、默认封面与程序清单 |
 | `Resource/` | 内置语言文件（`zh-CN.lang`、`en-US.lang`）与图标资源 |
-| `Readme/更新日志.txt` | 更新日志（编译时内嵌到程序） |
+| `Assets/更新日志.md` | 更新日志（编译时内嵌到程序） |
 | `LICENSE` | MIT 许可证 |
 | `THIRD-PARTY-NOTICES.md` | 第三方组件与开源声明 |
 
 ## 历史版本说明
 
-- **3.79.0** 是当前最新版本，新增多语言支持并重构了帮助页；仓库根目录即 3.79.0 源码（源码按 `Pages / Dialogs / Controls / Core / Resource` 分目录）。
+- **3.80.0** 是当前最新版本：在主界面卡池列表、封面编辑、抽取报告、多语言、选项页与底部工具条等方面集中修复与优化。
+- **3.79.0** 新增多语言支持并重构了帮助页。
 - **3.9.3 之前的版本源码在早期整理时被误删，无法恢复。** 那些版本已经具备基础的随机抽取功能；由于源码缺失，不再提供对应版本。
 - 每个历史版本在 Releases 中以源码压缩包形式提供，不再提供 exe。
 
 ## 开源声明
 
-本项目**没有使用第三方开源代码**。程序仅使用 .NET 10 / WPF 框架与 Windows 系统字体，详见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
+本项目除愚人节彩蛋「按钮躲避鼠标」的物理逻辑参考了 [Plain Craft Launcher 2（PCL2）](https://github.com/Meloong-Git/PCL) 的 `TimerFool()`（按《PCL 存储库合理使用指南》的「轻度使用」条款署名）外，其余功能均为独立实现；程序仅使用 .NET 10 / WPF 框架与 Windows 系统字体。详见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
 
 ## 许可证
 

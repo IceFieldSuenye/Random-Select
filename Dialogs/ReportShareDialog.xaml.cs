@@ -19,6 +19,10 @@ namespace RandomDrawer
         private readonly List<BitmapSource> _images = new List<BitmapSource>();
         private readonly List<string> _paths = new List<string>();
         private readonly List<Border> _thumbs = new List<Border>();
+        // 缩略图按 96px 懒解码；大图只保留当前页，翻页时替换旧页，几十页的预览也不会一次占几百 MB。
+        private readonly Dictionary<int, BitmapSource> _thumbCache = new Dictionary<int, BitmapSource>();
+        private BitmapSource _currentImage;
+        private int _currentIndex = -1;
         private int _index;
 
         /// <summary>PDF 模式下的文件路径（非空表示这次预览的是生成好的 PDF）。</summary>
@@ -73,6 +77,68 @@ namespace RandomDrawer
         }
 
         private bool IsPdfMode => !string.IsNullOrEmpty(_pdfPath);
+
+        /// <summary>
+        /// 关掉弹窗后立即断开对预览位图的引用：几十页全尺寸位图都挂在 _images 上，
+        /// 只清调用方传进来的列表不够，弹窗自己的这份必须一起断，否则要等下一次分配压力才回收。
+        /// </summary>
+        public void ReleaseImages()
+        {
+            try
+            {
+                if (PreviewImage != null) PreviewImage.Source = null;
+                if (ThumbPanel != null) ThumbPanel.Children.Clear();
+                _thumbs.Clear();
+                _thumbCache.Clear();
+                _images.Clear();
+                _currentImage = null;
+                _currentIndex = -1;
+            }
+            catch { }
+        }
+
+        /// <summary>总页数：传入的是已解码位图就用它的数量，否则用保存路径的数量（按需解码模式）。</summary>
+        private int PageCount => Math.Max(_images.Count, _paths.Count);
+
+        /// <summary>
+        /// 取某一页的大图。传入位图时直接返回；按需解码模式只保留当前页，
+        /// 翻页时旧页引用被替换，下一次 GC 即可回收，避免几十页同时常驻。
+        /// </summary>
+        private BitmapSource GetPageImage(int index)
+        {
+            if (index < 0) return null;
+            if (index < _images.Count && _images[index] != null) return _images[index];
+            if (_currentImage != null && _currentIndex == index) return _currentImage;
+            if (index >= _paths.Count || string.IsNullOrEmpty(_paths[index])) return null;
+
+            try
+            {
+                _currentImage = ImageHelper.LoadBitmapSized(_paths[index], SharePreviewDecodeWidth);
+                _currentIndex = index;
+                return _currentImage;
+            }
+            catch { return null; }
+        }
+
+        /// <summary>缩略图统一按 96px 解码并缓存，几十页加起来也只有一两 MB。</summary>
+        private BitmapSource GetThumbImage(int index)
+        {
+            if (_thumbCache.TryGetValue(index, out var cached)) return cached;
+
+            BitmapSource thumb = null;
+            try
+            {
+                if (index < _images.Count && _images[index] != null) thumb = _images[index];
+                else if (index < _paths.Count && !string.IsNullOrEmpty(_paths[index]))
+                    thumb = ImageHelper.LoadBitmapSized(_paths[index], 96);
+            }
+            catch { }
+
+            if (thumb != null) _thumbCache[index] = thumb;
+            return thumb;
+        }
+
+        private const int SharePreviewDecodeWidth = 1400;
 
         // ================================================================
         // 预览图右键菜单：复制（C）/ 使用系统图片查看器打开（O）
@@ -195,13 +261,14 @@ namespace RandomDrawer
                     var files = new System.Collections.Specialized.StringCollection { path };
                     Clipboard.SetFileDropList(files);
                 }
-                else if (_images.Count > 0)
+                else
                 {
-                    Clipboard.SetImage(_images[Math.Min(_index, _images.Count - 1)]);
+                    var current = GetPageImage(_index);
+                    if (current != null) Clipboard.SetImage(current);
                 }
 
                 Copied = true;
-                CopiedMessage = _images.Count > 1 ? LocalizationService.Format("Reports.CopiedImageNFormat", _index + 1) : LocalizationService.Get("Reports.CopiedImage");
+                CopiedMessage = PageCount > 1 ? LocalizationService.Format("Reports.CopiedImageNFormat", _index + 1) : LocalizationService.Get("Reports.CopiedImage");
                 ToastNotification.ShowSuccess(Window.GetWindow(this), CopiedMessage);
             }
             catch
@@ -226,12 +293,12 @@ namespace RandomDrawer
                 // 图片已保存过就直接打开；万一保存失败（例如目录不可写），先落一份临时文件再打开
                 if (string.IsNullOrEmpty(path) || !File.Exists(path))
                 {
-                    if (_images.Count == 0) return;
+                    var source = GetPageImage(_index);
+                    if (source == null) return;
                     path = Path.Combine(Path.GetTempPath(),
                         LocalizationService.Format("Reports.TempNameFormat", DateTime.Now.ToString("yyyyMMdd_HHmmss")));
 
                     var encoder = new JpegBitmapEncoder { QualityLevel = 92 };
-                    var source = _images[Math.Min(_index, _images.Count - 1)];
                     encoder.Frames.Add(BitmapFrame.Create(new FormatConvertedBitmap(source, PixelFormats.Bgr24, null, 0)));
                     using (var fs = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.Read))
                     {
@@ -249,7 +316,7 @@ namespace RandomDrawer
 
         private void BuildThumbnails()
         {
-            if (_images.Count <= 1)
+            if (PageCount <= 1)
             {
                 MultiPanel.Visibility = Visibility.Collapsed;
                 return;
@@ -257,13 +324,13 @@ namespace RandomDrawer
 
             MultiPanel.Visibility = Visibility.Visible;
 
-            for (int i = 0; i < _images.Count; i++)
+            for (int i = 0; i < PageCount; i++)
             {
                 int index = i;
 
                 var img = new Image
                 {
-                    Source = _images[i],
+                    Source = GetThumbImage(i),
                     Stretch = Stretch.UniformToFill,
                     Width = 52,
                     Height = 52,
@@ -311,20 +378,20 @@ namespace RandomDrawer
 
         private void ShowIndex(int index)
         {
-            if (_images.Count == 0) return;
+            if (PageCount == 0) return;
 
-            _index = Math.Max(0, Math.Min(_images.Count - 1, index));
+            _index = Math.Max(0, Math.Min(PageCount - 1, index));
 
-            PreviewImage.Source = _images[_index];
+            PreviewImage.Source = GetPageImage(_index);
 
             string path = _index < _paths.Count ? _paths[_index] : "";
             // 保存位置（左）+ 第X张/共N张（右）；PDF 模式用「第X页/共N页」
             if (TxtPageIndicator != null)
             {
-                if (_images.Count > 1)
+                if (PageCount > 1)
                     TxtPageIndicator.Text = IsPdfMode
-                        ? LocalizationService.Format("Reports.PageFormat", _index + 1, _images.Count)
-                        : LocalizationService.Format("Reports.ImageFormat", _index + 1, _images.Count);
+                        ? LocalizationService.Format("Reports.PageFormat", _index + 1, PageCount)
+                        : LocalizationService.Format("Reports.ImageFormat", _index + 1, PageCount);
                 else
                     TxtPageIndicator.Text = "";
             }
@@ -352,7 +419,7 @@ namespace RandomDrawer
             }
 
             if (BtnPrev != null) BtnPrev.IsEnabled = _index > 0;
-            if (BtnNext != null) BtnNext.IsEnabled = _index < _images.Count - 1;
+            if (BtnNext != null) BtnNext.IsEnabled = _index < PageCount - 1;
 
             ScrollThumbIntoView();
         }
@@ -476,14 +543,15 @@ namespace RandomDrawer
                 {
                     Clipboard.SetFileDropList(existing);
                 }
-                else if (_images.Count > 0)
+                else
                 {
                     // 保存失败时退回复制图片数据，至少还能粘贴图片
-                    Clipboard.SetImage(_images[Math.Min(_index, _images.Count - 1)]);
+                    var current = GetPageImage(_index);
+                    if (current != null) Clipboard.SetImage(current);
                 }
 
                 Copied = true;
-                CopiedMessage = _images.Count > 1
+                CopiedMessage = PageCount > 1
                     ? LocalizationService.Format("Reports.CopiedAllFormat", existing.Count)
                     : LocalizationService.Get("Reports.CopiedImage");
 

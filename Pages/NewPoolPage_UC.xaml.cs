@@ -1210,7 +1210,7 @@ private void UpdateCoverButtonText()
         {
             OpenFileDialog ofd = new OpenFileDialog
             {
-                Filter = LocalizationService.Get("NewPool.CoverFilter"),
+                Filter = LocalizationService.SafeFilter(LocalizationService.Get("NewPool.CoverFilter")),
                 FilterIndex = 1
             };
             if (ofd.ShowDialog() == true)
@@ -1232,7 +1232,7 @@ private void UpdateCoverButtonText()
 
         private void SelectFile_Click(object sender, RoutedEventArgs e)
         {
-            OpenFileDialog ofd = new OpenFileDialog { Filter = LocalizationService.Get("NewPool.TextFileFilter") };
+            OpenFileDialog ofd = new OpenFileDialog { Filter = LocalizationService.SafeFilter(LocalizationService.Get("NewPool.TextFileFilter")) };
             if (ofd.ShowDialog() == true)
             {
                 try { InputBox.Text = CryptoUtils.ReadAllTextWithEncoding(ofd.FileName); }

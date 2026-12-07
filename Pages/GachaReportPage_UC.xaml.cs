@@ -36,13 +36,14 @@ namespace RandomDrawer
 
             if (ReportScroll != null)
             {
-                ReportScroll.ScrollChanged += (s, e) => { UpdatePageScrollBar(); UpdateStripeAnimations(); };
+                ReportScroll.ScrollChanged += (s, e) => { UpdateVirtualWindow(); UpdatePageScrollBar(); UpdateStripeAnimations(); };
                 // 窗口尺寸变化会改变换行 / 行高：丢掉坐标缓存，下一次重新算
                 ReportScroll.SizeChanged += (s, e) =>
                 {
                     _rowTops.Clear();
                     _runningStripes.Clear();
                     _rowTopsWidth = -1;
+                    UpdateVirtualWindow(force: true);
                     UpdateStripeAnimations();
                 };
             }
@@ -89,6 +90,27 @@ namespace RandomDrawer
         private double _rowTopsWidth = -1;
         /// <summary>当前正在播放斜纹的行下标。</summary>
         private readonly HashSet<int> _runningStripes = new HashSet<int>();
+
+        // ================================================================
+        // 3.79.1-Snapshot-3：高级报告的行虚拟化
+        // 出金明细可能几万条，不能再一次性挂成 WPF 元素；
+        // 这里按「固定行高 + 只挂可视区附近的行」渲染，滚动时按需从行缓存文件读取。
+        // ================================================================
+        private const double ReportRowHeight = 60.0;   // 与 BuildEntryRow 的 6 + 48 + 6 一致
+        private GachaReportData _reportData;
+        private int _virtualFirst = -1;
+        private int _virtualLast = -1;
+        private int _exportFirst = -1;
+        private int _exportLast = -1;
+        private bool _exportMode;
+
+        /// <summary>报告正文的行数（含顶部「？？？」垫抽行）。</summary>
+        private int VirtualRowCount => _reportData == null
+            ? 0
+            : Math.Max(0, _reportData.TotalRows) + (HasPityRow ? 1 : 0);
+
+        /// <summary>距上次出金还有垫抽时，列表顶部固定显示一行「？？？」。</summary>
+        private bool HasPityRow => _reportData != null && _reportData.HasData && _reportData.CurrentPity > 0;
 
         /// <summary>
         /// 增量维护每行的顶边坐标。
@@ -172,6 +194,22 @@ namespace RandomDrawer
                 if (_stripeAnimations.Count == 0 || App.IsAnimationDisabled) return;
                 if (ReportScroll == null || ReportContent == null) return;
 
+                // 导出长图 / PDF 期间：窗口按页移动，可能远离用户视口，按视口算会一行都不播。
+                // 与 3.79.0 行为保持一致——遮罩是半透明的，当前挂载的行照常播斜纹（最多 10 行）。
+                if (_exportMode)
+                {
+                    int n = Math.Min(_stripeAnimations.Count, MaxRunningStripes);
+                    foreach (int index in new List<int>(_runningStripes))
+                    {
+                        if (index >= n || index >= _stripeAnimations.Count) StopStripe(index);
+                    }
+                    for (int i = 0; i < n; i++)
+                    {
+                        if (!_runningStripes.Contains(i)) StartStripe(i);
+                    }
+                    return;
+                }
+
                 double viewport = ReportScroll.ViewportHeight;
                 if (viewport <= 0) return;
 
@@ -234,11 +272,307 @@ namespace RandomDrawer
         }
 
         // ================================================================
+        // 高级报告：按可视区挂载行（虚拟化）
+        // ================================================================
+
+        /// <summary>视口滚动时调用：只有可视区快离开当前窗口时才重建行元素。</summary>
+        private void UpdateVirtualWindow(bool force = false)
+        {
+            try
+            {
+                if (_reportData == null || _reportData.IsSimple || _exportMode) return;
+                if (VirtualHost == null || ReportScroll == null || ReportContent == null) return;
+                if (VirtualHost.Visibility != Visibility.Visible || !IsVisible) return;
+                if (ReportContent.ActualWidth <= 1) return;
+
+                int total = VirtualRowCount;
+                if (total <= 0)
+                {
+                    VirtualHost.Children.Clear();
+                    VirtualHost.Height = 0;
+                    _virtualFirst = _virtualLast = -1;
+                    return;
+                }
+
+                double width = Math.Max(200.0, ReportContent.ActualWidth);
+                VirtualHost.Width = width;
+                // 整个行区的高度：让 ScrollViewer 的滚动范围与实际行数一致
+                VirtualHost.Height = total * ReportRowHeight;
+
+                double entriesTop;
+                try { entriesTop = VirtualHost.TranslatePoint(new Point(0, 0), ReportContent).Y; }
+                catch { return; }
+                if (double.IsNaN(entriesTop)) return;
+
+                double viewport = ReportScroll.ViewportHeight > 0 ? ReportScroll.ViewportHeight : 720.0;
+                double top = ReportScroll.VerticalOffset;
+
+                int first = (int)Math.Floor((top - entriesTop) / ReportRowHeight);
+                int last = (int)Math.Ceiling((top + viewport - entriesTop) / ReportRowHeight);
+                first = Math.Max(0, Math.Min(total - 1, first));
+                last = Math.Max(0, Math.Min(total - 1, last));
+
+                // 窗口上下各留约两屏：小范围滚动不重建，只有快滚出边缘才重新挂行
+                int buffer = Math.Max(40, (int)Math.Ceiling(viewport / ReportRowHeight) * 2);
+                int windowFirst = Math.Max(0, first - buffer);
+                int windowLast = Math.Min(total - 1, last + buffer);
+
+                if (!force && _virtualFirst >= 0 && _virtualLast >= _virtualFirst)
+                {
+                    int edge = Math.Max(30, last - first + 10);
+                    if (first >= _virtualFirst + edge && last <= _virtualLast - edge) return;
+                }
+
+                RebuildVirtualRows(windowFirst, windowLast);
+            }
+            catch (Exception ex)
+            {
+                RuntimeLog.Error(ex, "更新报告虚拟行失败");
+            }
+        }
+
+        /// <summary>重建 [first, last] 区间的行元素（其余行不挂在可视树上）。</summary>
+        private void RebuildVirtualRows(int first, int last)
+        {
+            if (VirtualHost == null || _reportData == null) return;
+
+            StopGifPlayers();
+            // 旧窗口的行元素马上要被移除；先停掉它们的斜纹时钟，
+            // 否则行对象虽然没了，动画时钟仍在跑（滚动几次后表现为动画「卡死」）。
+            foreach (var item in _stripeAnimations)
+            {
+                try { item.Move.BeginAnimation(TranslateTransform.XProperty, null); } catch { }
+            }
+            _stripeAnimations.Clear();
+            _runningStripes.Clear();
+            _rowTops.Clear();
+            _rowTopsWidth = -1;
+            VirtualHost.Children.Clear();
+
+            var rows = ReadVirtualRows(first, last);
+            double width = Math.Max(200.0, ReportContent != null ? ReportContent.ActualWidth : 940.0);
+
+            for (int i = 0; i < rows.Count; i++)
+            {
+                int index = first + i;
+                FrameworkElement row;
+                if (rows[i] == null)
+                {
+                    // 行缓存文件缺失 / 读失败时的空行：保持总高度，不伪造数据
+                    row = new Border { Height = ReportRowHeight };
+                }
+                else
+                {
+                    bool showBadge = _reportData.HasUp && !(HasPityRow && index == 0);
+                    row = BuildEntryRow(_reportData, rows[i], showBadge);
+                }
+
+                row.Width = width;
+                Canvas.SetTop(row, index * ReportRowHeight);
+                VirtualHost.Children.Add(row);
+            }
+
+            _virtualFirst = first;
+            _virtualLast = last;
+
+            // 新行刚挂到 Canvas 上、还没完成布局；ScrollChanged 里同步调用
+            // UpdateStripeAnimations 会因为 ActualHeight=0 直接返回。
+            // 等布局完成后再按可视区启动斜纹，避免「一滚动进度条动画就停」。
+            Dispatcher.BeginInvoke(new Action(UpdateStripeAnimations), DispatcherPriority.Loaded);
+        }
+
+        /// <summary>读取 [first, last] 区间（display 顺序：0 = 最新）的明细。</summary>
+        private List<GachaReportEntry> ReadVirtualRows(int first, int last)
+        {
+            var result = new List<GachaReportEntry>(Math.Max(0, last - first + 1));
+            if (_reportData == null) return result;
+
+            var entries = _reportData.Entries;
+            int offset = HasPityRow ? 1 : 0;
+            int fileKFirst = int.MaxValue, fileKLast = -1;
+
+            for (int i = first; i <= last; i++)
+            {
+                if (HasPityRow && i == 0)
+                {
+                    result.Add(new GachaReportEntry
+                    {
+                        Name = "？？？",
+                        Pulls = _reportData.CurrentPity,
+                        IsUp = true
+                    });
+                    continue;
+                }
+
+                int k = i - offset;   // 0 = 最新出金
+                if (entries != null && k >= 0 && k < entries.Count)
+                {
+                    result.Add(entries[entries.Count - 1 - k]);
+                    continue;
+                }
+
+                result.Add(null);
+                if (k < fileKFirst) fileKFirst = k;
+                if (k > fileKLast) fileKLast = k;
+            }
+
+            if (fileKLast >= fileKFirst)
+            {
+                var fromFile = ReadFileRows(fileKFirst, fileKLast);
+                int pos = 0;
+                for (int i = 0; i < result.Count && pos < fromFile.Count; i++)
+                {
+                    if (result[i] == null) result[i] = fromFile[pos++];
+                }
+            }
+
+            return result;
+        }
+
+        /// <summary>从行缓存文件读取 [kFirst, kLast] 区间（k：0 = 最新，越大越早），返回最新优先。</summary>
+        private List<GachaReportEntry> ReadFileRows(int kFirst, int kLast)
+        {
+            var list = new List<GachaReportEntry>();
+            if (_reportData == null || string.IsNullOrEmpty(_reportData.RowCacheFile)) return list;
+            if (!File.Exists(_reportData.RowCacheFile)) return list;
+
+            int total = _reportData.TotalRows;
+            int startLine = total - 1 - kLast;   // 文件按时间升序写：k 越大行号越小
+            int count = kLast - kFirst + 1;
+            if (startLine < 0 || count <= 0) return list;
+
+            try
+            {
+                var asc = GachaReportRowStore.ReadRange(_reportData.RowCacheFile, startLine, count);
+                for (int i = asc.Count - 1; i >= 0; i--) list.Add(asc[i]);
+            }
+            catch (Exception ex)
+            {
+                RuntimeLog.Error(ex, "读取报告行缓存失败");
+            }
+
+            return list;
+        }
+
+        /// <summary>
+        /// 导出长图 / PDF 前，把某一页（或某一个分块）覆盖到的行挂到 VirtualHost。
+        /// VisualBrush 只画已挂到可视树上的元素，所以必须按导出范围临时填充。
+        /// </summary>
+        private void EnsureExportRows(double contentTop, double contentBottom)
+        {
+            if (_reportData == null || _reportData.IsSimple || VirtualHost == null || ExportHost == null) return;
+            if (VirtualHost.Visibility != Visibility.Visible) return;
+            if (ReportContent == null) return;
+
+            int total = VirtualRowCount;
+            if (total <= 0) return;
+
+            double entriesTop;
+            try { entriesTop = VirtualHost.TranslatePoint(new Point(0, 0), ReportContent).Y; }
+            catch { return; }
+            if (double.IsNaN(entriesTop)) return;
+
+            int first = (int)Math.Floor((contentTop - entriesTop) / ReportRowHeight);
+            int last = (int)Math.Ceiling((contentBottom - entriesTop) / ReportRowHeight);
+            first = Math.Max(0, Math.Min(total - 1, first));
+            last = Math.Max(0, Math.Min(total - 1, last));
+            if (first > last) return;
+            // 导出按页/块顺序推进：已挂载的窗口覆盖本次范围就不重建，减少布局波动
+            if (_exportFirst >= 0 && _exportLast >= 0 && first >= _exportFirst && last <= _exportLast) return;
+
+            BuildExportRows(first, last);
+        }
+
+        /// <summary>
+        /// 导出用的行放到独立的 ExportHost，不动 VirtualHost 的视口窗口：
+        /// 遮罩是半透明的，页面必须保持正常显示，不能被导出过程清空。
+        /// </summary>
+        private void BuildExportRows(int first, int last)
+        {
+            if (ExportHost == null || _reportData == null) return;
+
+            ExportHost.Children.Clear();
+            ExportHost.Height = VirtualHost != null
+                ? Math.Max(1.0, VirtualHost.Height)
+                : Math.Max(1.0, VirtualRowCount * ReportRowHeight);
+            ExportHost.Width = Math.Max(200.0, ReportContent != null ? ReportContent.ActualWidth : 940.0);
+
+            var rows = ReadVirtualRows(first, last);
+            for (int i = 0; i < rows.Count; i++)
+            {
+                int index = first + i;
+                FrameworkElement row;
+                if (rows[i] == null)
+                {
+                    row = new Border { Height = ReportRowHeight };
+                }
+                else
+                {
+                    bool showBadge = _reportData.HasUp && !(HasPityRow && index == 0);
+                    row = BuildEntryRow(_reportData, rows[i], showBadge);
+                }
+
+                row.Width = ExportHost.Width;
+                Canvas.SetTop(row, index * ReportRowHeight);
+                ExportHost.Children.Add(row);
+            }
+
+            _exportFirst = first;
+            _exportLast = last;
+        }
+
+        /// <summary>导出结束：清掉导出窗口，恢复按可视区挂载。</summary>
+        private void ExitExportRows()
+        {
+            _exportMode = false;
+            _exportFirst = _exportLast = -1;
+            try
+            {
+                if (ExportHost != null)
+                {
+                    ExportHost.Children.Clear();
+                    ExportHost.Visibility = Visibility.Collapsed;
+                }
+
+                if (_reportData != null && !_reportData.IsSimple)
+                {
+                    if (VirtualHost != null) VirtualHost.Visibility = Visibility.Visible;
+                    _virtualFirst = _virtualLast = -1;
+                    UpdateVirtualWindow(force: true);
+                }
+            }
+            catch { }
+        }
+
+        /// <summary>渲染某页/某块前：显示导出窗口、隐藏视口窗口（遮罩下页面保持不动）。</summary>
+        private void BeginExportRender()
+        {
+            try
+            {
+                if (VirtualHost != null) VirtualHost.Visibility = Visibility.Collapsed;
+                if (ExportHost != null) ExportHost.Visibility = Visibility.Visible;
+            }
+            catch { }
+        }
+
+        /// <summary>渲染结束：隐藏导出窗口、恢复视口窗口。</summary>
+        private void EndExportRender()
+        {
+            try
+            {
+                if (ExportHost != null) ExportHost.Visibility = Visibility.Collapsed;
+                if (VirtualHost != null && _reportData != null && !_reportData.IsSimple)
+                    VirtualHost.Visibility = Visibility.Visible;
+            }
+            catch { }
+        }
+
+        // ================================================================
         // 页面进入 / 退出动画
         // ================================================================
         // 进场动画期间先不渲染报告，等动画播完再显示（优先保证动画流畅）
         private bool _enterAnimating;
-        private (GachaReportData Data, string PoolDir, System.Diagnostics.Stopwatch Timer)? _pendingReport;
+        private (GachaReportData Data, string PoolDir, System.Diagnostics.Stopwatch Timer, bool SaveCache)? _pendingReport;
 
         public void PlayEnterAnimation(Action onComplete)
         {
@@ -291,7 +625,7 @@ namespace RandomDrawer
             var pending = _pendingReport;
             _pendingReport = null;
             if (pending.HasValue)
-                ApplyReport(pending.Value.Data, pending.Value.PoolDir, pending.Value.Timer);
+                ApplyReport(pending.Value.Data, pending.Value.PoolDir, pending.Value.Timer, pending.Value.SaveCache);
 
             onComplete?.Invoke();
         }
@@ -300,7 +634,29 @@ namespace RandomDrawer
         {
             StopLoading();
             try { StopGifPlayers(); } catch { }
-            try { if (EntriesHost != null) EntriesHost.Children.Clear(); } catch { }
+            try
+            {
+                if (EntriesHost != null) EntriesHost.Children.Clear();
+                // 3.79.1-Snapshot-3：离开报告页释放虚拟化行、分段缓存与头像位图，
+                // 避免几万行报告的图像/元素在页面缓存里常驻。
+                if (VirtualHost != null) VirtualHost.Children.Clear();
+                if (ExportHost != null)
+                {
+                    ExportHost.Children.Clear();
+                    ExportHost.Visibility = Visibility.Collapsed;
+                }
+                _reportData = null;
+                _virtualFirst = _virtualLast = -1;
+                _exportFirst = _exportLast = -1;
+                _exportMode = false;
+                _stripeAnimations.Clear();
+                _runningStripes.Clear();
+                _rowTops.Clear();
+                _rowTopsWidth = -1;
+                _avatarBitmaps.Clear();
+                _pendingReport = null;
+            }
+            catch { }
 
             // 3.42：返回主界面时整个页面向下淡出
             SlideInAnimationHelper.PlaySlideOut(Root, 0, 60, onComplete);
@@ -445,6 +801,13 @@ namespace RandomDrawer
             StartProgressAnimation();
 
             // 统计放到后台线程，界面（Win10 转圈）保持流畅；结果回到 UI 线程再渲染
+            // 3.79.1-Snapshot-3：历史与语言都没变时直接读回聚合结果，跳过统计分析
+            if (ReportCache.TryLoad(poolDir, out var cached))
+            {
+                ApplyReport(cached, poolDir, reportTimer, saveCache: false);
+                return;
+            }
+
             System.Threading.Tasks.Task.Run(() =>
             {
                 GachaReportData result;
@@ -467,7 +830,7 @@ namespace RandomDrawer
         }
 
         /// <summary>把后台算好的报告渲染到界面（必须在 UI 线程执行）。</summary>
-        private async void ApplyReport(GachaReportData data, string poolDir, System.Diagnostics.Stopwatch reportTimer)
+        private async void ApplyReport(GachaReportData data, string poolDir, System.Diagnostics.Stopwatch reportTimer, bool saveCache = true)
         {
             EnsureUiSyncContext();
             try
@@ -475,7 +838,7 @@ namespace RandomDrawer
                 // 进场动画还没播完：先缓存，等动画结束后再渲染，避免掉帧
                 if (_enterAnimating)
                 {
-                    _pendingReport = (data, poolDir, reportTimer);
+                    _pendingReport = (data, poolDir, reportTimer, saveCache);
                     return;
                 }
 
@@ -488,7 +851,7 @@ namespace RandomDrawer
                 _analyzing = false;
                 RuntimeLog.Info($"抽取报告完成：卡池={_reportPoolName}，条目={data.Entries?.Count ?? 0}，摘要={data.Summary}，耗时={reportTimer.ElapsedMilliseconds}ms");
 
-                if (!string.IsNullOrEmpty(poolDir)) ReportCache.Save(poolDir);
+                if (saveCache && !string.IsNullOrEmpty(poolDir)) ReportCache.Save(poolDir, data);
 
                 // 加载完成：进度条瞬间到 100%，短暂停留后隐藏遮罩并淡入报告
                 StopLoading();
@@ -593,16 +956,51 @@ namespace RandomDrawer
                 TxtFooterIcon.Visibility = (hasUsableReport && !data.IsSimple) ? Visibility.Visible : Visibility.Collapsed;
 
             EntriesHost.Children.Clear();
+            VirtualHost.Children.Clear();
+            if (ExportHost != null)
+            {
+                ExportHost.Children.Clear();
+                ExportHost.Visibility = Visibility.Collapsed;
+            }
+            _exportFirst = _exportLast = -1;
+            _reportData = data;
+            _virtualFirst = _virtualLast = -1;
+
             if (data.IsSimple)
             {
+                RowHostGrid.Visibility = Visibility.Collapsed;
+                EntriesHost.Visibility = Visibility.Visible;
                 EntriesHost.HorizontalAlignment = HorizontalAlignment.Center;
                 EntriesHost.MaxWidth = 720;
             }
             else
             {
-                EntriesHost.HorizontalAlignment = HorizontalAlignment.Stretch;
-                EntriesHost.MaxWidth = 940;
-                EntriesHost.Margin = new Thickness(0, 12, 0, 0);
+                // 只有「统计时写过行缓存文件」的高级报告才虚拟化；手工构造的数据 / 缓存回放没有文件时
+                // 退回全量挂载，保持旧渲染路径可用。
+                bool canVirtualize = data.TotalRows > 0
+                    && !string.IsNullOrEmpty(data.RowCacheFile)
+                    && File.Exists(data.RowCacheFile);
+
+                if (canVirtualize)
+                {
+                    EntriesHost.Visibility = Visibility.Collapsed;
+                    RowHostGrid.Visibility = Visibility.Visible;
+                    RowHostGrid.HorizontalAlignment = HorizontalAlignment.Stretch;
+                    RowHostGrid.MaxWidth = 940;
+                    RowHostGrid.Margin = new Thickness(0, 12, 0, 0);
+                    double hostHeight = VirtualRowCount * ReportRowHeight;
+                    RowHostGrid.Height = hostHeight;
+                    VirtualHost.Height = hostHeight;
+                    VirtualHost.Width = Math.Max(200.0, ReportContent.ActualWidth);
+                }
+                else
+                {
+                    RowHostGrid.Visibility = Visibility.Collapsed;
+                    EntriesHost.Visibility = Visibility.Visible;
+                    EntriesHost.HorizontalAlignment = HorizontalAlignment.Stretch;
+                    EntriesHost.MaxWidth = 940;
+                    EntriesHost.Margin = new Thickness(0, 12, 0, 0);
+                }
             }
 
             if (data.IsSimple)
@@ -622,10 +1020,21 @@ namespace RandomDrawer
                 return;
             }
 
-            var rows = new List<FrameworkElement>();
+            // 只有真正启用虚拟化（上面的 RowHostGrid 已切到 Visible）时才走窗口挂载：
+            // VirtualHost 自身默认就是 Visible，单看它会把「手工构造 / 缓存回放」的报告
+            // （没有行缓存文件）也导进虚拟化分支，UpdateVirtualWindow 取不到行，页面就一片空白。
+            if (RowHostGrid.Visibility == Visibility.Visible && VirtualHost.Visibility == Visibility.Visible)
+            {
+                // 高级规则池：最新记录排在最上方（从新到旧）；「？？？」已垫抽数仍固定在最前。
+                // 首屏只建可见区附近的一小段，等布局完成后按实际视口再挂一次。
+                Dispatcher.BeginInvoke(new Action(() => UpdateVirtualWindow(force: true)), DispatcherPriority.Loaded);
+                return;
+            }
 
-            // 已垫抽数（距上次出金）
-            if (data.HasData && data.CurrentPity > 0)
+            // 全量高级渲染（无行缓存文件时的回退路径，测试与缓存回放也走这里）
+            var rows = new List<FrameworkElement>();
+            bool showPity = data.HasData && data.CurrentPity > 0;
+            if (showPity)
             {
                 rows.Add(BuildEntryRow(data, new GachaReportEntry
                 {
@@ -634,11 +1043,8 @@ namespace RandomDrawer
                     IsUp = true
                 }, showBadge: false));
             }
-
-            // ★ 高级规则池：最新记录排在最上方（从新到旧）；「？？？」已垫抽数仍固定在最前。
             for (int i = data.Entries.Count - 1; i >= 0; i--)
-                rows.Add(BuildEntryRow(data, data.Entries[i], showBadge: data.HasUp));   // 群星跃迁没有 UP，不画「歪」标记
-
+                rows.Add(BuildEntryRow(data, data.Entries[i], showBadge: data.HasUp));
             AddRowsBatched(rows);
         }
 
@@ -764,7 +1170,7 @@ namespace RandomDrawer
         {
             try
             {
-                if (string.Equals(Path.GetExtension(path), ".gif", StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(Path.GetExtension(path), ".gif", StringComparison.OrdinalIgnoreCase) && !_exportMode)
                 {
                     var player = new GifPlayer(path);
                     if (player.HasFrames)
@@ -842,7 +1248,9 @@ namespace RandomDrawer
                 Text = entry.Name ?? "",
                 FontSize = 14,
                 VerticalAlignment = VerticalAlignment.Center,
-                TextWrapping = TextWrapping.Wrap,
+                // 虚拟化按固定行高排版：名称一律单行省略，超长时由全局省略号提示显示全文
+                TextWrapping = TextWrapping.NoWrap,
+                TextTrimming = TextTrimming.CharacterEllipsis,
                 Margin = new Thickness(0, 0, 8, 0),
                 Foreground = NameBrushFor(entry)
             };
@@ -1047,7 +1455,8 @@ namespace RandomDrawer
 
                 // 行数很多时不再逐行播放斜纹动画，几百条同时循环动画会让整个页面卡住
                 // 斜纹动画登记：由 UpdateStripeAnimations 按「当前可见 + 最多 10 个」启动
-                if (!App.IsAnimationDisabled)
+                // 导出窗口的临时行不登记（否则会打乱视口行的动画索引）
+                if (!App.IsAnimationDisabled && !_exportMode)
                     _stripeAnimations.Add(new StripeAnim(row, stripeMove));
             }
             else
@@ -1076,12 +1485,24 @@ namespace RandomDrawer
             Grid.SetColumn(barHost, 2);
             row.Children.Add(barHost);
 
-            // ---- 歪标记（向右倾斜 10°） ----
+            // ---- 歪标记：短文本为圆章（倾斜 15°）；导入语言文本过长时改为胶囊、水平放平 ----
             if (showBadge && !entry.IsUp)
             {
+                string badgeText = LocalizationService.Get("GachaReport.BadgeOffRate");
+                // 3.79.1-Snapshot-3：语言文件可用 \uXXXX 引用 Windows 图标（如 \uE711 取消图标），
+                // 命中私有区字符时改用 Segoe MDL2 Assets，避免普通字体渲染出很小的字形。
+                bool iconBadge = ContainsIconGlyph(badgeText);
+                FontFamily badgeFont = iconBadge ? new FontFamily("Segoe MDL2 Assets") : new FontFamily("Segoe UI");
+                double pixelsPerDip = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+                var badgeTypeface = new Typeface(badgeFont, FontStyles.Normal, FontWeights.Bold, FontStretches.Normal);
+                var badgeFormatted = new FormattedText(badgeText, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, badgeTypeface, 15.0, Brushes.Black, pixelsPerDip);
+                double badgeTextWidth = badgeFormatted.WidthIncludingTrailingWhitespace;
+                // 圆章内可用宽度约 26（34 - 2×边框 - 左右留白）；超过则用胶囊形并放平
+                bool capsuleBadge = badgeTextWidth > 26.0;
+
                 var badge = new Border
                 {
-                    Width = 34,
+                    Width = capsuleBadge ? Math.Min(160.0, badgeTextWidth + 16.0) : 34.0,
                     Height = 34,
                     CornerRadius = new CornerRadius(17),
                     BorderThickness = new Thickness(2),
@@ -1092,16 +1513,22 @@ namespace RandomDrawer
                     RenderTransformOrigin = new Point(0.5, 0.5)
                 };
 
-                badge.RenderTransform = new RotateTransform(15);
+                // 胶囊形放平（文字不再倾斜）；圆章保持向右倾斜
+                if (!capsuleBadge)
+                {
+                    badge.RenderTransform = new RotateTransform(15);
+                }
 
                 badge.Child = new TextBlock
                 {
-                    Text = LocalizationService.Get("GachaReport.BadgeOffRate"),
-                    FontSize = 15,
+                    Text = badgeText,
+                    FontFamily = badgeFont,
+                    FontSize = capsuleBadge ? 13 : 15,
                     FontWeight = FontWeights.Bold,
                     Foreground = FrozenBrush(Color.FromRgb(0xD3, 0x2F, 0x2F)),
                     HorizontalAlignment = HorizontalAlignment.Center,
-                    VerticalAlignment = VerticalAlignment.Center
+                    VerticalAlignment = VerticalAlignment.Center,
+                    TextTrimming = TextTrimming.CharacterEllipsis
                 };
 
                 Grid.SetColumn(badge, 3);
@@ -1109,6 +1536,17 @@ namespace RandomDrawer
             }
 
             return row;
+        }
+
+        /// <summary>语言文本里是否含私有区图标字符（\uE000-\uF8FF，Segoe MDL2 Assets 等图标字体使用）。</summary>
+        private static bool ContainsIconGlyph(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return false;
+            foreach (char ch in text)
+            {
+                if (ch >= '\uE000' && ch <= '\uF8FF') return true;
+            }
+            return false;
         }
 
         // ================================================================
@@ -1371,12 +1809,11 @@ namespace RandomDrawer
         {
             shared = false;
             copiedMessage = LocalizationService.Get("GachaReport.CopiedToClipboard");
+            ReportShareDialog dlg = null;
 
             try
             {
-                ReportShareDialog dlg = images != null && images.Count > 1
-                    ? new ReportShareDialog(images, paths, pdfPath)
-                    : new ReportShareDialog(images?[0], paths != null && paths.Count > 0 ? paths[0] : "", pdfPath);
+                dlg = new ReportShareDialog(images, paths, pdfPath);
 
                 dlg.Owner = Window.GetWindow(this);
 
@@ -1390,6 +1827,20 @@ namespace RandomDrawer
                 RuntimeLog.Error(ex, "显示分享弹窗失败");
                 try { FloatingOverlay.CloseAll(); } catch { }
                 return false;
+            }
+            finally
+            {
+                // 长报告的 PDF 预览会一次持有几十张全尺寸页位图；关掉弹窗后立刻断开引用并回收，
+                // 位图在 LOH 上，还要压缩一次大对象堆，否则空闲时进程可能停在 GB 级。
+                long managedBefore = GC.GetTotalMemory(true) / (1024 * 1024);
+                try { dlg?.ReleaseImages(); } catch { }
+                dlg = null;
+                try { (images as List<BitmapSource>)?.Clear(); } catch { }
+                try { System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce; } catch { }
+                GC.Collect(2, GCCollectionMode.Forced, true, true);
+                GC.WaitForPendingFinalizers();
+                GC.Collect(2, GCCollectionMode.Forced, true, true);
+                RuntimeLog.Info($"分享预览释放：托管 {managedBefore}MB -> {GC.GetTotalMemory(false) / (1024 * 1024)}MB，工作集 {Environment.WorkingSet / (1024 * 1024)}MB");
             }
         }
 
@@ -1492,7 +1943,7 @@ namespace RandomDrawer
         // 分页图顶部留给「随机抽取器 … 第X张，共N张」标注的高度（DIP）
         private const double SharePageHeaderPad = 44;
         // 「报告过长」询问弹窗的正文：只有最新版本用这一句，测试直接比对这条常量。
-        private static readonly string LongReportPrompt =
+        private static string LongReportPrompt =>
             LocalizationService.Get("GachaReport.LongReportPrompt");
         // 拆图时每张的高度（像素）
         private const int SharePagePixelHeight = 8000;
@@ -1535,7 +1986,15 @@ namespace RandomDrawer
         /// 并按目标像素宽度反推倍率（不压缩宽度分辨率）。
         /// ★ async 版：每渲染完一块就 await 让出 UI，遮罩下面的页面动画能连续播。
         /// </summary>
+        /// <summary>分页渲染入口：导出期间临时按页挂载虚拟化行，结束后恢复可视区挂载。</summary>
         private async System.Threading.Tasks.Task<List<BitmapSource>> RenderReportPagesAsync(int pagePixelHeight, Action<double> onProgress = null, bool pdfMode = false)
+        {
+            _exportMode = true;
+            try { return await RenderReportPagesCoreAsync(pagePixelHeight, onProgress, pdfMode); }
+            finally { ExitExportRows(); }
+        }
+
+        private async System.Threading.Tasks.Task<List<BitmapSource>> RenderReportPagesCoreAsync(int pagePixelHeight, Action<double> onProgress = null, bool pdfMode = false)
         {
             var pages = new List<BitmapSource>();
             if (ReportContent == null) return pages;
@@ -1588,6 +2047,10 @@ namespace RandomDrawer
             {
                 double startDip = ranges[p].Item1;
                 double sliceDip = ranges[p].Item2;
+
+                // 虚拟化行区：导出只画已挂到可视树上的元素，渲染本页前挂好本页覆盖的行
+                EnsureExportRows(startDip, startDip + sliceDip);
+                ReportContent.UpdateLayout();
                 bool isFirst = Math.Abs(startDip) < 0.5;
                 bool isLast = Math.Abs(startDip + sliceDip - contentH) < 1.0;
 
@@ -1607,6 +2070,9 @@ namespace RandomDrawer
                 int destY = 0;
                 while (destY < pageH)
                 {
+                    BeginExportRender();
+                    // 可见性刚切换，必须先完成布局再采样，否则 VisualBrush 抓到的是旧画面（空白）
+                    ReportContent.UpdateLayout();
                     // ★ 每块 800 px：块越小，UI 线程单次阻塞越短，动画和进度条就越顺
                     int tileH = Math.Min(ShareTilePixelHeight, pageH - destY);
                     double tileDipH = tileH / scale;
@@ -1650,6 +2116,7 @@ namespace RandomDrawer
 
                     var tile = new RenderTargetBitmap(outW, tileH, 96 * scale, 96 * scale, PixelFormats.Pbgra32);
                     tile.Render(visual);
+                    EndExportRender();
 
                     // 直接写进位图的后备缓冲，省掉一次 byte[] 拷贝（大图时这一步很贵）
                     WriteTileInto(bitmap, tile, destY, outW, tileH);
@@ -1813,6 +2280,21 @@ namespace RandomDrawer
 
                 foreach (UIElement child in root.Children)
                 {
+                    // 虚拟化的行区：按固定行高逐行切分，不按实际挂载的少量子元素切
+                    if (ReferenceEquals(child, RowHostGrid))
+                    {
+                        if (RowHostGrid.Visibility != Visibility.Visible) continue;
+                        double vTop = 0;
+                        try { vTop = RowHostGrid.TransformToAncestor(root).Transform(new Point(0, 0)).Y; } catch { continue; }
+                        int vCount = VirtualRowCount;
+                        for (int i = 0; i < vCount; i++)
+                        {
+                            double t = vTop + i * ReportRowHeight;
+                            spans.Add(new Tuple<double, double>(t, t + ReportRowHeight));
+                        }
+                        continue;
+                    }
+
                     double h = (child as FrameworkElement)?.ActualHeight ?? 0;
                     // 单个子元素比一页还高，且它是容器：下钻一层，用它的子元素做切点
                     if (h > pageHeightDip && child is Panel inner && inner.Children.Count > 1)
@@ -1863,7 +2345,15 @@ namespace RandomDrawer
         ///   偏移一起画进去，导致右侧「歪」标记被裁掉），并按分块渲染后拼接，
         ///   避免超长图片超过渲染纹理上限而出现大片空白。
         /// </summary>
+        /// <summary>单张长图入口：导出期间按分块临时挂载虚拟化行，结束后恢复。</summary>
         private async System.Threading.Tasks.Task<BitmapSource> RenderReportBitmapAsync(Action<double> onProgress = null)
+        {
+            _exportMode = true;
+            try { return await RenderReportBitmapCoreAsync(onProgress); }
+            finally { ExitExportRows(); }
+        }
+
+        private async System.Threading.Tasks.Task<BitmapSource> RenderReportBitmapCoreAsync(Action<double> onProgress = null)
         {
             if (ReportContent == null) return null;
 
@@ -1923,6 +2413,12 @@ namespace RandomDrawer
 
                     // 当前分块对应的内容起点（相对于整张长图的顶部）
                     double srcY = y0 - outerPad;
+
+                    // 虚拟化行区：本块覆盖到的行先挂到可视树，否则 VisualBrush 取不到
+                    EnsureExportRows(srcY, srcY + tileDipH + ReportRowHeight);
+                    BeginExportRender();
+                    ReportContent.UpdateLayout();
+
                     var brush = new VisualBrush(ReportContent)
                     {
                         Stretch = Stretch.Fill,
@@ -1944,6 +2440,7 @@ namespace RandomDrawer
 
                 var tile = new RenderTargetBitmap(outW, tileH, 96 * scale, 96 * scale, PixelFormats.Pbgra32);
                 tile.Render(visual);
+                EndExportRender();
 
                 WriteTileInto(bitmap, tile, destY, outW, tileH);
 
@@ -2133,7 +2630,11 @@ namespace RandomDrawer
             if (historyTicks != 0 && pageCachePaths.Count == pages.Count)
                 ReportShareCache.SavePdf(poolDir, historyTicks, path, pageCachePaths);
 
-            ShowPdfPreview(pages, path);
+            // 页面 JPEG 都已经落盘时，把路径交给弹窗按需解码，别让几十页位图常驻。
+            if (pageCachePaths.Count == pages.Count && pageCachePaths.All(p => !string.IsNullOrEmpty(p) && File.Exists(p)))
+                ShowPdfPreview(pageCachePaths, path);
+            else
+                ShowPdfPreview(pages, path);
         }
 
         /// <summary>
@@ -2150,18 +2651,31 @@ namespace RandomDrawer
                 if (cachedTicks != historyTicks) return false;
                 if (!ReportShareCache.IsValidPdf(cachedPdf)) return false;
 
-                var images = await LoadCachedImagesAsync(cachedPages, LocalizationService.Get("GachaReport.LoadingPdfPreview"));
-                if (images.Count != cachedPages.Count) return false;
-                foreach (var img in images) if (img == null) return false;
+                // 不再一次性解码全部页：把缓存路径交给预览弹窗，按需解码当前页 + 96px 缩略图，
+                // 几十页的预览也只占一张大图的内存。
+                if (cachedPages == null || cachedPages.Count == 0) return false;
+                foreach (var p in cachedPages) if (string.IsNullOrEmpty(p) || !File.Exists(p)) return false;
 
                 RuntimeLog.Info($"复用 PDF 缓存：{cachedPdf}（{cachedPages.Count} 页）");
-                ShowPdfPreview(images, cachedPdf);
+                ShowPdfPreview(cachedPages, cachedPdf);
                 return true;
             }
             catch { return false; }
         }
 
-        /// <summary>用分享弹窗预览 PDF（传入用于预览的页面图片 + PDF 路径）。</summary>
+        /// <summary>用分享弹窗预览 PDF：只传页面文件路径，弹窗内部按需解码（省内存）。</summary>
+        private void ShowPdfPreview(IList<string> pagePaths, string pdfPath)
+        {
+            try
+            {
+                bool shared;
+                string copied;
+                TryShowShareDialog(null, pagePaths, out shared, out copied, pdfPath);
+            }
+            catch { }
+        }
+
+        /// <summary>用分享弹窗预览 PDF（传入已解码的页面图片 + PDF 路径）。</summary>
         private void ShowPdfPreview(IList<BitmapSource> pages, string pdfPath)
         {
             try

@@ -270,6 +270,12 @@ namespace RandomDrawer
                     BtnHistory.Margin = new Thickness(0, 0, 10, 2);
                 }
                 if (RightGrid != null) RightGrid.VerticalAlignment = VerticalAlignment.Bottom;
+                if (AnimColumn != null)
+                {
+                    // 3.80.0-Snapshot-8：开关底衬与右侧抽取按钮同底边（按钮底部留 2，这里也留 2）
+                    AnimColumn.VerticalAlignment = VerticalAlignment.Bottom;
+                    AnimColumn.Margin = new Thickness(0, 0, 8, 2);
+                }
                 // 3.76.11：1 次抽取也改成底对齐（和「多次抽取」同一条底边）——
                 // 之前是 Center，详细布局底衬只有 40 高时会被抬高 4px，两个按钮看着不齐
                 if (BtnDraw1 != null)
@@ -290,41 +296,46 @@ namespace RandomDrawer
         /// <summary>
         /// 3.76：简洁布局里「抽取动画」和「不重复抽取」必须一样大、行高一致，
         /// 否则底衬会比底部按钮高、把布局顶上去。这里每次刷新可见性时都重新对齐一次。
+        /// 3.80.0-Snapshot-8：简洁布局的底衬高度改为与右侧按钮一致（40），
+        /// 两行开关统一 20 行高（20 + 20 = 40），单行时也能在 40 内居中，不再比按钮高 4px；
+        /// 开关缩到 0.55，保证图标在两行 20 的高度里完整显示（不被上下裁掉）。
         /// </summary>
         private void ApplyToggleVisualScale()
         {
             try
             {
                 bool compact = IsCompactLayout;
-                // 3.76：详细布局底行 20，两个开关统一缩到 0.5 才能完整显示；简洁布局保持 0.6
-                double scale = compact ? 0.6 : 0.5;
+                // 详细布局底行 20，两个开关统一缩到 0.5 才能完整显示；简洁布局 0.55
+                double scale = compact ? 0.55 : 0.5;
 
                 if (ChkDrawAnimation != null)
                     ChkDrawAnimation.LayoutTransform = new ScaleTransform(scale, scale);
                 if (ChkNoRepeat != null)
                     ChkNoRepeat.LayoutTransform = new ScaleTransform(scale, scale);
                 if (ChkNoRepeatCompact != null)
-                    ChkNoRepeatCompact.LayoutTransform = new ScaleTransform(0.6, 0.6);
+                    ChkNoRepeatCompact.LayoutTransform = new ScaleTransform(0.55, 0.55);
 
+                // 3.80.0-Snapshot-8：简洁 / 详细统一 20 行高（两行正好 40，与按钮同高）
                 if (AnimRow != null)
                 {
-                    AnimRow.Height = compact ? 22 : 20;
+                    AnimRow.Height = 20;
                     AnimRow.HorizontalAlignment = HorizontalAlignment.Left;
                     AnimRow.Margin = new Thickness(0);
                 }
-                if (NoRepeatRow != null) NoRepeatRow.Height = 22;
+                if (NoRepeatRow != null) NoRepeatRow.Height = 20;
 
                 if (BtnViewReport != null)
                 {
-                    BtnViewReport.Height = compact ? 22 : 20;
+                    BtnViewReport.Height = 20;
                     BtnViewReport.Padding = compact
-                        ? new Thickness(8, 4, 8, 4)
+                        ? new Thickness(8, 3, 8, 3)
                         : new Thickness(8, 1, 8, 1);
                 }
 
                 if (ChkDrawAnimationShell != null)
                 {
-                    ChkDrawAnimationShell.Height = compact ? 44 : 40;
+                    // 3.80.0-Snapshot-8：底衬统一 40，与「1 次抽取 / 多次抽取」按钮同高
+                    ChkDrawAnimationShell.Height = 40;
                     ChkDrawAnimationShell.Padding = new Thickness(8, 0, 8, 0);
                 }
             }
@@ -1797,6 +1808,12 @@ namespace RandomDrawer
                 // 3.77：缩略图卡片（整卡圆角 / 悬浮主题框 / 选中呼吸渐变）优先
                 if (!TryBuildThumbCard(btn, pool, i))
                 {
+                    // 3.80.0-Snapshot-3：缩略图卡片装配到一半失败时，清掉它留下的本地值，
+                    // 否则纯文字卡片会沿用「透明背景 / 0 边框 / 0 最小高度」而显示异常。
+                    btn.ClearValue(Control.BackgroundProperty);
+                    btn.ClearValue(Control.BorderThicknessProperty);
+                    btn.ClearValue(FrameworkElement.MinHeightProperty);
+                    btn.ClearValue(ContentControl.ContentProperty);
                     btn.Content = BuildPoolButtonContent(pool);
                     btn.Style = (Style?)TryFindResource(App.MainBackgroundBlur ? "AcrylicPoolButtonStyle" : "PoolButtonStyle")
                                 ?? (Style?)TryFindResource("PoolButtonStyle");
@@ -1883,10 +1900,14 @@ namespace RandomDrawer
             return dock;
         }
 
-        /// <summary>3.77：铺满卡片的缩略图内容（名字可选，锁图标在右上角）。</summary>
-        private FrameworkElement BuildPoolThumbContent(PoolInfo pool, string displayText, bool isLocked)
+        /// <summary>3.80.0-Snapshot-3：缩略图卡片 —— 与「编辑卡池封面 → 缩略图」预览同一套画法：
+        /// 一个带圆角的 Border 就是整张卡片（缩略图放在 Background 上，圆角会把图片一起裁掉），
+        /// 上面再叠一层同样圆角的「选中描边」；卡池名与锁图标叠在图片上。
+        /// 选中时只显示这层 2px 描边、由它跟着呼吸渐变，卡片图片区域的尺寸完全不变，
+        /// 所以缩略图不会再被缩放；悬浮时只改描边颜色。</summary>
+        private Grid BuildPoolThumbCard(PoolInfo pool, string displayText, bool isLocked, BitmapSource thumb)
         {
-            var layout = new Grid { ClipToBounds = true };
+            var inner = new Grid { ClipToBounds = true };
 
             bool showText = PoolCover.GetThumbShowText(pool.Dir);
             if (showText)
@@ -1904,7 +1925,7 @@ namespace RandomDrawer
                         ?? (ThemeManager.GetBrush("Fg_333333") is SolidColorBrush b ? b.Color : Color.FromRgb(0x33, 0x33, 0x33))),
                     // 3.78（snapshot-3）：卡片上的卡池名不再加文字阴影
                 };
-                layout.Children.Add(textBlock);
+                inner.Children.Add(textBlock);
             }
 
             if (isLocked)
@@ -1920,10 +1941,94 @@ namespace RandomDrawer
                     Margin = new Thickness(0, 4, 6, 0),
                     Effect = new DropShadowEffect { Color = Colors.Black, BlurRadius = 6, ShadowDepth = 0, Opacity = 0.8 },
                 };
-                layout.Children.Add(lockIcon);
+                inner.Children.Add(lockIcon);
             }
 
-            return layout;
+            double radius = PoolCover.GetThumbRadius(pool.Dir);
+            var corner = new CornerRadius(radius > 0.5 ? radius : 0);
+            var borderBrush = new SolidColorBrush(GetIdleBorderColor());
+
+            var card = new Border
+            {
+                // 缩略图放在 Background 上：Border 会按圆角把图片一起裁掉，圆角处不会露出直角
+                Background = new ImageBrush(thumb) { Stretch = Stretch.Uniform },
+                BorderBrush = borderBrush,
+                BorderThickness = new Thickness(1),
+                CornerRadius = corner,
+                ClipToBounds = true,
+                SnapsToDevicePixels = true,
+                UseLayoutRounding = true,
+                Child = inner,
+            };
+
+            // 选中时的加粗描边：与卡片同圆角、共享同一个画刷（呼吸渐变同时作用在这一层）
+            var outline = new Border
+            {
+                BorderBrush = borderBrush,
+                BorderThickness = new Thickness(2),
+                CornerRadius = corner,
+                Background = Brushes.Transparent,
+                IsHitTestVisible = false,
+                Visibility = Visibility.Collapsed,
+                SnapsToDevicePixels = true,
+            };
+            // 卡片 Tag 指向描边层，选中状态切换时直接取用
+            card.Tag = outline;
+
+            var host = new Grid { Background = Brushes.Transparent };
+            host.Children.Add(card);
+            host.Children.Add(outline);
+            return host;
+        }
+
+        /// <summary>3.80.0-Snapshot-3：缩略图卡片的尺寸自适应 —— 宽度跟随卡池列表，
+        /// 高度按缩略图比例计算（上下限与「编辑卡池封面」预览的 420 宽 / 70~680 高基准一致），
+        /// 圆角最大不超过卡片短边的一半，任何比例的图片都能完整地放进列表。</summary>
+        private static void FitThumbCard(Button btn, Grid host, BitmapSource thumb, double radius)
+        {
+            try
+            {
+                if (btn == null || host == null || thumb == null || thumb.PixelWidth <= 0) return;
+
+                var card = host.Children.OfType<Border>().FirstOrDefault();
+                if (card == null) return;
+
+                double width = btn.ActualWidth;
+                if (width <= 1)
+                {
+                    // 首次布局前按钮宽度还是 0：先用列表可用宽度估算，SizeChanged 时再纠正
+                    width = btn.Parent is FrameworkElement parent && parent.ActualWidth > 1
+                        ? parent.ActualWidth
+                        : 154.0;
+                }
+
+                const double baseWidth = 420.0;
+                double minHeight = width * 70.0 / baseWidth;
+                double maxHeight = width * 680.0 / baseWidth;
+
+                // 缩略图铺在边框内侧的背景区域：先按内容区宽度还原出「图片比例的高度」，
+                // 再加上下边框（卡片自身边框固定 1px，选中描边由独立一层负责，不挤压图片）。
+                // 高度不取整 —— 取整会让内容区比例与图片比例差半个像素，图片上下就会留一条细缝。
+                const double borderThickness = 1.0;
+                double contentWidth = Math.Max(1.0, width - borderThickness * 2.0);
+                double imgRatio = thumb.PixelHeight > 0 ? (double)thumb.PixelWidth / thumb.PixelHeight : 1.0;
+                double height = contentWidth / imgRatio + borderThickness * 2.0;
+                height = Math.Max(minHeight, Math.Min(height, maxHeight));
+
+                // Height 初值是 NaN（Auto），NaN 与任何数比较都为 false，必须单独判断，
+                // 否则第一次永远写不进高度，卡片会被文字高度撑到很矮。
+                if (double.IsNaN(card.Height) || Math.Abs(card.Height - height) > 0.5) card.Height = height;
+
+                // 圆角：卡片与选中描边同步，且不超过卡片短边的一半
+                double r = radius <= 0.5 ? 0 : Math.Min(radius, Math.Min(width, height) / 2.0);
+                if (Math.Abs(card.CornerRadius.TopLeft - r) > 0.05)
+                {
+                    var corner = new CornerRadius(r);
+                    foreach (Border border in host.Children.OfType<Border>())
+                        border.CornerRadius = corner;
+                }
+            }
+            catch { }
         }
 
         // ---------------------------------------------------------------------
@@ -1969,35 +2074,21 @@ namespace RandomDrawer
                 Style? thumbStyle = (Style?)TryFindResource("ThumbPoolButtonStyle");
                 if (thumbStyle != null) btn.Style = thumbStyle;
                 btn.Padding = new Thickness(0);
-                // 3.78：按图片比例自适应高度、宽度跟列表走，用 Uniform 保证整张图都在卡片里（不裁剪）
-                btn.Background = new ImageBrush(thumb) { Stretch = Stretch.Uniform };
-                btn.Content = BuildPoolThumbContent(pool, pool.UniqueName ?? "", pool.IsLocked);
+                btn.Background = Brushes.Transparent;
+                btn.BorderThickness = new Thickness(0);
+                btn.MinHeight = 0;
 
-                // 3.77.0-snapshot-6：Border 只把「边框」画成圆角，Background 的图片不会被裁成圆角，
-                // 所以整卡圆角还要给按钮加几何裁剪，缩略图才会真正变成圆角卡片。
                 double radius = PoolCover.GetThumbRadius(pool.Dir);
+                Grid host = BuildPoolThumbCard(pool, pool.UniqueName ?? "", pool.IsLocked, thumb);
+                btn.Content = host;
+                if (host.Children[0] is Border card && card.BorderBrush is SolidColorBrush borderBrush)
+                    SetCardBorderBrush(btn, borderBrush);
 
-                // 3.77.0-snapshot-7：卡片高度只按「列表可用宽度」算一次，不再跟着自身尺寸反复重算 ——
-                // 否则高度变化会让滚动条出现/消失、列表宽度来回变，返回主页时整个列表会抽搐。
-                double availWidth = GetPoolListAvailableWidth();
-                ApplyCardImageSize(btn, thumb, availWidth);
-                ApplyCardClip(btn, radius);
-                // 3.77.0-snapshot-9：卡片的 SizeChanged 只更新圆角裁剪，绝不再改高度。
-                // 之前按卡片实际宽度重算高度，滚动条出现→宽度变→高度变→内容高度变→滚动条消失…
-                // 来回震荡，主页看起来一直在抽搐。
-                // 3.77.0-snapshot-15：但首次构建时列表宽度可能还是 0（回退成 154），高度算矮了 →
-                // Uniform 缩放后图片宽度不足、卡片左右留透明带。这里改成用「列表可用宽度」重算高度：
-                // 可用宽度与卡片自身高度无关，不会形成自反馈，既能纠正首次偏差也不会抽搐。
-                btn.SizeChanged += (s, e) =>
-                {
-                    ApplyCardImageSize(btn, thumb, GetPoolListAvailableWidth());
-                    ApplyCardClip(btn, radius);
-                };
-
-                SetCardRadius(btn, new CornerRadius(radius));
-
-                var borderBrush = new SolidColorBrush(GetIdleBorderColor());
-                SetCardBorderBrush(btn, borderBrush);
+                // 3.80.0-Snapshot-3：宽度跟随卡池列表、高度按缩略图比例自适应（圆角也按短边封顶）。
+                // 尺寸只依赖列表宽度，不依赖卡片自身高度，因此不会出现「高度变 → 滚动条变 → 宽度变」
+                // 的来回抖动。
+                FitThumbCard(btn, host, thumb, radius);
+                btn.SizeChanged += (s, e) => FitThumbCard(btn, host, thumb, radius);
 
                 btn.MouseEnter += (s, e) => SetCardHover(btn, true);
                 btn.MouseLeave += (s, e) => SetCardHover(btn, false);
@@ -2021,69 +2112,10 @@ namespace RandomDrawer
             return Color.FromRgb(0xCC, 0xCC, 0xCC);
         }
 
-        /// <summary>3.77.0-snapshot-6：给缩略图卡片的「图片层」加圆角裁剪 ——
-        /// Border 的 CornerRadius 不裁背景图片，而直接裁整个按钮又会把选中 / 悬浮边框的四个角切掉，
-        /// 所以裁剪只作用在模板里的 CardBg（图片层）上，边框层保持完整。</summary>
-        private static void ApplyCardClip(FrameworkElement card, double radius)
-        {
-            try
-            {
-                if (card == null) return;
-
-                FrameworkElement? target = card;
-                if (card is Button btn)
-                {
-                    try { btn.ApplyTemplate(); } catch { }
-                    // 3.77.0-snapshot-7：只裁模板里的图片层；模板里没有 CardBg 时宁可不裁，
-                    // 也不要去裁按钮本身（裁按钮会把选中 / 悬浮边框的四个圆角切掉）。
-                    if (btn.Template?.FindName("CardBg", btn) is FrameworkElement bg) target = bg;
-                    else return;
-                }
-
-                double w = target.ActualWidth;
-                double h = target.ActualHeight;
-                if (w <= 0.5 || h <= 0.5) return;
-                if (radius <= 0.5)
-                {
-                    target.Clip = null;
-                    return;
-                }
-                double r = Math.Min(radius, Math.Min(w, h) / 2);
-                target.Clip = new RectangleGeometry(new Rect(0, 0, w, h), r, r);
-            }
-            catch { }
-        }
-
-        /// <summary>3.78：缩略图卡片的高度按图片比例算，宽度跟随卡池列表宽度，不裁剪图片。</summary>
-        private static void ApplyCardImageSize(FrameworkElement card, BitmapSource thumb, double availableWidth)
-        {
-            try
-            {
-                if (thumb == null || thumb.PixelWidth <= 0) return;
-                double width = availableWidth > 1 ? availableWidth : 154;
-                double height = Math.Max(46, width * thumb.PixelHeight / thumb.PixelWidth);
-                if (Math.Abs(card.Height - height) < 0.5) return;
-                card.Height = height;
-            }
-            catch { }
-        }
-
-        /// <summary>3.77.0-snapshot-7：卡池列表可用宽度（已扣掉右侧留白与常驻滚动条）。</summary>
-        private double GetPoolListAvailableWidth()
-        {
-            try
-            {
-                // 3.77.0-snapshot-10：以列表内容面板的真实宽度为准。
-                // 之前用 ScrollViewer.ActualWidth - 30 估，估小了 → 高度算矮 → Uniform 缩放后
-                // 图片宽度不足，卡片左右各留一条透明带。
-                if (PoolButtonsPanel != null && PoolButtonsPanel.ActualWidth > 1)
-                    return Math.Max(60, PoolButtonsPanel.ActualWidth);
-                if (PoolScrollViewer != null && PoolScrollViewer.ViewportWidth > 1)
-                    return Math.Max(60, PoolScrollViewer.ViewportWidth - 10);
-            }
-            catch { }
-            return 154;
-        }
+        /// <summary>3.80.0-Snapshot-3：缩略图卡片的内容是一个 Grid（卡片 Border + 选中描边），
+        /// 纯文字卡片的内容是 DockPanel，不参与这里的判定。</summary>
+        private static Border? ThumbCardOf(Button btn) =>
+            btn?.Content is Grid host && host.Children.Count > 0 ? host.Children[0] as Border : null;
 
         private static void SetCardHover(Button btn, bool hover)
         {
@@ -2091,6 +2123,7 @@ namespace RandomDrawer
             {
                 if (GetIsSelected(btn)) return;
                 if (GetCardBorderBrush(btn) is not SolidColorBrush brush) return;
+                if (ThumbCardOf(btn) == null) return;
 
                 Color idle = Color.FromRgb(0xCC, 0xCC, 0xCC);
                 try
@@ -2108,7 +2141,6 @@ namespace RandomDrawer
 
                 brush.BeginAnimation(SolidColorBrush.ColorProperty, null);
                 brush.Color = hover ? accent : idle;
-                btn.BorderThickness = new Thickness(hover ? 1.6 : 1);
             }
             catch { }
         }
@@ -2117,8 +2149,10 @@ namespace RandomDrawer
         {
             try
             {
-                if (btn.Background is not ImageBrush) return;
+                Border? card = ThumbCardOf(btn);
+                if (card == null) return;
                 if (GetCardBorderBrush(btn) is not SolidColorBrush brush) return;
+                Border? outline = card.Tag as Border;
 
                 Color accent = Color.FromRgb(0x00, 0x78, 0xD7);
                 try
@@ -2130,6 +2164,9 @@ namespace RandomDrawer
                 brush.BeginAnimation(SolidColorBrush.ColorProperty, null);
                 if (selected)
                 {
+                    // 3.80.0-Snapshot-3：选中时显示 2px 描边（与纯文字卡片的选中蓝框一样粗），
+                    // 图片区域尺寸不变，缩略图不会被再次缩放。
+                    if (outline != null) outline.Visibility = Visibility.Visible;
                     var anim = new ColorAnimation
                     {
                         From = CardPulseDark,
@@ -2139,10 +2176,10 @@ namespace RandomDrawer
                         RepeatBehavior = RepeatBehavior.Forever,
                     };
                     brush.BeginAnimation(SolidColorBrush.ColorProperty, anim);
-                    btn.BorderThickness = new Thickness(2);
                 }
                 else
                 {
+                    if (outline != null) outline.Visibility = Visibility.Collapsed;
                     Color idle = Color.FromRgb(0xCC, 0xCC, 0xCC);
                     try
                     {
@@ -2150,7 +2187,6 @@ namespace RandomDrawer
                     }
                     catch { }
                     brush.Color = idle;
-                    btn.BorderThickness = new Thickness(1);
                 }
             }
             catch { }

@@ -5,6 +5,36 @@
              xmlns:local="clr-namespace:RandomDrawer">
 
     <UserControl.Resources>
+        <!-- 3.80.0-Snapshot-5：卡池列表的滚动条改为「叠在列表右侧」，不占布局宽度。
+             默认 ScrollViewer 模板里滚动条独占一列，Auto 显隐会让列表宽度在 12px 之间变化，
+             缩略图卡片高度跟着变，于是「滚动条出现 → 卡片变矮 → 滚动条消失 → 卡片变高」来回抖。
+             这里把滚动条与内容放在同一个 Grid 格子里叠起来：视口宽度恒定，卡片宽度 / 高度恒定，
+             滚动条只在真正需要时出现（ComputedVerticalScrollBarVisibility 仍由 Auto 控制）。 -->
+        <Style x:Key="OverlayPoolScrollViewerStyle" TargetType="ScrollViewer">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ScrollViewer">
+                        <Grid Background="{TemplateBinding Background}" SnapsToDevicePixels="True">
+                            <ScrollContentPresenter x:Name="PART_ScrollContentPresenter"
+                                                    Margin="{TemplateBinding Padding}"
+                                                    Content="{TemplateBinding Content}"
+                                                    ContentTemplate="{TemplateBinding ContentTemplate}"
+                                                    CanContentScroll="{TemplateBinding CanContentScroll}"
+                                                    SnapsToDevicePixels="True"/>
+                            <ScrollBar x:Name="PART_VerticalScrollBar" Width="12"
+                                       HorizontalAlignment="Right"
+                                       Orientation="Vertical"
+                                       Value="{TemplateBinding VerticalOffset}"
+                                       Maximum="{TemplateBinding ScrollableHeight}"
+                                       ViewportSize="{TemplateBinding ViewportHeight}"
+                                       Visibility="{TemplateBinding ComputedVerticalScrollBarVisibility}"
+                                       SnapsToDevicePixels="True"/>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <!-- 3.77.0-snapshot-13：底部工具条按钮。开启「主页背景模糊」后底图是半透明浅色，
              浅色主题下默认的浅灰悬浮几乎看不见，这里统一用半透明黑做悬浮加深，深浅主题都清晰。 -->
         <Style x:Key="BottomBarButtonStyle" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
@@ -165,42 +195,29 @@
             </Style.Triggers>
         </Style>
 
-        <!-- 3.77：卡池卡片缩略图样式 —— 图片铺满整张卡片（圆角由 CardRadius 决定），
-             边框颜色 / 圆角都由代码按卡池设置写入，悬浮跟随主题色，选中时循环渐变。 -->
+        <!-- 3.80.0-Snapshot-3：卡池卡片缩略图样式 —— 整张卡片由内容层的 Border 自绘
+             （圆角 + 缩略图背景 + 一圈圆角边框），按钮模板只负责摆放内容、不再画边框。
+             这样圆角、图片与蓝色选中框永远贴合：「编辑卡池封面」的预览也是这样画的。
+             边框颜色由代码写入（悬浮跟随主题色，选中时循环渐变），选中时边框加粗到 2px。 -->
         <Style x:Key="ThumbPoolButtonStyle" TargetType="Button">
-            <Setter Property="MinHeight" Value="60"/>
+            <Setter Property="MinHeight" Value="0"/>
             <Setter Property="Margin" Value="0,0,0,10"/>
-            <Setter Property="Background" Value="{DynamicResource Bg_F0F0F0}"/>
-            <Setter Property="BorderBrush" Value="{DynamicResource Bd_CCCCCC}"/>
-            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
             <Setter Property="FontSize" Value="16"/>
             <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
             <Setter Property="VerticalContentAlignment" Value="Center"/>
             <Setter Property="Padding" Value="0"/>
             <Setter Property="SnapsToDevicePixels" Value="True"/>
+            <Setter Property="UseLayoutRounding" Value="True"/>
             <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Grid>
-                            <!-- 3.77.0-snapshot-6：图片层单独一层并加圆角裁剪，
-                                 边框层不裁剪 —— 否则选中 / 悬浮时圆角处的边框会被切掉，四个角缺一块。 -->
-                            <Border x:Name="CardBg" ClipToBounds="True"
-                                    CornerRadius="{Binding Path=(local:MainPage_UC.CardRadius), RelativeSource={RelativeSource TemplatedParent}}"
-                                    Background="{TemplateBinding Background}"
-                                    SnapsToDevicePixels="True"/>
-                            <Border x:Name="Bd"
-                                    CornerRadius="{Binding Path=(local:MainPage_UC.CardRadius), RelativeSource={RelativeSource TemplatedParent}}"
-                                    Background="Transparent"
-                                    BorderBrush="{Binding Path=(local:MainPage_UC.CardBorderBrush), RelativeSource={RelativeSource TemplatedParent}}"
-                                    BorderThickness="{TemplateBinding BorderThickness}"
-                                    SnapsToDevicePixels="True">
-                                <ContentPresenter
-                                    HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                    VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
-                                    SnapsToDevicePixels="True"/>
-                            </Border>
-                        </Grid>
+                        <ContentPresenter
+                            HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                            VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                            SnapsToDevicePixels="True"/>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
@@ -591,13 +608,14 @@
                     <TextBlock Text="{DynamicResource Main.PoolList.Syncing}" FontSize="13" Foreground="{DynamicResource Fg_0078D7}" VerticalAlignment="Center"/>
             </StackPanel>
 
-                <!-- ★ 给 StackPanel 添加右侧 Margin，让按钮和滚动条之间产生 10px 的间隔 -->
-                <!-- ★ 3.77.0-snapshot-7：滚动条改为常驻（Visible），否则缩略图卡片高度变化会让滚动条
-                     反复出现/消失，导致列表宽度来回变化、卡片高度跟着跳 —— 也就是「返回主页时列表抽搐」。 -->
+                <!-- ★ 3.80.0-Snapshot-5：滚动条叠在列表右侧（Overlay 模板），不占布局宽度 ——
+                      视口恒宽，卡片宽度 / 高度不随滚动条显隐变化，彻底消除「列表抽搐」；
+                      Margin 14 = 12 滚动条宽 + 2 间隙，卡片不会被滚动条压住。 -->
                 <ScrollViewer x:Name="PoolScrollViewer" PanningMode="VerticalOnly" Grid.Row="2" VerticalScrollBarVisibility="Auto"
+                              Style="{StaticResource OverlayPoolScrollViewerStyle}"
                               Background="Transparent"
                               PreviewMouseRightButtonDown="PoolListBlank_PreviewMouseRightButtonDown">
-                    <StackPanel Name="PoolButtonsPanel" Margin="0,0,10,0"/>
+                    <StackPanel Name="PoolButtonsPanel" Margin="0,0,14,0"/>
                 </ScrollViewer>
             </Grid>
 
@@ -745,8 +763,8 @@
                      底衬（StatusScrim）只包住文字，大小随内容自适应，不再是一个大空框。
                      底衬颜色由代码按主题设置：浅色=半透明白，深色=灰色
                      3.67：去掉「简洁」布局，这里就是唯一的一套底部布局（原来的「详细」） -->
-                <Grid x:Name="StatusHost" Grid.Column="2" VerticalAlignment="Center" Margin="15,0,15,0" MinHeight="132">
-                    <Border Name="StatusScrim" CornerRadius="10" Padding="12,0" MinHeight="40"
+                <Grid x:Name="StatusHost" Grid.Column="2" VerticalAlignment="Center" Margin="15,0,4,0" MinHeight="132">
+                    <Border Name="StatusScrim" CornerRadius="10" Padding="8,0" MinHeight="40"
                             VerticalAlignment="Center" HorizontalAlignment="Left" Background="Transparent"
                             MouseEnter="StatusScrim_MouseEnter" MouseLeave="StatusScrim_MouseLeave">
                         <Grid Name="BottomStatsGrid" VerticalAlignment="Center">

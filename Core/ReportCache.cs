@@ -1,13 +1,32 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 
 namespace RandomDrawer
 {
     /// <summary>抽取报告查询缓存（保存在 %APPDATA%\Random Select\report_cache）。</summary>
+    /// <remarks>
+    /// 3.79.1-Snapshot-3：以前只存历史记录的时间戳，每次进入报告页都要重新跑一遍统计分析。
+    /// 现在把整份聚合结果（<see cref="GachaReportData"/>）序列化成 JSON 存下来，命中时直接读回，
+    /// 几万条出金记录的卡池也能秒开。缓存仍然用历史时间戳 + 界面语言做签名，任何一项变化都会失效。
+    /// </remarks>
     public static class ReportCache
     {
+        private static readonly JsonSerializerOptions JsonOptions = new JsonSerializerOptions
+        {
+            IncludeFields = true,
+            WriteIndented = false
+        };
+
+        private sealed class CachePayload
+        {
+            public string Stamp { get; set; } = "";
+            public GachaReportData Data { get; set; }
+        }
+
         private static string CacheDir =>
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
                 "Random Select", "report_cache");
@@ -42,8 +61,39 @@ namespace RandomDrawer
                 long ticks = HistoryFiles.GetLastWriteTicks(poolDir);
                 if (ticks <= 0) return false;
 
-                string saved = File.ReadAllText(file).Trim();
-                return saved == Stamp(ticks);
+                var payload = ReadPayload(file);
+                return payload?.Data != null && string.Equals(payload.Stamp, Stamp(ticks), StringComparison.Ordinal);
+            }
+            catch { return false; }
+        }
+
+        /// <summary>读取缓存里的完整报告数据。命中时跳过统计分析。</summary>
+        public static bool TryLoad(string poolDir, out GachaReportData data)
+        {
+            data = null;
+            try
+            {
+                string file = FileFor(poolDir);
+                if (string.IsNullOrEmpty(file) || !File.Exists(file)) return false;
+
+                long ticks = HistoryFiles.GetLastWriteTicks(poolDir);
+                if (ticks <= 0) return false;
+
+                var payload = ReadPayload(file);
+                if (payload == null || payload.Data == null) return false;
+                if (!string.Equals(payload.Stamp, Stamp(ticks), StringComparison.Ordinal)) return false;
+
+                var cached = payload.Data;
+                // 明细行缓存文件被清理过：聚合数据还能用，但滚动时会缺行，直接判失效重新统计
+                if (!cached.IsSimple)
+                {
+                    if (string.IsNullOrEmpty(cached.RowCacheFile) || !File.Exists(cached.RowCacheFile)) return false;
+                    if (cached.TotalRows <= 0) return false;
+                }
+
+                if (cached.Entries == null) cached.Entries = new List<GachaReportEntry>();
+                data = cached;
+                return true;
             }
             catch { return false; }
         }
@@ -52,17 +102,33 @@ namespace RandomDrawer
         private static string Stamp(long ticks)
             => (ticks > 0 ? ticks.ToString() : "0") + "|" + LocalizationService.CurrentKey;
 
-        public static void Save(string poolDir)
+        private static CachePayload ReadPayload(string file)
+        {
+            try
+            {
+                string json = File.ReadAllText(file, Encoding.UTF8);
+                if (string.IsNullOrWhiteSpace(json)) return null;
+                if (!json.TrimStart().StartsWith("{", StringComparison.Ordinal)) return null;   // 旧版纯签名缓存
+                return JsonSerializer.Deserialize<CachePayload>(json, JsonOptions);
+            }
+            catch { return null; }
+        }
+
+        public static void Save(string poolDir, GachaReportData data)
         {
             try
             {
                 string file = FileFor(poolDir);
-                if (string.IsNullOrEmpty(file)) return;
+                if (string.IsNullOrEmpty(file) || data == null) return;
+
+                long ticks = HistoryFiles.GetLastWriteTicks(poolDir);
+                if (ticks <= 0) return;
+
+                var payload = new CachePayload { Stamp = Stamp(ticks), Data = data };
+                string json = JsonSerializer.Serialize(payload, JsonOptions);
 
                 Directory.CreateDirectory(CacheDir);
-                // 3.77.0-snapshot-17：历史可能拆成多个分片，签名取全部分片的最新时间
-                long ticks = HistoryFiles.GetLastWriteTicks(poolDir);
-                File.WriteAllText(file, Stamp(ticks), Encoding.UTF8);
+                File.WriteAllText(file, json, new UTF8Encoding(false));
             }
             catch { }
         }

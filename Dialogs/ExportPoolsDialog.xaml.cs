@@ -129,7 +129,7 @@ namespace RandomDrawer
             var dialog = new SaveFileDialog
             {
                 Title = LocalizationService.Get("ExportPools.SaveTitle"),
-                Filter = LocalizationService.Get("ExportPools.Filter"),
+                Filter = LocalizationService.SafeFilter(LocalizationService.Get("ExportPools.Filter")),
                 DefaultExt = ".zip",
                 AddExtension = true,
                 FileName = BuildDefaultFileName(selected.Select(x => x.Name).ToList()),

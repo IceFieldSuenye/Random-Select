@@ -28,7 +28,16 @@ namespace RandomDrawer
         public string Summary = "";
         public List<string> Keywords = new List<string>();
         public List<string> KeywordKeys = new List<string>();
+        /// <summary>
+        /// 3.79.1-Snapshot-3：明细不再全量进内存。
+        /// 这里只保留最近的少量条目（供首屏/简单报告直接使用），
+        /// 其余明细写入 <see cref="RowCacheFile"/>，渲染时按可见范围从磁盘分段读取。
+        /// </summary>
         public List<GachaReportEntry> Entries = new List<GachaReportEntry>();
+        /// <summary>明细缓存文件路径（全量明细，一行一条）。</summary>
+        public string RowCacheFile = "";
+        /// <summary>明细总条数（出金/出三星记录数）。</summary>
+        public int TotalRows;
         public int TotalPulls;
         public int GreenMax = 50;    // 抽数 <= GreenMax → 绿色
         public int YellowMax = 70;   // 抽数 <= YellowMax → 黄色，其余红色
@@ -50,6 +59,9 @@ namespace RandomDrawer
     /// <summary>根据卡池高级规则与历史记录生成「抽取报告」。</summary>
     public static class GachaReportAnalyzer
     {
+        /// <summary>3.79.1-Snapshot-3：内存里保留的最近明细条数（只用于首屏/预览）。</summary>
+        private const int PreviewRows = 200;
+
         /// <summary>
         /// 找出对象名所在的列下标：优先取 data.txt 表头里「抽取对象」这一列。
         /// 历史记录（history.txt）只是把整行字段用 Tab 拼起来，本身不带表头，
@@ -170,13 +182,25 @@ namespace RandomDrawer
                 return upNames.Count == 0 || upNames.Contains(name);
             }
 
-            // ---------- 逐抽统计 ----------
+            // ---------- 逐抽统计（3.79.1-Snapshot-3：边读边统计，明细立即写盘，读完即释放） ----------
             int totalPulls = 0;
             int sinceLast = 0;
-            var hits = new List<GachaReportEntry>();
+            var stats = new GachaStats();
+            var recent = new Queue<GachaReportEntry>(PreviewRows + 1);
 
+            string rowsPath = GachaReportRowStore.GetPath(poolDir);
+            GachaReportRowStore.Delete(poolDir);
+            StreamWriter rowsWriter = null;
             try
             {
+                try
+                {
+                    string rowsDir = Path.GetDirectoryName(rowsPath);
+                    if (!string.IsNullOrEmpty(rowsDir)) Directory.CreateDirectory(rowsDir);
+                    rowsWriter = new StreamWriter(rowsPath, false, System.Text.Encoding.UTF8);
+                }
+                catch { rowsWriter = null; }
+
                 foreach (var line in HistoryFiles.EnumerateLines(poolDir))
                 {
                     if (string.IsNullOrWhiteSpace(line)) continue;
@@ -214,48 +238,43 @@ namespace RandomDrawer
 
                     if (!isRare) continue;
 
-                    hits.Add(new GachaReportEntry
+                    var entry = new GachaReportEntry
                     {
                         Name = name,
                         Pulls = sinceLast,
                         Cumulative = totalPulls,
                         IsUp = IsUpEntry(name)
-                    });
+                    };
+
+                    // 统计只保留聚合量（O(1) 内存）；明细写盘供按需渲染。
+                    stats.Add(entry);
+                    if (recent.Count >= PreviewRows) recent.Dequeue();
+                    recent.Enqueue(entry);
+                    if (rowsWriter != null) GachaReportRowStore.WriteLine(rowsWriter, entry);
 
                     sinceLast = 0;
                 }
             }
             catch { data.SubTitle = LocalizationService.Get("GachaReport.ReadFailed"); return data; }
+            finally
+            {
+                try { rowsWriter?.Dispose(); } catch { }
+            }
 
             data.TotalPulls = totalPulls;
+            data.TotalRows = stats.GoldCount;
+            data.RowCacheFile = rowsPath;
             if (totalPulls == 0)
             {
+                GachaReportRowStore.Delete(poolDir);
                 data.SubTitle = LocalizationService.Get("GachaReport.NoRecords");
                 return data;
             }
 
-            // ---------- 头像 ----------
-            try
-            {
-                string persFile = Path.Combine(poolDir, "personalization.json");
-                if (File.Exists(persFile))
-                {
-                    var pers = PersonalizationSettings.Load(persFile);
-                    foreach (var e in hits)
-                    {
-                        var item = pers?.Items?.FirstOrDefault(x =>
-                            string.Equals((x.ObjectName ?? "").Trim(), e.Name.Trim(), StringComparison.OrdinalIgnoreCase));
-                        if (item == null || string.IsNullOrWhiteSpace(item.AvatarFile)) continue;
+            // 内存里只留最近一小段明细（首屏渲染用），其余从缓存文件分段读取。
+            data.Entries = new List<GachaReportEntry>(recent);
+            AttachAvatars(poolDir, data.Entries);
 
-                        string avatar = item.AvatarFile;
-                        if (!Path.IsPathRooted(avatar)) avatar = Path.Combine(poolDir, avatar);
-                        if (File.Exists(avatar)) e.AvatarPath = avatar;
-                    }
-                }
-            }
-            catch { }
-
-            data.Entries = hits;
             data.CurrentPity = sinceLast;   // 距上次出金已垫抽数
 
             // ---------- 进度条刻度 ----------
@@ -292,7 +311,7 @@ namespace RandomDrawer
             }
 
             // ---------- 整体判定 ----------
-            if (isBa) AnalyzeBa(data, totalPulls);
+            if (isBa) AnalyzeBa(data, totalPulls, stats);
             else
             {
                 // ★ 群星跃迁（常驻）没有 UP：不要再算「小保底不歪率」
@@ -309,10 +328,10 @@ namespace RandomDrawer
                     if (sum > 0) upShare = upProb / sum;
                 }
 
-                AnalyzeHsr(data, totalPulls, data.HasUp, data.PityLimit, upShare);
+                AnalyzeHsr(data, totalPulls, data.HasUp, data.PityLimit, upShare, stats);
             }
 
-            data.HasData = hits.Count > 0;
+            data.HasData = stats.GoldCount > 0;
             if (!data.HasData)
             {
                 data.Title = LocalizationService.Get("GachaReport.NoData");
@@ -442,30 +461,17 @@ namespace RandomDrawer
         // ================================================================
         // 崩坏：星穹铁道（角色活动跃迁）—— 严格按《整体结果》规则判定
         // ================================================================
-        private static void AnalyzeHsr(GachaReportData data, int totalPulls, bool hasUp, int pity, double upShare)
+        private static void AnalyzeHsr(GachaReportData data, int totalPulls, bool hasUp, int pity, double upShare, GachaStats stats)
         {
-            var fiveStars = data.Entries;   // 已按抽数升序
-            int goldCount = fiveStars.Count;
-
-            // 出金间隔（排除首个）
-            var intervals = new List<int>();
-            for (int i = 1; i < fiveStars.Count; i++) intervals.Add(fiveStars[i].Pulls);
+            // 3.79.1-Snapshot-3：明细已在 Analyze 里边读边写盘，这里只消费聚合统计，
+            // 内存不再随出金条数增长（7 万多条时旧写法会把界面卡死）。
+            int goldCount = stats.GoldCount;
 
             // 歪率与小保底样本：
             // 只有「上一次出金是 UP（或这是第一个金）」时，本次出金才是一次真正的 50/50 小保底；
             // 上一次出金歪了的话，本次是必出 UP 的保底，不能计入不歪率。
-            int nPity = 0, nLose = 0;
-            bool? prevIsUp = null;
-            foreach (var e in fiveStars)
-            {
-                bool isPity = prevIsUp != false;   // null（首个）或 true（上次没歪）
-                if (isPity)
-                {
-                    nPity++;
-                    if (!e.IsUp) nLose++;
-                }
-                prevIsUp = e.IsUp;
-            }
+            int nPity = stats.PitySamples;
+            int nLose = stats.LoseCount;
 
             // ★ 中性歪率：角色池 50%（歪一半正常），光锥池 25%（75% UP）；称号按这个基准判「欧 / 非」
             double neutralLose = Math.Max(0.05, Math.Min(0.95, 1.0 - upShare));
@@ -476,42 +482,21 @@ namespace RandomDrawer
             // 没有 UP 的跃迁（群星跃迁）不存在 50/50 小保底，歪率相关统计一律不出现
             if (!hasUp) { pLose = null; notLoseRate = null; nPity = 0; nLose = 0; }
 
-            // 统计量
-            double? avg = intervals.Count > 0 ? intervals.Average() : (double?)null;
-
-            double? median = null;
-            if (intervals.Count > 0)
-            {
-                var sorted = intervals.OrderBy(x => x).ToList();
-                int n = sorted.Count;
-                median = (n % 2 == 1) ? sorted[n / 2] : (sorted[n / 2 - 1] + sorted[n / 2]) / 2.0;
-            }
-
-            double? std = null;
-            if (intervals.Count >= 2 && avg.HasValue)
-            {
-                double sum = intervals.Sum(x => (x - avg.Value) * (x - avg.Value));
-                std = Math.Sqrt(sum / intervals.Count);
-            }
-
-            int? minInterval = intervals.Count > 0 ? intervals.Min() : (int?)null;
-            int? maxInterval = intervals.Count > 0 ? intervals.Max() : (int?)null;
-
-            var modes = new List<int>();
-            if (intervals.Count > 0)
-            {
-                var freq = intervals.GroupBy(x => x).ToDictionary(g => g.Key, g => g.Count());
-                int maxCount = freq.Values.Max();
-                modes = freq.Where(kv => kv.Value == maxCount).Select(kv => kv.Key).ToList();
-            }
+            // 统计量（聚合量：首屏不再遍历全部明细）
+            double? avg = stats.AverageInterval;
+            double? median = stats.MedianInterval;
+            double? std = stats.StdDevInterval;
+            int? minInterval = stats.MinInterval;
+            int? maxInterval = stats.MaxInterval;
+            var modes = stats.Modes.ToList();
 
             // 关键词
-            if (HasDoubleGoldInTen(fiveStars)) { data.Keywords.Add(LocalizationService.Get("GachaReport.Keyword.DoubleGold")); data.KeywordKeys.Add("十连双黄"); }
+            if (stats.HasDoubleGoldInTen) { data.Keywords.Add(LocalizationService.Get("GachaReport.Keyword.DoubleGold")); data.KeywordKeys.Add("十连双黄"); }
 
             // ★ 蓝色关键词按实际最长连 UP 次数显示（连续 4 次就写「4连UP」），没有 UP 的跃迁不显示
             if (hasUp)
             {
-                int maxUpRun = MaxConsecutiveUp(fiveStars);
+                int maxUpRun = stats.MaxConsecutiveUp;
                 if (maxUpRun >= 3) { data.Keywords.Add(LocalizationService.Format("GachaReport.Keyword.UpRunFormat", maxUpRun)); data.KeywordKeys.Add(maxUpRun + "连UP"); }
                 // 「小保底必歪」只在所有小保底都没中时才是真的必歪；
                 // 偶尔连续歪几次不代表必然，不能据此下结论。
@@ -523,7 +508,7 @@ namespace RandomDrawer
             if (notLoseRate.HasValue) sb.Add(LocalizationService.Format("GachaReport.NotLoseRateFormat", notLoseRate.Value.ToString("0.#")));
             if (avg.HasValue) sb.Add(LocalizationService.Format("GachaReport.AvgPerGoldFormat", avg.Value.ToString("0.#")));
             sb.Add(LocalizationService.Format("GachaReport.GoldCountFormat", data.FiveStarName, goldCount, totalPulls));
-            data.UpCount = hasUp ? fiveStars.Count(x => x.IsUp) : 0;
+            data.UpCount = hasUp ? stats.UpCount : 0;
             data.Summary = (notLoseRate.HasValue || avg.HasValue ? string.Join("   ·   ", sb) + "   ·   " : "")
                          + (hasUp ? LocalizationService.Format("GachaReport.UpCountFormat", data.FiveStarName, data.UpCount) : LocalizationService.Get("GachaReport.StandardNoUp"));
 
@@ -601,31 +586,6 @@ namespace RandomDrawer
 
         private static double ClampScore(double value) => Math.Max(-1.0, Math.Min(1.0, value));
 
-
-        private static bool HasDoubleGoldInTen(List<GachaReportEntry> fiveStars)
-        {
-            // 累计抽数按 1 开始编号：第 1~10 抽属于第一发十连，(Cumulative - 1) / 10 才是十连序号
-            for (int i = 1; i < fiveStars.Count; i++)
-            {
-                if (fiveStars[i].Cumulative > 0 && fiveStars[i - 1].Cumulative > 0
-                    && (fiveStars[i].Cumulative - 1) / 10 == (fiveStars[i - 1].Cumulative - 1) / 10)
-                    return true;
-            }
-            return false;
-        }
-
-        /// <summary>最长连续 UP 次数（蓝色关键词「N连UP」用真实次数，不再固定写 3）。</summary>
-        private static int MaxConsecutiveUp(List<GachaReportEntry> fiveStars)
-        {
-            int best = 0, run = 0;
-            foreach (var e in fiveStars)
-            {
-                if (e.IsUp) { run++; if (run > best) best = run; }
-                else run = 0;
-            }
-            return best;
-        }
-
         /// <summary>从卡池 ini 里读一个小数设置（读不到 / 非法时用默认值）。</summary>
         private static double ParseDoubleSetting(string settingsFile, string key, double fallback)
         {
@@ -657,12 +617,13 @@ namespace RandomDrawer
         // ================================================================
         // 蔚蓝档案（旧）
         // ================================================================
-        private static void AnalyzeBa(GachaReportData data, int totalPulls)
+        private static void AnalyzeBa(GachaReportData data, int totalPulls, GachaStats stats)
         {
-            int threeStar = data.Entries.Count;
+            // 3.79.1-Snapshot-3：3 星条数与 UP 次数都来自聚合统计，不再遍历明细。
+            int threeStar = stats.GoldCount;
             double ratio = totalPulls > 0 ? (double)threeStar / totalPulls * 100.0 : 0;
 
-            data.UpCount = data.IsPermanent ? 0 : data.Entries.Count(x => x.IsUp);
+            data.UpCount = data.IsPermanent ? 0 : stats.UpCount;
             data.Summary = data.IsPermanent
                 ? LocalizationService.Format("GachaReport.ThreeStarLineFormat", threeStar, totalPulls, ratio.ToString("0.##"))
                 : LocalizationService.Format("GachaReport.ThreeStarLineUpFormat", threeStar, totalPulls, ratio.ToString("0.##"), data.UpCount);
@@ -714,18 +675,18 @@ namespace RandomDrawer
                 }
 
                 // 再按「歪」的比例加权：全部 UP 上调、全部歪掉下调
-                tier = AdjustTierByLoseRate(tier, data, threeStar);
+                tier = AdjustTierByLoseRate(tier, data, threeStar, stats);
             }
 
             data.Title = TierToTitle(tier);
         }
 
         /// <summary>限时 / 庆典招募：用「歪」的比例（歪掉的比例越低越欧）调整档位。</summary>
-        private static int AdjustTierByLoseRate(int tier, GachaReportData data, int threeStar)
+        private static int AdjustTierByLoseRate(int tier, GachaReportData data, int threeStar, GachaStats stats)
         {
             if (threeStar <= 0) return tier;
 
-            int up = data.Entries.Count(x => x.IsUp);
+            int up = stats.UpCount;
             int lose = Math.Max(0, threeStar - up);
 
             double loseRate = (double)lose / threeStar;   // 0（全中）～1（全歪）

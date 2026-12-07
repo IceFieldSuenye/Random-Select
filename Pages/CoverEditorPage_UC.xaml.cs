@@ -158,17 +158,38 @@ namespace RandomDrawer
         private double _selRotateStartMouseAngle;
         private double _selRotateAccum;
         private byte[]? _selRotateSnapshot;
-        private BitmapSource? _selRotateBlock;
-        private Image? _selRotateGhost;
         private Int32Rect _selRotateBlockRect;
         private Rect _selRotateStartRect;
         private Point _selectMoveStart;
         private Rect _selectMoveRect;
-        /// <summary>拖动开始时的整张位图（每帧先恢复它，再画提起的那块）。</summary>
-        private byte[]? _moveWholeSnapshot;
-        /// <summary>被「提起」的选区像素（Pbgra32）。</summary>
-        private byte[]? _moveBlock;
-        private Int32Rect _moveBlockRect;
+
+        // 3.80.0-Snapshot-1：框选后内容始终浮动在 SelectionLayer 上（Image），拖动 / 旋转只改
+        // 浮动层的 Canvas 位置和 RenderTransform；点空白取消选中 / 保存 / 切工具时一次性合成回批注层。
+        // 这样反复旋转不会每次都重采样整块像素，不再累积模糊和锯齿。
+        private bool _selFloatActive;
+        private BitmapSource? _selFloatBlock;
+        private System.Windows.Controls.Image? _selFloatImage;
+        private Rect _selFloatStartRect = Rect.Empty;
+        private double _selFloatStartAngle;
+        private byte[]? _selFloatBeforePixels;
+
+        // 3.80.0-Snapshot-4：浮动选区写回失败时的回滚与提示。
+        // 框选时原区域已被清空，写回失败必须先整图回滚，再弹窗告诉用户「已恢复原样」。
+        private bool _selCommitFailed;
+        private bool _selCommitErrorShown;
+
+        // 3.80.0-Snapshot-6：浮动时的尺寸基准。提交必须用「浮动那一刻」的 Stage / 批注位图尺寸，
+        // 否则 LayoutStage（视频媒体栏显隐、窗口缩放、切页签）改了 Stage 宽高后，
+        // 旧选区会被按新尺寸换算 → 位置错位甚至判失败。尺寸未就绪时先挂起，等布局完成再提交。
+        private double _selFloatStageW;
+        private double _selFloatStageH;
+        private int _selFloatRasterW;
+        private int _selFloatRasterH;
+        private bool _selFloatCommitPending;
+
+        /// <summary>3.80.0-Snapshot-4：批注写回失败时的提示器 —— 默认弹窗；冒烟测试可替换为记录器，
+        /// 避免模态弹窗卡住自动化流程。</summary>
+        internal Action<string, string>? CommitErrorReporter { get; set; }
 
         /// <summary>内部剪贴板：复制 / 剪切下来的选区位图。</summary>
         private BitmapSource? _clipImage;
@@ -341,6 +362,10 @@ namespace RandomDrawer
 
         public bool CanLeave()
         {
+            // 3.80.0-Snapshot-1：先把浮动选区合成回批注层。
+            // 拖动 / 旋转选区本身不会 MarkDirty，直接离开会丢掉这次改动（且 _dirty 为 false 时连确认框都不弹）。
+            CommitFloatingSelection(reportError: true);
+
             if (!_dirty) return true;
 
             var choice = CustomMessageBox.ShowSaveChanges(Window.GetWindow(this),
@@ -1018,6 +1043,9 @@ namespace RandomDrawer
                 layer.Width = Stage.Width;
                 layer.Height = Stage.Height;
             }
+
+            // 3.80.0-Snapshot-6：布局稳定后，把之前因尺寸未就绪而挂起的浮动选区补提交
+            RetryPendingFloatCommit();
         }
 
         /// <summary>按钮文案：未导入「导入封面」，已导入「替换封面」。</summary>
@@ -1041,7 +1069,7 @@ namespace RandomDrawer
             var dlg = new OpenFileDialog
             {
                 Title = LocalizationService.Get("Cover.PickCoverTitle"),
-                Filter = LocalizationService.Get("Cover.FilterCover")
+                Filter = LocalizationService.SafeFilter(LocalizationService.Get("Cover.FilterCover"))
             };
             if (dlg.ShowDialog() != true) return;
 
@@ -1202,6 +1230,9 @@ namespace RandomDrawer
         /// <summary>只渲染批注层（透明 PNG），原封面文件不动。</summary>
         private string RenderOverlay()
         {
+            // 3.80.0-Snapshot-1：保存 / 渲染前先把浮动选区合成回批注层
+            // 3.80.0-Snapshot-4：保存属于用户操作，写回失败要回滚并弹窗
+            CommitFloatingSelection(reportError: true);
             CommitActiveText();
 
             // 3.33：旧批注已经显示在 RasterLayer 里，Stage 渲染一次就是「旧批注 + 本次新内容」，
@@ -1239,6 +1270,10 @@ namespace RandomDrawer
         /// </summary>
         private BitmapSource? RenderStageBitmap(bool includeBase = false)
         {
+            // 3.80.0-Snapshot-1：渲染会隐藏整个 SelectionLayer（浮动层也在其中），
+            // 先把浮动选区合成回批注层，保证保存 / 缩略图 / 另存为看到的是最终画面。
+            CommitFloatingSelection();
+
             var baseVis = BaseImage.Visibility;
             var vidVis = VideoPreview.Visibility;
             var hintVis = EmptyHint.Visibility;
@@ -1904,6 +1939,9 @@ namespace RandomDrawer
 
                 // 3.77.0-snapshot-6：整个功能区作为一个整体淡出，退干净之后再整体淡入，
                 // 不再让工具组和属性面板各播各的（那样看起来像两套动画在抢）。
+                // 3.79.1-Snapshot-2：切换前先统一高度、切好工具组，避免淡入那一刻布局重排造成的闪烁。
+                NormalizeRibbonHeight();
+                UpdateToolVisibility(tab);
                 FadeRibbonOverall(true);
             }
             catch { }
@@ -2157,10 +2195,6 @@ namespace RandomDrawer
             return PanelTextTools;
         }
 
-        /// <summary>
-        /// 3.79.0-Snapshot-10：页签默认水平居中；多语言下左侧按钮组变宽时，居中位置会压到按钮组，
-        /// 这里测量后把页签整体右移，保证与左侧按钮组至少留 8 DIP。
-        /// </summary>
         private void OnLanguageChangedForTabStrip()
         {
             Dispatcher.BeginInvoke(new Action(UpdateTabStripPosition),
@@ -2173,29 +2207,90 @@ namespace RandomDrawer
                 System.Windows.Threading.DispatcherPriority.Loaded);
         }
 
+        /// <summary>
+        /// 3.79.2-Snapshot-3：第一行 —— 左区（替换封面/保存/另存为/撤销/恢复）保持靠左，
+        /// 页签区在整行水平居中。多语言下文字变长时，先压缩左区文字（加省略号），
+        /// 左区压到下限仍放不下时再压缩页签，保证两区永远不重叠。
+        /// （3.79.1-Snapshot-2 曾把页签放在「右半区」居中，看起来整体偏右，这里改回整行居中。）
+        /// </summary>
         private void UpdateTabStripPosition()
         {
             try
             {
                 FitToolLabels();
-                if (TabStrip == null || RibbonLeftGroup == null || RibbonFirstRow == null) return;
-                if (RibbonFirstRow.ActualWidth <= 0 || RibbonLeftGroup.ActualWidth <= 0 || TabStrip.ActualWidth <= 0) return;
+                if (TabStrip == null || RibbonLeftGroup == null || RibbonFirstRow == null || TabItems == null) return;
+                double rowWidth = RibbonFirstRow.ActualWidth;
+                if (rowWidth <= 0) return;
+                double height = RibbonFirstRow.ActualHeight;
+                const double gap = 8.0;
 
-                TabStrip.Margin = new Thickness(0, 0, 0, 0);
-                TabStrip.UpdateLayout();
+                var tabs = new RadioButton?[] { TabText, TabDraw, TabStyle, TabThumb };
 
-                double leftRight = RibbonLeftGroup.TranslatePoint(new Point(RibbonLeftGroup.ActualWidth, 0), RibbonFirstRow).X;
-                double tabLeft = TabStrip.TranslatePoint(new Point(0, 0), RibbonFirstRow).X;
-                double gap = tabLeft - leftRight;
-                if (gap >= 8) return;
+                // ---- 1. 先量自然宽度：左区文字不截断、页签不限宽 ----
+                var leftTexts = new[] { TxtImportText, TxtSaveText, TxtSaveAsText };
+                foreach (TextBlock? tb in leftTexts)
+                {
+                    if (tb == null) continue;
+                    tb.MaxWidth = double.PositiveInfinity;
+                    tb.TextTrimming = TextTrimming.None;
+                }
+                RibbonLeftGroup.MaxWidth = double.PositiveInfinity;
+                RibbonLeftGroup.Measure(new Size(double.PositiveInfinity, height));
+                double leftNatural = RibbonLeftGroup.DesiredSize.Width;
 
-                // 需要右移，但不能移出可用宽度（右侧留 8 DIP）
-                double maxShift = RibbonFirstRow.ActualWidth - TabStrip.ActualWidth - tabLeft - 8;
-                if (maxShift <= 0) return;
-                double shift = Math.Min(8 - gap, maxShift);
-                if (shift <= 0) return;
-                // 居中布局下，Margin.Left 会让元素右移 Margin.Left / 2
-                TabStrip.Margin = new Thickness(shift * 2, 0, 0, 0);
+                foreach (RadioButton? tab in tabs)
+                {
+                    if (tab != null) tab.MaxWidth = double.PositiveInfinity;
+                }
+                TabItems.Measure(new Size(double.PositiveInfinity, height));
+                double tabsNatural = TabItems.DesiredSize.Width;
+
+                // ---- 2. 页签整行居中；左区最多长到页签左缘之前，避免重叠 ----
+                double tabsWidth = tabsNatural;
+                double centerX = Math.Max(0.0, (rowWidth - tabsWidth) / 2.0);
+                double leftLimit = Math.Max(0.0, centerX - gap);
+
+                if (leftNatural > leftLimit)
+                {
+                    // 固定开销：三段内边距 + 图标 + 两条分隔线 + 撤销/恢复按钮
+                    const double fixedWidth = 3 * (8 * 2 + 14 + 6) + 4 * 2 + 2 * (1 + 16) + 30 + 4 + 30;
+                    double textBudget = leftLimit - fixedWidth;
+                    if (textBudget >= 3 * 24)
+                    {
+                        double each = textBudget / 3.0;
+                        foreach (TextBlock? tb in leftTexts)
+                        {
+                            if (tb == null) continue;
+                            tb.MaxWidth = each;
+                            tb.TextTrimming = TextTrimming.CharacterEllipsis;
+                        }
+                    }
+                }
+                RibbonLeftGroup.MaxWidth = leftLimit;
+                RibbonLeftGroup.Measure(new Size(double.PositiveInfinity, height));
+                double leftWidth = Math.Min(RibbonLeftGroup.DesiredSize.Width, leftLimit);
+
+                // ---- 3. 左区压到下限仍太宽时，页签让到左区右侧，并按剩余宽度压缩页签 ----
+                double minX = leftWidth + gap;
+                double rightAvail = Math.Max(0.0, rowWidth - minX - gap);
+                if (tabsWidth > rightAvail && rightAvail > 0)
+                {
+                    double eachTab = Math.Max(52.0, rightAvail / 4.0);
+                    foreach (RadioButton? tab in tabs)
+                    {
+                        if (tab != null) tab.MaxWidth = eachTab;
+                    }
+                    TabItems.Measure(new Size(double.PositiveInfinity, height));
+                    tabsWidth = TabItems.DesiredSize.Width;
+                }
+
+                double x = Math.Max(0.0, (rowWidth - tabsWidth) / 2.0);
+                x = Math.Max(x, minX);
+                double maxX = Math.Max(minX, rowWidth - tabsWidth - gap);
+                x = Math.Min(x, maxX);
+
+                if (Math.Abs(TabStrip.Margin.Left - x) > 0.5)
+                    TabStrip.Margin = new Thickness(x, 0, 0, 0);
             }
             catch { }
         }
@@ -2964,7 +3059,15 @@ namespace RandomDrawer
                     }
                 }
                 if (StageScroll != null)
+                {
                     StageScroll.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
+                    if (!show)
+                    {
+                        // 3.80.0-Snapshot-6：从缩略图页签切回编辑视图后，先把待提交的浮动选区补交回去
+                        try { StageScroll.UpdateLayout(); } catch { }
+                        Dispatcher.BeginInvoke(new Action(RetryPendingFloatCommit), DispatcherPriority.Loaded);
+                    }
+                }
                 // 3.77.0-snapshot-7：底部状态栏常驻（有媒体时），画布缩放 / 预览缩放按页签切换
                 if (BottomArea != null)
                     BottomArea.Visibility = _hasMedia ? Visibility.Visible : Visibility.Collapsed;
@@ -3338,7 +3441,7 @@ namespace RandomDrawer
                 var dlg = new OpenFileDialog
                 {
                     Title = LocalizationService.Get("Cover.Thumb.PickTitle"),
-                    Filter = LocalizationService.Get("Cover.Thumb.Filter"),
+                    Filter = LocalizationService.SafeFilter(LocalizationService.Get("Cover.Thumb.Filter")),
                 };
                 if (dlg.ShowDialog() != true) return;
                 if (string.IsNullOrEmpty(_poolDir)) return;
@@ -3487,7 +3590,7 @@ namespace RandomDrawer
                     {
                         Title = LocalizationService.Get("Cover.SaveAsZipTitle"),
                         FileName = name + "_封面.zip",
-                        Filter = LocalizationService.Get("Cover.FilterZip"),
+                        Filter = LocalizationService.SafeFilter(LocalizationService.Get("Cover.FilterZip")),
                     };
                     if (save.ShowDialog() != true) return;
                     ExportZip(save.FileName, name, hasOverlay, customThumb);
@@ -3498,7 +3601,7 @@ namespace RandomDrawer
                 {
                     Title = LocalizationService.Get("Cover.SaveAsImageTitle"),
                     FileName = name + "_封面.png",
-                    Filter = LocalizationService.Get("Cover.FilterImage"),
+                    Filter = LocalizationService.SafeFilter(LocalizationService.Get("Cover.FilterImage")),
                 };
                 if (img.ShowDialog() != true) return;
                 ExportImage(img.FileName);
@@ -3850,6 +3953,11 @@ namespace RandomDrawer
 
         private void ApplyMode()
         {
+            // 3.80.0-Snapshot-1：切换工具 / 页签前先把浮动选区合成回批注层，
+            // 否则橡皮擦烘焙矢量文字时浮动内容还挂在 SelectionLayer 上，保存会漏掉。
+            // 3.80.0-Snapshot-4：切工具是用户操作，写回失败要回滚并弹窗
+            CommitFloatingSelection(reportError: true);
+
             UpdateToolVisuals();
 
             UpdatePaintColorSwatch();
@@ -3891,7 +3999,7 @@ namespace RandomDrawer
             }
             else
             {
-                ClearSelection();
+                ClearSelection(reportError: true);
             }
 
             // 3.77（snapshot-3）：切换工具后校正一次左侧工具组 ——
@@ -4472,7 +4580,7 @@ namespace RandomDrawer
         private void BtnSelectTool_Click(object sender, RoutedEventArgs e)
         {
             if (_pickingColor) EndColorPick(true);
-            if (_mode != ToolMode.Select) ClearSelection();
+            if (_mode != ToolMode.Select) ClearSelection(reportError: true);
             _mode = ToolMode.Select;
             CommitActiveText();
             ApplyMode();
@@ -4541,10 +4649,334 @@ namespace RandomDrawer
 
                 // 3.77.0-snapshot-10：旋转过的选区，框要跟着保持倾斜（而不是回正成外接矩形）
                 _selRotateCenter = new Point(rect.X + rect.Width / 2, rect.Y + rect.Height / 2);
-                if (Math.Abs(_selFrameAngle) > 0.05) ApplySelRotateAngle(_selFrameAngle);
-                else UpdateSelRotateHandle(rect);
+                SyncFloatLayer(rect);
+                if (Math.Abs(_selFrameAngle) > 0.05)
+                {
+                    frame.RenderTransformOrigin = new Point(0.5, 0.5);
+                    frame.RenderTransform = new RotateTransform(_selFrameAngle);
+                    UpdateSelRotateHandlePos();
+                }
+                else
+                {
+                    UpdateSelRotateHandle(rect);
+                }
             }
             catch { }
+        }
+
+        // 3.80.0-Snapshot-1：浮动选区 —— 框选后内容提到 SelectionLayer 上，拖动 / 旋转只改
+        // 浮动层的位置和角度；直到点空白取消选中 / 保存 / 切工具时才一次性合成回批注层。
+        private void SyncFloatLayer(Rect rect)
+        {
+            try
+            {
+                if (!_selFloatActive || _selFloatImage == null) return;
+                Canvas.SetLeft(_selFloatImage, rect.X);
+                Canvas.SetTop(_selFloatImage, rect.Y);
+                _selFloatImage.Width = Math.Max(1, rect.Width);
+                _selFloatImage.Height = Math.Max(1, rect.Height);
+                _selFloatImage.RenderTransformOrigin = new Point(0.5, 0.5);
+                _selFloatImage.RenderTransform = new RotateTransform(_selFrameAngle);
+            }
+            catch { }
+        }
+
+        private void UpdateSelRotateHandlePos()
+        {
+            try
+            {
+                if (_selRotateHandle == null || _selRotateHandle.Visibility != Visibility.Visible) return;
+                Point top = RotateVector(new Point(0, -_selRect.Height / 2 - 30), _selFrameAngle);
+                Canvas.SetLeft(_selRotateHandle, _selRotateCenter.X + top.X - 11);
+                Canvas.SetTop(_selRotateHandle, _selRotateCenter.Y + top.Y - 11);
+            }
+            catch { }
+        }
+
+        /// <summary>
+        /// 3.80.0-Snapshot-1：把框选区域的内容从批注层「提」到浮动层。
+        /// 之后移动 / 旋转只改浮动层的 Canvas 位置与 RenderTransform，批注层不再被反复重采样；
+        /// 取消选中时由 <see cref="CommitFloatingSelection"/> 一次性合成回去。
+        /// 区域为空也照样浮动（旋转把手依旧可用，只是看不到内容变化）。
+        /// </summary>
+        private void FloatSelection()
+        {
+            if (!HasSelection || _rasterBitmap == null) return;
+
+            try
+            {
+                // 3.80.0-Snapshot-4：上一次浮动已结束（本次是新选区）—— 重置失败提示状态
+                _selCommitFailed = false;
+                _selCommitErrorShown = false;
+                // 3.80.0-Snapshot-6：换新选区时清掉挂起状态
+                _selFloatCommitPending = false;
+
+                // 3.80.0-Snapshot-6：旧浮动层若因布局未就绪被挂起，先等补提交完成，别覆盖它的像素块
+                if (_selFloatActive)
+                {
+                    CommitFloatingSelection(reportError: true);
+                    if (_selFloatActive) return;
+                }
+
+                // 3.80.0-Snapshot-6：记住浮动这一刻的 Stage / 批注位图尺寸，
+                // 提交时按它换算 —— Stage 之后被 LayoutStage 改尺寸也不会错位。
+                _selFloatStageW = Stage.ActualWidth;
+                _selFloatStageH = Stage.ActualHeight;
+                _selFloatRasterW = _rasterBitmap.PixelWidth;
+                _selFloatRasterH = _rasterBitmap.PixelHeight;
+
+                // 记住浮动前的显示状态（撤销时恢复）。上一次旋转过的框是倾斜的，
+                // 而像素块实际按外接矩形裁剪，所以这里先把选区规范化成外接矩形。
+                _selFloatStartRect = _selRect;
+                _selFloatStartAngle = _selFrameAngle;
+                if (Math.Abs(_selFrameAngle) > 0.05 && !_selRotateAabbDip.IsEmpty)
+                {
+                    _selRect = _selRotateAabbDip;
+                    _selFrameAngle = 0;
+                    _selRotateAabbDip = Rect.Empty;
+                    ResetSelectFrameTransform();
+                }
+
+                _selFloatBlock = CropSelection();
+                if (_selFloatBlock == null) return;
+
+                _selFloatBeforePixels = CaptureAllPixels();
+
+                // 原位置的内容先清掉，改由浮动层显示（视觉上无缝）
+                ClearRegion(SelectionPixelRect());
+
+                if (_selFloatImage == null)
+                {
+                    _selFloatImage = new Image { Stretch = Stretch.Fill, IsHitTestVisible = false };
+                    try { RenderOptions.SetBitmapScalingMode(_selFloatImage, BitmapScalingMode.HighQuality); } catch { }
+                    Panel.SetZIndex(_selFloatImage, 7);
+                    SelectionLayer.Children.Add(_selFloatImage);
+                }
+
+                _selFloatImage.Source = _selFloatBlock;
+                _selFloatImage.Visibility = Visibility.Visible;
+                _selFloatActive = true;
+                _selRotateCenter = new Point(_selRect.X + _selRect.Width / 2, _selRect.Y + _selRect.Height / 2);
+                SyncFloatLayer(_selRect);
+            }
+            catch (Exception ex) { RuntimeLog.Error(ex, "封面编辑页：提起浮动选区失败"); }
+        }
+
+        /// <summary>
+        /// 3.80.0-Snapshot-1：把浮动层按当前角度合成回批注层（整个浮动过程只重采样这一次；
+        /// 0° 时直接按原像素叠回去，不损失任何像素），然后移除浮动层。
+        /// 选区框 / <see cref="_selRect"/> / <see cref="_selFrameAngle"/> 保持不变，调用方决定是否继续选中。
+        /// 3.80.0-Snapshot-4：写回失败时先用「浮动前的整图快照」回滚，再按 <paramref name="reportError"/>
+        /// 弹窗提示 —— 框选时原区域已被清空，不先回滚就会整块批注凭空消失。
+        /// </summary>
+        private void CommitFloatingSelection(bool reportError = false)
+        {
+            if (!_selFloatActive) return;
+
+            bool committed = false;
+            bool rolledBack = false;
+            bool deferred = false;
+            try
+            {
+                // 3.80.0-Snapshot-6：优先用「浮动那一刻」的尺寸基准；缺失时再退回当前 Stage。
+                double stageW = _selFloatStageW >= 2 ? _selFloatStageW : Stage.ActualWidth;
+                double stageH = _selFloatStageH >= 2 ? _selFloatStageH : Stage.ActualHeight;
+
+                if (_rasterBitmap == null || _selFloatBlock == null || SelectionLayer == null
+                    || stageW < 2 || stageH < 2)
+                {
+                    // 位图 / 布局还没就绪：挂起而不是判失败 —— 等 LayoutStage 或页面恢复后重试。
+                    deferred = true;
+                    _selFloatCommitPending = true;
+                }
+                else
+                {
+                    int bw = _rasterBitmap.PixelWidth, bh = _rasterBitmap.PixelHeight;
+                    var endRect = _selRect;
+                    var endAngle = _selFrameAngle;
+                    double cxPx = (endRect.X + endRect.Width / 2.0) * bw / stageW;
+                    double cyPx = (endRect.Y + endRect.Height / 2.0) * bh / stageH;
+
+                    if (Math.Abs(endAngle) < 0.05)
+                    {
+                        var target = ToPixelRect(endRect, bw, bh, stageW, stageH);
+                        committed = TryBlendBitmapAt(_selFloatBlock, target.X, target.Y);
+                    }
+                    else
+                    {
+                        var rotated = new TransformedBitmap(_selFloatBlock, new RotateTransform(endAngle));
+                        rotated.Freeze();
+                        committed = TryBlendBitmapAt(rotated,
+                            (int)Math.Round(cxPx - rotated.PixelWidth / 2.0),
+                            (int)Math.Round(cyPx - rotated.PixelHeight / 2.0));
+                    }
+
+                    if (committed)
+                    {
+                        // 3.80.0-Snapshot-6：批注位图在浮动期间被重建（尺寸变了）时，旧快照无法按新行距读取 ——
+                        // 放弃本次撤销记录，只保证内容写回，避免 CropFromWhole 越界抛异常。
+                        bool sameRaster = _selFloatRasterW > 0 && _selFloatRasterH > 0
+                                          && _selFloatRasterW == bw && _selFloatRasterH == bh;
+                        if (!sameRaster)
+                        {
+                            RuntimeLog.Warn("封面编辑页：浮动期间批注位图尺寸变化，本次移动不记撤销（"
+                                + _selFloatRasterW + "x" + _selFloatRasterH + " → " + bw + "x" + bh + "）");
+                        }
+                        else
+                        {
+                            // 撤销区域：浮动前的位置与提交后的位置 / 外接矩形，取并集
+                            var startBase = Math.Abs(_selFloatStartAngle) > 0.05
+                                ? ComputeSelAabb(_selFloatStartRect, _selFloatStartAngle)
+                                : _selFloatStartRect;
+                            var endBase = Math.Abs(endAngle) > 0.05 ? ComputeSelAabb(endRect, endAngle) : endRect;
+                            var area = UnionRect(ToPixelRect(startBase, bw, bh, stageW, stageH),
+                                                 ToPixelRect(endBase, bw, bh, stageW, stageH));
+
+                            var before = CropFromWhole(_selFloatBeforePixels, bw, area);
+                            var after = CaptureRegion(area);
+                            if (before != null && after != null)
+                            {
+                                bool changed = false;
+                                for (int i = 0; i < before.Length && i < after.Length; i++)
+                                {
+                                    if (before[i] != after[i]) { changed = true; break; }
+                                }
+
+                                if (changed)
+                                {
+                                    var startRect = _selFloatStartRect;
+                                    var startAngle = _selFloatStartAngle;
+                                    _undo.Push(new EditAction
+                                    {
+                                        Undo = () =>
+                                        {
+                                            RestoreRegion(area, before);
+                                            _selRect = startRect;
+                                            _selFrameAngle = startAngle;
+                                            _selRotateAabbDip = Math.Abs(startAngle) > 0.05
+                                                ? ComputeSelAabb(startRect, startAngle) : Rect.Empty;
+                                            _hasSelRect = true;
+                                            ResetSelectFrameTransform();
+                                            ShowSelectFrame(startRect);
+                                        },
+                                        Redo = () =>
+                                        {
+                                            RestoreRegion(area, after);
+                                            _selRect = endRect;
+                                            _selFrameAngle = endAngle;
+                                            _selRotateAabbDip = Math.Abs(endAngle) > 0.05
+                                                ? ComputeSelAabb(endRect, endAngle) : Rect.Empty;
+                                            _hasSelRect = true;
+                                            ResetSelectFrameTransform();
+                                            ShowSelectFrame(endRect);
+                                        }
+                                    });
+                                    _redo.Clear();
+                                    MarkDirty();
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (!committed && !deferred)
+                {
+                    _selCommitFailed = true;
+                    // 没有可写位图（或没有快照）时无法回滚 —— 保留浮动层，避免内容丢失。
+                    if (_rasterBitmap != null && _selFloatBeforePixels != null)
+                    {
+                        RestoreAllPixels(_selFloatBeforePixels);
+                        rolledBack = true;
+                    }
+                    RuntimeLog.Error("封面编辑页：浮动选区写回失败"
+                        + "（stage=" + stageW.ToString("0.#") + "x" + stageH.ToString("0.#")
+                        + "，当前 stage=" + Stage.ActualWidth.ToString("0.#") + "x" + Stage.ActualHeight.ToString("0.#")
+                        + "，raster=" + (_rasterBitmap?.PixelWidth ?? 0) + "x" + (_rasterBitmap?.PixelHeight ?? 0)
+                        + "，block=" + (_selFloatBlock?.PixelWidth ?? 0) + "x" + (_selFloatBlock?.PixelHeight ?? 0)
+                        + "，rect=" + _selRect.ToString()
+                        + "，angle=" + _selFrameAngle.ToString("0.##")
+                        + (rolledBack ? "，已整图回滚" : "，无可回滚快照，保留浮动层") + "）");
+                }
+            }
+            catch (Exception ex)
+            {
+                RuntimeLog.Error(ex, "封面编辑页：合成浮动选区失败");
+                _selCommitFailed = true;
+                try
+                {
+                    if (_rasterBitmap != null && _selFloatBeforePixels != null)
+                    {
+                        RestoreAllPixels(_selFloatBeforePixels);
+                        rolledBack = true;
+                    }
+                }
+                catch { }
+            }
+            finally
+            {
+                // 写回成功、或失败但已整图回滚 → 浮动层可以收起；
+                // 失败且没有快照可回滚时保留浮动层，避免内容凭空消失（下次提交再试）。
+                if (committed || rolledBack)
+                {
+                    _selFloatActive = false;
+                    _selFloatCommitPending = false;
+                    _selFloatBlock = null;
+                    _selFloatBeforePixels = null;
+                    _selFloatStartRect = Rect.Empty;
+                    _selFloatStartAngle = 0;
+                    try
+                    {
+                        if (_selFloatImage != null)
+                        {
+                            _selFloatImage.Source = null;
+                            _selFloatImage.Visibility = Visibility.Collapsed;
+                        }
+                    }
+                    catch { }
+                }
+            }
+
+            if (!committed && !deferred && reportError && !_selCommitErrorShown)
+            {
+                _selCommitErrorShown = true;
+                // 异步弹窗：Commit 可能发生在渲染 / 布局回调里，同步打开模态框会重入。
+                try { Dispatcher.BeginInvoke(new Action(ReportCommitFloatingError), DispatcherPriority.Background); }
+                catch { }
+            }
+        }
+
+        /// <summary>3.80.0-Snapshot-6：尺寸未就绪时被挂起的浮动层写回 —— 布局完成后自动补一次提交。</summary>
+        private void RetryPendingFloatCommit()
+        {
+            try
+            {
+                if (!_selFloatCommitPending || !_selFloatActive) return;
+                if (_selectMoving || _selRotating) return;   // 正在拖动 / 旋转：等松手后再提交
+                if (Stage.ActualWidth < 2 || Stage.ActualHeight < 2) return;
+                CommitFloatingSelection(reportError: true);
+                // 提交成功 / 已回滚后把选区框一并收掉（此时 Commit 已不活跃，不会重复提交）
+                if (!_selFloatActive) ClearSelection(reportError: false);
+            }
+            catch (Exception ex) { RuntimeLog.Error(ex, "封面编辑页：补提交浮动选区失败"); }
+        }
+
+        /// <summary>3.80.0-Snapshot-4：浮动选区写回失败时的提示（默认弹窗；测试可替换提示器）。</summary>
+        private void ReportCommitFloatingError()
+        {
+            try
+            {
+                string message = LocalizationService.Get("Cover.Selection.CommitFailed");
+                string title = LocalizationService.Get("Cover.Selection.CommitFailedTitle");
+                var reporter = CommitErrorReporter;
+                if (reporter != null)
+                {
+                    reporter(message, title);
+                    return;
+                }
+                CustomMessageBox.Show(Window.GetWindow(this), message, title,
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+            catch (Exception ex) { RuntimeLog.Error(ex, "封面编辑页：批注写回失败提示异常"); }
         }
 
         /// <summary>3.77.0-snapshot-5：选区上方的旋转把手（和文本框工具的一致）。</summary>
@@ -4597,23 +5029,39 @@ namespace RandomDrawer
             catch { }
         }
 
-        private void ClearSelection()
+        private void ClearSelection(bool reportError = false)
         {
+            // 3.80.0-Snapshot-1：取消选中前先把浮动层一次性合成回批注层（点空白 / Esc / 切工具都走这里）
+            // 3.80.0-Snapshot-4：写回失败时由 CommitFloatingSelection 回滚并按需弹窗
+            CommitFloatingSelection(reportError);
+
+            // 3.80.0-Snapshot-6：提交被挂起（位图 / 布局未就绪）时保留浮动层与选区数据 ——
+            // 这里如果清掉，原位置已被清空的批注内容会永久丢失。等补提交成功后再收起。
+            if (_selFloatCommitPending && _selFloatActive) return;
+
             _hasSelRect = false;
             _selRect = Rect.Empty;
             _selectDragging = false;
             _selectMoving = false;
-            _moveWholeSnapshot = null;
-            _moveBlock = null;
             // 3.77.0-snapshot-10：取消选区时把「倾斜显示」也归零，下一次框选是正放的框
             _selFrameAngle = 0;
             _selRotateAabbDip = Rect.Empty;
             _selectMoveAabbStart = Rect.Empty;
+            _selFloatActive = false;
+            _selFloatBlock = null;
+            _selFloatBeforePixels = null;
+            _selFloatStartRect = Rect.Empty;
+            _selFloatStartAngle = 0;
 
             try
             {
                 if (_selectFrame != null) _selectFrame.Visibility = Visibility.Collapsed;
                 if (_selRotateHandle != null) _selRotateHandle.Visibility = Visibility.Collapsed;
+                if (_selFloatImage != null)
+                {
+                    _selFloatImage.Source = null;
+                    _selFloatImage.Visibility = Visibility.Collapsed;
+                }
             }
             catch { }
         }
@@ -4688,22 +5136,28 @@ namespace RandomDrawer
             try { _rasterBitmap.WritePixels(rect, clear, rect.Width * 4, 0); } catch { }
         }
 
-        /// <summary>从整张快照里裁一小块（撤销「移动」时还原受影响区域用）。</summary>
+        /// <summary>从整张快照里裁一小块（撤销「移动」时还原受影响区域用）。
+        /// 3.80.0-Snapshot-6：快照尺寸与当前批注位图不一致（浮动期间位图被重建）时返回 null，
+        /// 让调用方放弃本次撤销记录，而不是按错误的行距读越界抛异常。</summary>
         private static byte[]? CropFromWhole(byte[]? whole, int bw, Int32Rect rect)
         {
-            if (whole == null || rect.Width <= 0 || rect.Height <= 0) return null;
+            if (whole == null || bw <= 0 || rect.Width <= 0 || rect.Height <= 0) return null;
             int stride = bw * 4;
             int w = rect.Width * 4;
+            if (rect.X < 0 || rect.Y < 0 || rect.X + rect.Width > bw) return null;
+            long need = (long)(rect.Y + rect.Height) * stride;
+            if (need > whole.Length) return null;
             var buf = new byte[w * rect.Height];
             for (int y = 0; y < rect.Height; y++)
                 Buffer.BlockCopy(whole, (rect.Y + y) * stride + rect.X * 4, buf, y * w, w);
             return buf;
         }
 
-        /// <summary>把一张位图（Pbgra32）叠到批注位图的 (dx,dy) 处。</summary>
-        private void BlendBitmapAt(BitmapSource? img, int dx, int dy)
+        /// <summary>3.80.0-Snapshot-4：把一张位图（Pbgra32）叠到批注位图的 (dx,dy) 处；
+        /// 返回是否真正写入了像素 —— 浮动选区提交靠它判断「写回成功 / 需要回滚」。</summary>
+        private bool TryBlendBitmapAt(BitmapSource? img, int dx, int dy)
         {
-            if (_rasterBitmap == null || img == null) return;
+            if (_rasterBitmap == null || img == null) return false;
 
             try
             {
@@ -4720,11 +5174,11 @@ namespace RandomDrawer
 
                 int bw = _rasterBitmap.PixelWidth, bh = _rasterBitmap.PixelHeight;
                 int iw = src.PixelWidth, ih = src.PixelHeight;
-                if (iw <= 0 || ih <= 0) return;
+                if (iw <= 0 || ih <= 0) return false;
 
                 int x0 = Math.Max(0, dx), y0 = Math.Max(0, dy);
                 int x1 = Math.Min(bw, dx + iw), y1 = Math.Min(bh, dy + ih);
-                if (x1 <= x0 || y1 <= y0) return;
+                if (x1 <= x0 || y1 <= y0) return false;
 
                 int w = x1 - x0, h = y1 - y0;
                 int stride = w * 4;
@@ -4765,9 +5219,13 @@ namespace RandomDrawer
                 }
 
                 _rasterBitmap.WritePixels(new Int32Rect(x0, y0, w, h), dst, stride, 0);
+                return true;
             }
-            catch (Exception ex) { RuntimeLog.Error(ex, "封面编辑页：叠加位图失败"); }
+            catch (Exception ex) { RuntimeLog.Error(ex, "封面编辑页：叠加位图失败"); return false; }
         }
+
+        /// <summary>把一张位图（Pbgra32）叠到批注位图的 (dx,dy) 处（不关心写回结果时用这个）。</summary>
+        private void BlendBitmapAt(BitmapSource? img, int dx, int dy) => TryBlendBitmapAt(img, dx, dy);
 
         private void BlendBlockAt(byte[]? block, Int32Rect blockRect, int dx, int dy)
         {
@@ -4812,46 +5270,38 @@ namespace RandomDrawer
         {
             if (_rasterBitmap == null || !HasSelection) return;
 
+            // 3.80.0-Snapshot-1：拖动只移动浮动层，不再反复从快照恢复 / 重画整块像素。
+            if (!_selFloatActive) FloatSelection();
+            if (!_selFloatActive) return;
+
             _selectMoving = true;
             _selectMoveStart = p;
             _selectMoveRect = _selRect;
             _selectMoveAabbStart = _selRotateAabbDip;
-
-            _moveWholeSnapshot = CaptureAllPixels();
-            var rect = SelectionPixelRect();
-            _moveBlock = CaptureRegion(rect);
-            _moveBlockRect = rect;
-
-
-            // 3.77.0-snapshot-4：这里不再先 ClearRegion —— 提前把原位置抠空会让批注在
-            // 第一次 MouseMove 之前凭空消失一帧（用户看到的「闪一下」）。真正的「提起」
-            // 交给 MoveSelectionBy：它每次都从整张快照恢复、清空选区块、再画到目标位置。
 
             try { Stage.CaptureMouse(); } catch { }
         }
 
         private void MoveSelectionBy(double dx, double dy)
         {
-            if (!_selectMoving || _moveWholeSnapshot == null || _moveBlock == null || _rasterBitmap == null) return;
+            if (!_selectMoving || !_selFloatActive || _rasterBitmap == null) return;
 
             try
             {
-                RestoreAllPixels(_moveWholeSnapshot);
-                ClearRegion(_moveBlockRect);
+                double stageW = Math.Max(1, Stage.ActualWidth);
+                double stageH = Math.Max(1, Stage.ActualHeight);
+                double nx = _selectMoveRect.X + dx;
+                double ny = _selectMoveRect.Y + dy;
+                nx = Math.Max(0, Math.Min(nx, stageW - _selectMoveRect.Width));
+                ny = Math.Max(0, Math.Min(ny, stageH - _selectMoveRect.Height));
 
-                int px = (int)Math.Round(dx * (_rasterBitmap.PixelWidth / Math.Max(1, Stage.ActualWidth)));
-                int py = (int)Math.Round(dy * (_rasterBitmap.PixelHeight / Math.Max(1, Stage.ActualHeight)));
-                BlendBlockAt(_moveBlock, _moveBlockRect, _moveBlockRect.X + px, _moveBlockRect.Y + py);
-
-
-                var moved = new Rect(_selectMoveRect.X + dx, _selectMoveRect.Y + dy,
-                                     _selectMoveRect.Width, _selectMoveRect.Height);
+                var moved = new Rect(nx, ny, _selectMoveRect.Width, _selectMoveRect.Height);
                 _selRect = moved;
                 // 3.77.0-snapshot-10：倾斜显示时，像素范围（外接矩形）跟着一起平移
-                if (!_selRotateAabbDip.IsEmpty)
-                    _selRotateAabbDip = new Rect(_selRotateAabbDip.X + dx, _selRotateAabbDip.Y + dy,
-                                                 _selRotateAabbDip.Width, _selRotateAabbDip.Height);
+                _selRotateAabbDip = Math.Abs(_selFrameAngle) > 0.05
+                    ? ComputeSelAabb(moved, _selFrameAngle) : Rect.Empty;
                 _hasSelRect = true;
+                SyncFloatLayer(moved);
                 ShowSelectFrame(moved);
             }
             catch { }
@@ -4861,74 +5311,8 @@ namespace RandomDrawer
         {
             _selectMoving = false;
             try { Stage.ReleaseMouseCapture(); } catch { }
-
-            if (_rasterBitmap == null || _moveWholeSnapshot == null || _moveBlock == null)
-            {
-                _moveWholeSnapshot = null;
-                _moveBlock = null;
-                return;
-            }
-
-            try
-            {
-                int bw = _rasterBitmap.PixelWidth, bh = _rasterBitmap.PixelHeight;
-                double stageW = Math.Max(1, Stage.ActualWidth);
-                double stageH = Math.Max(1, Stage.ActualHeight);
-
-                var startDip = _selectMoveRect;
-                var endDip = _selRect;
-
-                // 3.77.0-snapshot-10：倾斜显示时，内容实际占的是外接矩形，undo 区域要按它算
-                var startBase = !_selectMoveAabbStart.IsEmpty ? _selectMoveAabbStart : startDip;
-                var endBase = !_selRotateAabbDip.IsEmpty ? _selRotateAabbDip : endDip;
-
-                var startRect = ToPixelRect(startBase, bw, bh, stageW, stageH);
-                var endRect = ToPixelRect(endBase, bw, bh, stageW, stageH);
-                var area = UnionRect(startRect, endRect);
-
-                var before = CropFromWhole(_moveWholeSnapshot, bw, area);
-                var after = CaptureRegion(area);
-
-                _moveWholeSnapshot = null;
-                _moveBlock = null;
-
-                if (before == null || after == null) return;
-
-                bool changed = false;
-                for (int i = 0; i < before.Length && i < after.Length; i++)
-                {
-                    if (before[i] != after[i]) { changed = true; break; }
-                }
-                if (!changed) return;
-
-                _undo.Push(new EditAction
-                {
-                    Undo = () =>
-                    {
-                        RestoreRegion(area, before);
-                        _selRect = startDip;
-                        _selRotateAabbDip = startBase;
-                        _hasSelRect = true;
-                        ShowSelectFrame(startDip);
-                    },
-                    Redo = () =>
-                    {
-                        RestoreRegion(area, after);
-                        _selRect = endDip;
-                        _selRotateAabbDip = endBase;
-                        _hasSelRect = true;
-                        ShowSelectFrame(endDip);
-                    }
-                });
-                _redo.Clear();
-                MarkDirty();
-            }
-            catch (Exception ex) { RuntimeLog.Error(ex, "封面编辑页：移动选区失败"); }
+            // 3.80.0-Snapshot-1：位置变化留在浮动层上，等取消选中（或保存）时统一入撤销栈
         }
-
-        // ---------------------------------------------------------------
-        // 旋转选区（3.77.0-snapshot-5）
-        // ---------------------------------------------------------------
 
         // ---------------------------------------------------------------
         // 旋转选区（3.77.0-snapshot-5）
@@ -4977,48 +5361,18 @@ namespace RandomDrawer
 
             try
             {
+                // 3.80.0-Snapshot-1：旋转只作用在浮动层上；像素等取消选中时一次性合成。
+                if (!_selFloatActive) FloatSelection();
+                if (!_selFloatActive) return;
+
                 _selRotating = true;
-                // 3.77.0-snapshot-11 修正（第二次旋转起）：上一次旋转后选区框是倾斜的，
-                // 它的 _selRect 仍是倾斜前的尺寸，而像素实际占的是外接矩形。
-                // 若直接用 _selRect 做块，尺寸与像素不一致 → 拉伸+错位+复制。
-                // 因此当框处于倾斜状态时，直接用外接矩形当本次的块（与像素范围一致）。
-                _selRotateStartRect = (Math.Abs(_selFrameAngle) > 0.05
-                                       && _selRotateAabbDip.Width > 0.5
-                                       && _selRotateAabbDip.Height > 0.5)
-                    ? _selRotateAabbDip
-                    : _selRect;
+                _selRotateStartRect = _selRect;
                 _selRotateCenter = new Point(_selRotateStartRect.X + _selRotateStartRect.Width / 2,
                                              _selRotateStartRect.Y + _selRotateStartRect.Height / 2);
                 _selRotateStartMouseAngle = Math.Atan2(mouse.Y - _selRotateCenter.Y, mouse.X - _selRotateCenter.X);
                 _selRotateAccum = 0;
-                // 3.77.0-snapshot-13：记住框已经倾斜的角度。本次拖动只叠加「增量」，
-                // 否则第二次旋转会把框的角度重置成纯增量 —— 表现为「一按把手框就回正」。
+                // 3.77.0-snapshot-13：记住框已经倾斜的角度，本次拖动只叠加「增量」。
                 _selRotateBaseAngle = _selFrameAngle;
-                _selRotateSnapshot = CaptureAllPixels();
-                _selRotateBlockRect = SelectionPixelRect();
-                _selRotateBlock = CropSelection();
-
-                // 3.77.0-snapshot-10: ghost image so the selected block rotates live during drag
-                if (_selRotateBlock != null && SelectionLayer != null && _rasterBitmap != null)
-                {
-                    if (_selRotateGhost == null)
-                    {
-                        _selRotateGhost = new Image { Stretch = Stretch.Fill, IsHitTestVisible = false };
-                        Panel.SetZIndex(_selRotateGhost, 9);
-                        SelectionLayer.Children.Add(_selRotateGhost);
-                    }
-
-                    _selRotateGhost.Source = _selRotateBlock;
-                    _selRotateGhost.Visibility = Visibility.Visible;
-                    _selRotateGhost.RenderTransformOrigin = new Point(0.5, 0.5);
-                    _selRotateGhost.RenderTransform = new RotateTransform(0);
-                    Canvas.SetLeft(_selRotateGhost, _selRotateStartRect.X);
-                    Canvas.SetTop(_selRotateGhost, _selRotateStartRect.Y);
-                    _selRotateGhost.Width = _selRotateStartRect.Width;
-                    _selRotateGhost.Height = _selRotateStartRect.Height;
-
-                    ClearRegion(_selRotateBlockRect);
-                }
 
                 try { _selRotateHandle?.CaptureMouse(); } catch { }
             }
@@ -5033,7 +5387,7 @@ namespace RandomDrawer
 
         private void SelRotateHandle_MouseMove(object sender, MouseEventArgs e)
         {
-            if (!_selRotating || _selRotateBlock == null) return;
+            if (!_selRotating || !_selFloatActive) return;
 
             try
             {
@@ -5145,8 +5499,7 @@ namespace RandomDrawer
         {
             try
             {
-                // 3.77.0-snapshot-13：degrees 是「本次拖动」的增量，ghost 里的像素已经是
-                // 上一次旋转后的结果，可以直接用它；但选区框要显示的是累加后的总角度。
+                // 3.77.0-snapshot-13：degrees 是「本次拖动」的增量，选区框要显示累加后的总角度。
                 double frameAngle = _selRotateBaseAngle + degrees;
 
                 if (_selectFrame != null)
@@ -5155,10 +5508,11 @@ namespace RandomDrawer
                     _selectFrame.RenderTransform = new RotateTransform(frameAngle);
                 }
 
-                if (_selRotateGhost != null && _selRotateGhost.Visibility == Visibility.Visible)
+                // 3.80.0-Snapshot-1：浮动层跟着同一个角度一起转，拖动时即可看到旋转效果。
+                if (_selFloatActive && _selFloatImage != null)
                 {
-                    _selRotateGhost.RenderTransformOrigin = new Point(0.5, 0.5);
-                    _selRotateGhost.RenderTransform = new RotateTransform(degrees);
+                    _selFloatImage.RenderTransformOrigin = new Point(0.5, 0.5);
+                    _selFloatImage.RenderTransform = new RotateTransform(frameAngle);
                 }
 
                 if (_selRotateHandle != null && _selRotateHandle.Visibility == Visibility.Visible)
@@ -5180,96 +5534,27 @@ namespace RandomDrawer
             try
             {
                 double degrees = _selRotateAccum * 180.0 / Math.PI;
+                double totalDeg = _selRotateBaseAngle + degrees;
 
-                if (_rasterBitmap == null || _selRotateBlock == null || Math.Abs(degrees) < 0.05)
+                if (Math.Abs(degrees) < 0.05)
                 {
-                    // 没转成：原像素放回去，选区保持原样
-                    if (_selRotateSnapshot != null) RestoreAllPixels(_selRotateSnapshot);
-                    RemoveSelRotateGhost();
-                    ResetSelectFrameTransform();
-                    ShowSelectFrame(_selRotateStartRect);
-                    CleanupSelRotate();
-                    return;
+                    // 没转成：浮动层保持原来的角度，选区保持原样
+                    _selFrameAngle = _selRotateBaseAngle;
+                }
+                else
+                {
+                    _selFrameAngle = totalDeg;
                 }
 
-                int bw = _rasterBitmap.PixelWidth, bh = _rasterBitmap.PixelHeight;
-                double stageW = Math.Max(1, Stage.ActualWidth), stageH = Math.Max(1, Stage.ActualHeight);
-
-                var blockDip = _selRotateStartRect;
-                double cx = blockDip.X + blockDip.Width / 2, cy = blockDip.Y + blockDip.Height / 2;
-                var blockPx = ToPixelRect(blockDip, bw, bh, stageW, stageH);
-
-                // RenderTargetBitmap 是像素画布，这里全部用像素坐标绘制（DIP 混用会画成空白）
-                double pcx = blockPx.X + blockPx.Width / 2.0;
-                double pcy = blockPx.Y + blockPx.Height / 2.0;
-                var srcPx = new Rect(blockPx.X, blockPx.Y, blockPx.Width, blockPx.Height);
-
-                // 3.77.0-snapshot-10：只画「旋转后的块」，画布尺寸就是它的外接矩形，其余保持透明。
-                // 之前先铺整幅快照当底，会让原位置的批注留在画布上 —— 松手后看起来像「复制了一份」。
-                double totalDeg = _selRotateBaseAngle + degrees;
-                double rad = totalDeg * Math.PI / 180.0;
-                double hw = blockDip.Width / 2.0, hh = blockDip.Height / 2.0;
-                double aw = Math.Abs(hw * Math.Cos(rad)) + Math.Abs(hh * Math.Sin(rad));
-                double ah = Math.Abs(hw * Math.Sin(rad)) + Math.Abs(hh * Math.Cos(rad));
-                var aabbDip = new Rect(cx - aw, cy - ah, aw * 2, ah * 2);
-                if (aabbDip.Width < 4 || aabbDip.Height < 4) aabbDip = blockDip;
-                var aabbPx = ToPixelRect(aabbDip, bw, bh, stageW, stageH);
-
-                int aabbW = Math.Max(1, aabbPx.Width);
-                int aabbH = Math.Max(1, aabbPx.Height);
-                double originX = aabbPx.X, originY = aabbPx.Y;
-
-                // 3.77.0-snapshot-11: rotate at pixel level (no RenderTargetBitmap, no DIP-vs-pixel mixing)
-                RestoreAllPixels(_selRotateSnapshot!);
-                var before = _selRotateSnapshot;
-                BakeRotatedBlockIntoRaster(degrees);
-
-                var after = CaptureAllPixels();
-
-                RemoveSelRotateGhost();
-
-                // 3.77.0-snapshot-10：框保持原大小、保持倾斜；像素操作范围记在外接矩形里。
-                // 3.77.0-snapshot-14：_selRect 始终保存「逻辑框」（用户框选时的尺寸），倾斜角度单独记；
-                // 外接矩形每次由 ComputeSelAabb 现算，避免反复旋转时把上次的 AABB 当新框（45° 附近会越转越大）。
-                _selRotateAabbDip = ComputeSelAabb(_selRect, totalDeg);
+                if (Math.Abs(_selFrameAngle) < 0.05) _selFrameAngle = 0;
+                _selRotateAabbDip = Math.Abs(_selFrameAngle) > 0.05
+                    ? ComputeSelAabb(_selRect, _selFrameAngle) : Rect.Empty;
                 _hasSelRect = true;
-                _selFrameAngle = totalDeg;
-                _selRotateCenter = new Point(cx, cy);
+                _selRotateCenter = new Point(_selRect.X + _selRect.Width / 2, _selRect.Y + _selRect.Height / 2);
+                ResetSelectFrameTransform();
                 ShowSelectFrame(_selRect);
-                ApplySelRotateAngle(degrees);
-
-                CleanupSelRotate();
-
-                if (before == null || after == null) return;
-
-                _undo.Push(new EditAction
-                {
-                    Undo = () =>
-                    {
-                        RestoreAllPixels(before);
-                        // 逻辑框一直不变，撤销只把角度恢复到旋转前那一次的角度。
-                        _selFrameAngle = _selRotateBaseAngle;
-                        _selRotateAabbDip = Math.Abs(_selRotateBaseAngle) > 0.05
-                            ? ComputeSelAabb(_selRect, _selRotateBaseAngle)
-                            : Rect.Empty;
-                        _hasSelRect = true;
-                        ResetSelectFrameTransform();
-                        ShowSelectFrame(_selRect);
-                        if (Math.Abs(_selFrameAngle) > 0.05) ApplySelRotateAngle(0);
-                    },
-                    Redo = () =>
-                    {
-                        RestoreAllPixels(after);
-                        _selFrameAngle = _selRotateBaseAngle + degrees;
-                        _selRotateAabbDip = ComputeSelAabb(_selRect, _selFrameAngle);
-                        _hasSelRect = true;
-                        ResetSelectFrameTransform();
-                        ShowSelectFrame(_selRect);
-                        ApplySelRotateAngle(degrees);
-                    }
-                });
-                _redo.Clear();
                 MarkDirty();
+                CleanupSelRotate();
             }
             catch (Exception ex) { RuntimeLog.Error(ex, "封面编辑页：旋转选区失败"); }
         }
@@ -5282,17 +5567,6 @@ namespace RandomDrawer
                 if (_selectFrame == null) return;
                 _selectFrame.RenderTransformOrigin = new Point(0.5, 0.5);
                 _selectFrame.RenderTransform = new RotateTransform(degrees);
-            }
-            catch { }
-        }
-
-        private void RemoveSelRotateGhost()
-        {
-            try
-            {
-                if (_selRotateGhost == null) return;
-                _selRotateGhost.Source = null;
-                _selRotateGhost.Visibility = Visibility.Collapsed;
             }
             catch { }
         }
@@ -5320,7 +5594,6 @@ namespace RandomDrawer
         {
             _selRotating = false;
             _selRotateSnapshot = null;
-            _selRotateBlock = null;
             _selRotateBlockRect = new Int32Rect(0, 0, 0, 0);
             _selRotateAccum = 0;
         }
@@ -5343,6 +5616,9 @@ namespace RandomDrawer
         private void CopySelection()
         {
             if (!HasSelection) return;
+            // 3.80.0-Snapshot-1：复制前先把浮动层合成回批注层，保证复制的是最终画面
+            // 3.80.0-Snapshot-4：写回失败要回滚并弹窗（否则会复制到已被清空的区域）
+            CommitFloatingSelection(reportError: true);
             EnsureSelectionRaster();
             if (_rasterBitmap == null) return;
 
@@ -5371,6 +5647,9 @@ namespace RandomDrawer
         private void DeleteSelection()
         {
             if (!HasSelection) return;
+            // 3.80.0-Snapshot-1：删除前先把浮动层合成回批注层，保证删除的是最终画面
+            // 3.80.0-Snapshot-4：写回失败要回滚并弹窗
+            CommitFloatingSelection(reportError: true);
             EnsureSelectionRaster();
             if (_rasterBitmap == null) return;
 
@@ -5383,7 +5662,7 @@ namespace RandomDrawer
                 var savedDip = _selRect;
 
                 ClearRegion(rect);
-                ClearSelection();
+                ClearSelection(reportError: true);
                 MarkDirty();
 
                 _undo.Push(new EditAction
@@ -5398,7 +5677,7 @@ namespace RandomDrawer
                     Redo = () =>
                     {
                         ClearRegion(rect);
-                        ClearSelection();
+                        ClearSelection(reportError: true);
                     }
                 });
                 _redo.Clear();
@@ -5409,9 +5688,15 @@ namespace RandomDrawer
         private void SelectAll()
         {
             if (!_hasMedia) return;
+            // 3.80.0-Snapshot-1：新选区以浮动层方式提供，旧的浮动层先合成回去
+            // 3.80.0-Snapshot-4：写回失败要回滚并弹窗
+            CommitFloatingSelection(reportError: true);
             EnsureSelectionRaster();
             _selRect = new Rect(0, 0, Math.Max(1, Stage.ActualWidth), Math.Max(1, Stage.ActualHeight));
+            _selFrameAngle = 0;
+            _selRotateAabbDip = Rect.Empty;
             _hasSelRect = true;
+            FloatSelection();
             ShowSelectFrame(_selRect);
         }
 
@@ -5451,6 +5736,10 @@ namespace RandomDrawer
         private void PasteClipboard()
         {
             if (!_hasMedia) return;
+
+            // 3.80.0-Snapshot-1：粘贴前先把浮动层合成回批注层
+            // 3.80.0-Snapshot-4：写回失败要回滚并弹窗
+            CommitFloatingSelection(reportError: true);
 
             // 3.77.0-snapshot-5：系统剪贴板存图会走 DIB，透明区域会变成黑色 ——
             // 如果剪贴板里就是刚在本页复制的那一张（尺寸一致、10 分钟内），优先用内部 Pbgra32 副本。
@@ -5523,7 +5812,7 @@ namespace RandomDrawer
                         Undo = () =>
                         {
                             RestoreRegion(area, before);
-                            ClearSelection();
+                            ClearSelection(reportError: true);
                         },
                         Redo = () =>
                         {
@@ -5589,7 +5878,7 @@ namespace RandomDrawer
 
             if (e.Key == Key.Escape)
             {
-                ClearSelection();
+                ClearSelection(reportError: true);
                 e.Handled = true;
                 return true;
             }
@@ -5731,8 +6020,9 @@ namespace RandomDrawer
                         return;
                     }
 
-                    EnsureSelectionRaster();
-
+                    // 3.80.0-Snapshot-4：先提交 / 进入拖动，再准备可写批注位图。
+                    // 之前先 EnsureSelectionRaster()，它可能重建栅格位图（文字 / 笔迹烘焙），
+                    // 使浮动块的尺寸基准与提交目标错位 —— 点击空白时表现为「批注层消失」。
                     // 上一次框选的 MouseUp 可能没回到画布（在画布外松手 / 被别的层吃掉），
                     // 那样 _hasSelRect 一直是 false，下一次按下就会把框当成「重新框选」、
                     // 顺手清掉刚框住的批注。这里先用当前框补一次提交。
@@ -5748,11 +6038,22 @@ namespace RandomDrawer
 
                     if (HasSelection && _selRect.Contains(sp))
                     {
+                        EnsureSelectionRaster();
                         BeginSelectMove(sp);
                     }
                     else
                     {
-                        ClearSelection();
+                        // 点空白：先把浮动层写回批注层（失败会回滚 + 弹窗），再准备新框选
+                        ClearSelection(reportError: true);
+                        if (_selFloatCommitPending && _selFloatActive)
+                        {
+                            // 3.80.0-Snapshot-6：布局未就绪、提交被挂起 —— 先不开始新框选
+                            // （新框选会把浮动层图像缩成 0 尺寸，看起来像内容消失），等补提交完成。
+                            try { Stage.Focus(); } catch { }
+                            e.Handled = true;
+                            return;
+                        }
+                        EnsureSelectionRaster();
                         _selectDragging = true;
                         _selectDragStart = sp;
                         ShowSelectFrame(new Rect(sp, sp));
@@ -5796,13 +6097,15 @@ namespace RandomDrawer
 
             if (w < 4 || h < 4)
             {
-                ClearSelection();
+                ClearSelection(reportError: true);
                 return false;
             }
 
             _selRect = new Rect(Canvas.GetLeft(_selectFrame), Canvas.GetTop(_selectFrame), w, h);
             _hasSelRect = true;
             ShowSelectFrame(_selRect);
+            // 3.80.0-Snapshot-1：框选结束即把内容提到浮动层，后续拖动 / 旋转都不再重采样批注层
+            FloatSelection();
             return true;
         }
 
@@ -7056,7 +7359,7 @@ namespace RandomDrawer
             }
 
             // 3.42：换封面 / 清空时把选择框一起收掉
-            ClearSelection();
+            ClearSelection(reportError: true);
 
             HideActiveFrame();
             EnsureActiveFrame();
@@ -7168,6 +7471,7 @@ namespace RandomDrawer
         {
             // 3.77.0-snapshot-10：缩略图页签的改动独立记录，与「文字 / 绘图 / 样式」互不干扰。
             bool inThumb = string.Equals(_ribbonTab, "thumb", StringComparison.OrdinalIgnoreCase);
+            if (!inThumb) CommitFloatingSelection(reportError: true);
             Stack<EditAction> undo = inThumb ? _thumbUndo : _undo;
             Stack<EditAction> redo = inThumb ? _thumbRedo : _redo;
             if (undo.Count == 0) return;
@@ -7180,6 +7484,7 @@ namespace RandomDrawer
         private void BtnRedo_Click(object sender, RoutedEventArgs e)
         {
             bool inThumb = string.Equals(_ribbonTab, "thumb", StringComparison.OrdinalIgnoreCase);
+            if (!inThumb) CommitFloatingSelection(reportError: true);
             Stack<EditAction> undo = inThumb ? _thumbUndo : _undo;
             Stack<EditAction> redo = inThumb ? _thumbRedo : _redo;
             if (redo.Count == 0) return;

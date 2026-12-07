@@ -899,7 +899,7 @@ namespace RandomDrawer
             var dlg = new OpenFileDialog
             {
                 Title = LocalizationService.Get("Personalization.ChooseSoundFile"),
-                Filter = LocalizationService.Get("Personalization.AudioFilter")
+                Filter = LocalizationService.SafeFilter(LocalizationService.Get("Personalization.AudioFilter"))
             };
             if (dlg.ShowDialog() == true)
             {
@@ -920,7 +920,7 @@ namespace RandomDrawer
             var dlg = new OpenFileDialog
             {
                 Title = LocalizationService.Get("Personalization.ChooseBackgroundImage"),
-                Filter = LocalizationService.Get("Personalization.ImageFilter")
+                Filter = LocalizationService.SafeFilter(LocalizationService.Get("Personalization.ImageFilter"))
             };
             if (dlg.ShowDialog() != true) return;
 
@@ -1585,7 +1585,7 @@ namespace RandomDrawer
             var dlg = new OpenFileDialog
             {
                 Title = LocalizationService.Get("Personalization.ChooseSoundFile"),
-                Filter = LocalizationService.Get("Personalization.AudioFilter")
+                Filter = LocalizationService.SafeFilter(LocalizationService.Get("Personalization.AudioFilter"))
             };
             if (dlg.ShowDialog() == true) row.SoundFile = dlg.FileName;
         }
@@ -1622,7 +1622,7 @@ namespace RandomDrawer
             var dlg = new OpenFileDialog
             {
                 Title = title,
-                Filter = LocalizationService.Get("Personalization.ImageFilter")
+                Filter = LocalizationService.SafeFilter(LocalizationService.Get("Personalization.ImageFilter"))
             };
             if (dlg.ShowDialog() != true) return null;
 
