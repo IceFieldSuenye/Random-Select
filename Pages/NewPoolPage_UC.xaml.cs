@@ -299,6 +299,90 @@ namespace RandomDrawer
             UpdatePersonalizationButtonDisplay();
             ApplyHideOptions();
             ResetSnapshots();
+            UpdateModeButtons();
+        }
+
+        /// <summary>3.81：按当前模式更新底部按钮 —— 新建时「创建」(E710)，修改时「保存」(E74E) + 「收藏卡池」。</summary>
+        private void UpdateModeButtons()
+        {
+            try
+            {
+                bool editing = _editPoolName != null;
+
+                if (TxtCreateSaveIcon != null) TxtCreateSaveIcon.Text = editing ? "\uE74E" : "\uE710";
+                if (TxtCreateSaveLabel != null)
+                    TxtCreateSaveLabel.Text = LocalizationService.Get(editing ? "NewPool.Save" : "NewPool.Create");
+
+                if (BtnStarPool != null)
+                    BtnStarPool.Visibility = editing ? Visibility.Visible : Visibility.Collapsed;
+
+                UpdateStarButton();
+            }
+            catch { }
+        }
+
+        /// <summary>3.81：刷新「收藏卡池 / 取消收藏」按钮的图标与文案。</summary>
+        private void UpdateStarButton()
+        {
+            try
+            {
+                if (BtnStarPool == null) return;
+
+                string dir = _poolAbsoluteDir;
+                if (_editPoolName == null || string.IsNullOrEmpty(dir))
+                {
+                    BtnStarPool.Visibility = Visibility.Collapsed;
+                    return;
+                }
+
+                string parent = Path.GetDirectoryName(dir) ?? "";
+                string folder = Path.GetFileName(dir);
+                var states = PoolListState.Load(parent);
+                bool starred = states.TryGetValue(folder, out var st) && st.Starred;
+
+                if (TxtStarPoolIcon != null) TxtStarPoolIcon.Text = starred ? "\uE734" : "\uE735";
+                if (TxtStarPoolLabel != null)
+                    TxtStarPoolLabel.Text = LocalizationService.Get(starred ? "NewPool.UnstarPool" : "NewPool.StarPool");
+            }
+            catch { }
+        }
+
+        /// <summary>3.81：修改卡池页直接收藏 / 取消收藏（写卡池目录的 pool_list.ini，主界面列表同步刷新）。</summary>
+        private void ToggleStar_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                if (_editPoolName == null) return;
+
+                string dir = _poolAbsoluteDir;
+                if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return;
+
+                string parent = Path.GetDirectoryName(dir) ?? "";
+                string folder = Path.GetFileName(dir);
+                var states = PoolListState.Load(parent);
+                bool starred = states.TryGetValue(folder, out var st) && st.Starred;
+
+                if (!PoolListState.SetStarred(parent, folder, !starred))
+                {
+                    CustomMessageBox.Show(Window.GetWindow(this),
+                        LocalizationService.Get("Main.PoolList.StarSaveFailed"),
+                        LocalizationService.Get("Main.Common.Hint"),
+                        MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+
+                UpdateStarButton();
+                MessageBus.Publish(new AppMessages.PoolListChanged());
+
+                string message = LocalizationService.Format(
+                    starred ? "Main.Toast.PoolUnstarred" : "Main.Toast.PoolStarred",
+                    _editPoolName ?? "");
+                ToastNotification.ShowSuccess(Window.GetWindow(this), message);
+            }
+            catch (Exception ex)
+            {
+                RuntimeLog.Error(ex, "修改卡池：切换收藏失败");
+            }
         }
 
         private void LoadForEdit(string poolDir)
@@ -418,6 +502,7 @@ namespace RandomDrawer
             UpdatePersonalizationButtonDisplay();
             ApplyHideOptions();
             ResetSnapshots();
+            UpdateModeButtons();
         }
 
         private void ApplyHideOptions()

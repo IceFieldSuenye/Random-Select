@@ -244,7 +244,7 @@ namespace RandomDrawer
         }
 
         /// <summary>
-        /// 更新日志只有一个数据源：Readme\更新日志.txt（内嵌资源）。
+        /// 更新日志只有一个数据源：Assets\更新日志.txt（内嵌资源）。
         /// 以前是在本文件里维护一份 1300 行的版本数组，发版时必须两处同时改，容易漏。
         /// </summary>
         private static List<ChangelogVersion> LoadVersionsFromResource()
@@ -258,10 +258,10 @@ namespace RandomDrawer
                 string name = null;
                 foreach (var n in asm.GetManifestResourceNames())
                 {
-                    // 3.77.0-snapshot-13：更新日志改用 Markdown 扩展名（Agent\更新日志.md），
-                // 这里同时兼容旧的 .txt，避免历史发布版或测试替身读不到。
-                    if (n.EndsWith("更新日志.md", StringComparison.OrdinalIgnoreCase)
-                        || n.EndsWith("更新日志.txt", StringComparison.OrdinalIgnoreCase)) { name = n; break; }
+                    // 3.81.0：程序内嵌更新日志改回 txt（仓库里的备份副本仍是 .md），
+                    // 这里同时兼容 .md，避免历史发布版或测试替身读不到。
+                    if (n.EndsWith("更新日志.txt", StringComparison.OrdinalIgnoreCase)
+                        || n.EndsWith("更新日志.md", StringComparison.OrdinalIgnoreCase)) { name = n; break; }
                 }
                 if (name == null) return list;
 

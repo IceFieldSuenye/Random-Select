@@ -77,6 +77,26 @@ namespace RandomDrawer
         public static bool IsHistoryDisabled = false;
         public static bool IsAnimationDisabled = false;
 
+        // ------------------------------------------------------------------
+        // 3.81：卡池列表的排序 / 筛选（本机全局设置）
+        // 注意：收藏 / 自定义顺序 / 最近使用是「卡池目录」级的列表状态，
+        //      存在 <卡池目录>\pool_list.ini 里，不在这里。
+        // ------------------------------------------------------------------
+        public static string PoolSortKey = "name";          // name / lastused / modified / custom
+        public static bool PoolSortDescending = false;
+        public static bool PoolFilterStarred = false;
+        /// <summary>3.81：筛选总开关（关闭时忽略所有筛选条件，搜索词仍生效）。</summary>
+        public static bool PoolFilterEnabled = true;
+        public static int PoolFilterLocked = 0;             // 0 不限 / 1 仅已加密 / 2 仅未加密
+        public static bool PoolFilterProbability = false;
+        public static string PoolFilterRules = "";          // starrail / baold / banew / plain，用 + 连接
+        /// <summary>3.81：抽取记录时间筛选（today / yesterday / 7d / 30d，用 + 连接）。</summary>
+        public static string PoolFilterTime = "";
+        /// <summary>3.81：按月份筛选（yyyy-MM，多个用 ; 连接）。</summary>
+        public static string PoolFilterMonths = "";
+        /// <summary>切到自定义排序时是否还要提示「会取消收藏置顶」；false = 用户勾过「不再提示」。</summary>
+        public static bool CustomOrderStarTip = true;
+
         /// <summary>
         /// 窗口标题模板（选项 → 常规 → 外观 → 窗口标题）。
         /// 支持 {version} {time} {date} {pool} {page}，留空则用默认标题「随机抽取器」。
@@ -845,6 +865,26 @@ namespace RandomDrawer
             }
             catch { RenderPreference = LowEndMode ? RenderPreferenceKind.Fast : RenderPreferenceKind.Smooth; }
                 UseModernContextMenu = IniHelper.ReadValue("UI", "ContextMenuStyle", "modern", SettingsFile) != "legacy";
+
+                // 3.81：卡池列表排序 / 筛选（每个键独立兜底，坏值一律回落默认）
+                try
+                {
+                    PoolSortKey = IniHelper.ReadValue("UI", "PoolSortKey", "name", SettingsFile) ?? "name";
+                    PoolSortDescending = IniHelper.ReadBool("UI", "PoolSortDesc", false, SettingsFile);
+                    PoolFilterStarred = IniHelper.ReadBool("UI", "PoolFilterStarred", false, SettingsFile);
+                    PoolFilterEnabled = IniHelper.ReadBool("UI", "PoolFilterEnabled", true, SettingsFile);
+
+                    int.TryParse(IniHelper.ReadValue("UI", "PoolFilterLocked", "0", SettingsFile), out int lockedMode);
+                    PoolFilterLocked = Math.Max(0, Math.Min(2, lockedMode));
+
+                    PoolFilterProbability = IniHelper.ReadBool("UI", "PoolFilterProbability", false, SettingsFile);
+                    PoolFilterRules = IniHelper.ReadValue("UI", "PoolFilterRules", "", SettingsFile) ?? "";
+                    PoolFilterTime = IniHelper.ReadValue("UI", "PoolFilterTime", "", SettingsFile) ?? "";
+                    PoolFilterMonths = IniHelper.ReadValue("UI", "PoolFilterMonths", "", SettingsFile) ?? "";
+                    CustomOrderStarTip = IniHelper.ReadBool("UI", "CustomOrderStarTip", true, SettingsFile);
+                }
+                catch { }
+
                 MainBackgroundBlur = IniHelper.ReadBool("UI", "MainBackgroundBlur", false, SettingsFile);
                 if (!double.TryParse(IniHelper.ReadValue("UI", "MainBackgroundBlurRadius", "45", SettingsFile), out MainBackgroundBlurRadius))
                     MainBackgroundBlurRadius = 45;
@@ -1052,6 +1092,23 @@ namespace RandomDrawer
             }
             catch { }
                 IniHelper.WriteValue("UI", "ContextMenuStyle", UseModernContextMenu ? "modern" : "legacy", SettingsFile);
+
+                // 3.81：卡池列表排序 / 筛选
+                try
+                {
+                    IniHelper.WriteValue("UI", "PoolSortKey", string.IsNullOrWhiteSpace(PoolSortKey) ? "name" : PoolSortKey, SettingsFile);
+                    IniHelper.WriteBool("UI", "PoolSortDesc", PoolSortDescending, SettingsFile);
+                    IniHelper.WriteBool("UI", "PoolFilterStarred", PoolFilterStarred, SettingsFile);
+                    IniHelper.WriteBool("UI", "PoolFilterEnabled", PoolFilterEnabled, SettingsFile);
+                    IniHelper.WriteValue("UI", "PoolFilterLocked",
+                        Math.Max(0, Math.Min(2, PoolFilterLocked)).ToString(), SettingsFile);
+                    IniHelper.WriteBool("UI", "PoolFilterProbability", PoolFilterProbability, SettingsFile);
+                    IniHelper.WriteValue("UI", "PoolFilterRules", PoolFilterRules ?? "", SettingsFile);
+                    IniHelper.WriteValue("UI", "PoolFilterTime", PoolFilterTime ?? "", SettingsFile);
+                    IniHelper.WriteValue("UI", "PoolFilterMonths", PoolFilterMonths ?? "", SettingsFile);
+                    IniHelper.WriteBool("UI", "CustomOrderStarTip", CustomOrderStarTip, SettingsFile);
+                }
+                catch { }
                 IniHelper.WriteValue("UI", "Language", LanguageName ?? "简体中文", SettingsFile);
                 IniHelper.WriteValue("UI", "LanguageRegion", LanguageRegion ?? "中国大陆", SettingsFile);
                 IniHelper.WriteValue("UI", "FallbackLanguage", FallbackLanguageName ?? "简体中文", SettingsFile);

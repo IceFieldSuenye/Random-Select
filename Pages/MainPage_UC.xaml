@@ -545,8 +545,9 @@
                 <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
 
-            <!-- ★ 调整 Margin：左侧留 15，右侧留 10，完美呈现边距感 -->
-            <Grid x:Name="LeftPanelRoot" Grid.Row="0" Grid.Column="0" Margin="15,0,1,0">
+            <!-- 3.81：左栏贴左（4px 呼吸位），标题、搜索框与列表同一左边缘；
+                 卡片自身左侧再留 18px 星标区（收藏星标画在卡片外侧） -->
+            <Grid x:Name="LeftPanelRoot" Grid.Row="0" Grid.Column="0" Margin="4,0,1,0">
                 <Grid.RenderTransform>
                     <TranslateTransform x:Name="LeftPanelTransform"/>
                 </Grid.RenderTransform>
@@ -556,16 +557,60 @@
                     <RowDefinition Height="*"/>
                 </Grid.RowDefinitions>
 
-                <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,8">
-                    <TextBlock Text="&#xE715;" FontFamily="{StaticResource AppIconFont}"
-                               FontSize="14" VerticalAlignment="Center" Margin="0,0,6,0" Foreground="{DynamicResource Fg_333333}"/>
-                    <TextBlock Text="{DynamicResource Main.PoolList.Title}" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource Fg_333333}"
-                               VerticalAlignment="Center"/>
-                </StackPanel>
+                <!-- 3.81：标题行 = 信封图标 + 标题 + 排序 / 筛选入口（不再显示任何数量） -->
+                <Grid Grid.Row="0" Margin="0,0,0,6" VerticalAlignment="Center">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
 
-                <StackPanel Grid.Row="1" Name="SyncIndicator" Orientation="Horizontal"
-                            Margin="0,0,0,8" Visibility="Collapsed">
-                    <Viewbox Width="20" Height="20" Margin="0,0,6,0">
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="&#xE715;" FontFamily="{StaticResource AppIconFont}"
+                                   FontSize="14" VerticalAlignment="Center" Margin="0,0,6,0" Foreground="{DynamicResource Fg_333333}"/>
+                        <TextBlock Text="{DynamicResource Main.PoolList.Title}" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource Fg_333333}"
+                                   VerticalAlignment="Center"/>
+                    </StackPanel>
+
+                    <Button x:Name="BtnPoolSort" Grid.Column="1" Width="24" Height="24" Padding="0"
+                            Style="{StaticResource ReportLinkButtonStyle}"
+                            Click="BtnPoolSort_Click" ToolTip="{DynamicResource Main.PoolList.Sort}"
+                            FocusVisualStyle="{x:Null}">
+                        <TextBlock Text="&#xE8CB;" FontFamily="{StaticResource AppIconFont}"
+                                   FontSize="14" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                   Foreground="{DynamicResource Fg_333333}"/>
+                    </Button>
+
+                    <Grid Grid.Column="2" Width="24" Height="24" Margin="2,0,0,0">
+                        <Button x:Name="BtnPoolFilter" Width="24" Height="24" Padding="0"
+                                Style="{StaticResource ReportLinkButtonStyle}"
+                                Click="BtnPoolFilter_Click" ToolTip="{DynamicResource Main.PoolList.Filter}"
+                                FocusVisualStyle="{x:Null}">
+                            <TextBlock Text="&#xE71C;" FontFamily="{StaticResource AppIconFont}"
+                                       FontSize="14" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                       Foreground="{DynamicResource Fg_333333}"/>
+                        </Button>
+                        <!-- 筛选是否生效：靠这个小圆点，标题行不显示数量 -->
+                        <Border x:Name="FilterBadge" Width="6" Height="6" CornerRadius="3"
+                                HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,2,2,0"
+                                Background="{DynamicResource Fl_0078D7}"
+                                IsHitTestVisible="False" Visibility="Collapsed"/>
+                    </Grid>
+                </Grid>
+
+                <!-- 3.81：常驻搜索行（始终可见，不收起）。宽度接近标题行，右侧留 8px 与分隔线保持距离 -->
+                <Grid Grid.Row="1" Margin="0,0,8,6">
+                    <local:SearchBox x:Name="PoolSearchBox"
+                                     PanelAlignment="Stretch"
+                                     PlaceholderKey="Main.PoolList.SearchPlaceholder"
+                                     DebounceMilliseconds="300"
+                                     SearchChanged="PoolSearchBox_SearchChanged"/>
+
+                    <StackPanel Name="SyncIndicator" Orientation="Horizontal"
+                                HorizontalAlignment="Right" VerticalAlignment="Center"
+                                Margin="0,0,8,0" Panel.ZIndex="2" Visibility="Collapsed"
+                                IsHitTestVisible="False" ToolTip="{DynamicResource Main.PoolList.Syncing}">
+                    <Viewbox Width="16" Height="16">
                         <Grid Width="100" Height="100">
                             <Canvas x:Name="C1" Width="100" Height="100" RenderTransformOrigin="0.5,0.5">
                                 <Canvas.RenderTransform>
@@ -605,8 +650,8 @@
                             </Canvas>
                         </Grid>
                     </Viewbox>
-                    <TextBlock Text="{DynamicResource Main.PoolList.Syncing}" FontSize="13" Foreground="{DynamicResource Fg_0078D7}" VerticalAlignment="Center"/>
-            </StackPanel>
+                    </StackPanel>
+                </Grid>
 
                 <!-- ★ 3.80.0-Snapshot-5：滚动条叠在列表右侧（Overlay 模板），不占布局宽度 ——
                       视口恒宽，卡片宽度 / 高度不随滚动条显隐变化，彻底消除「列表抽搐」；
@@ -617,6 +662,93 @@
                               PreviewMouseRightButtonDown="PoolListBlank_PreviewMouseRightButtonDown">
                     <StackPanel Name="PoolButtonsPanel" Margin="0,0,14,0"/>
                 </ScrollViewer>
+
+                <!-- 3.81：排序面板（点排序图标弹出；与筛选面板同时只开一个） -->
+                <Popup x:Name="PoolSortPopup" Placement="Bottom" StaysOpen="False"
+                       AllowsTransparency="True" PopupAnimation="Fade">
+                    <Grid Margin="12">
+                        <Border Background="{DynamicResource Ui.CardBg}" CornerRadius="8"
+                                BorderBrush="{DynamicResource Ui.CardBorder}" BorderThickness="1"
+                                Padding="8" Width="236">
+                            <Border.Effect>
+                                <DropShadowEffect BlurRadius="18" ShadowDepth="3" Direction="270"
+                                                  Opacity="0.28" Color="#000000"/>
+                            </Border.Effect>
+                            <StackPanel x:Name="PoolSortPanel"/>
+                        </Border>
+                    </Grid>
+                </Popup>
+
+                <!-- 3.81：筛选面板（打开前先扫一遍类型与数量，只列真实存在的选项） -->
+                <Popup x:Name="PoolFilterPopup" Placement="Bottom" StaysOpen="False"
+                       AllowsTransparency="True" PopupAnimation="Fade">
+                    <Grid Margin="12">
+                        <Border Background="{DynamicResource Ui.CardBg}" CornerRadius="8"
+                                BorderBrush="{DynamicResource Ui.CardBorder}" BorderThickness="1"
+                                Padding="8" Width="236">
+                            <Border.Effect>
+                                <DropShadowEffect BlurRadius="18" ShadowDepth="3" Direction="270"
+                                                  Opacity="0.28" Color="#000000"/>
+                            </Border.Effect>
+                            <StackPanel>
+                                <!-- 3.81：筛选总开关（关闭时忽略下面所有条件，搜索词仍生效） -->
+                                <Grid Margin="4,0,4,6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="{DynamicResource Main.PoolList.FilterEnabled}"
+                                               FontSize="13" VerticalAlignment="Center"
+                                               Foreground="{DynamicResource Fg_333333}"/>
+                                    <local:OptionToggle x:Name="ChkPoolFilterEnabled" Grid.Column="1"
+                                                        IsChecked="True" VerticalAlignment="Center"
+                                                        Click="PoolFilterEnabled_Click">
+                                        <local:OptionToggle.LayoutTransform>
+                                            <ScaleTransform ScaleX="0.7" ScaleY="0.7"/>
+                                        </local:OptionToggle.LayoutTransform>
+                                    </local:OptionToggle>
+                                </Grid>
+                                <Border Height="1" Background="{DynamicResource Ui.Separator}" Margin="0,0,0,6"/>
+
+                                <ScrollViewer MaxHeight="360" VerticalScrollBarVisibility="Auto"
+                                              HorizontalScrollBarVisibility="Disabled">
+                                    <StackPanel x:Name="PoolFilterPanel"/>
+                                </ScrollViewer>
+                                <Border Height="1" Background="{DynamicResource Ui.Separator}" Margin="0,6,0,6"/>
+
+                                <!-- 底部：左侧清除筛选，右侧应用（勾选只改草稿，点应用才生效） -->
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+
+                                    <Button x:Name="BtnClearPoolFilter" Grid.Column="0" Height="28" Padding="8,0" Margin="0,0,4,0"
+                                            HorizontalContentAlignment="Center"
+                                            Click="ClearPoolFilter_Click">
+                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                            <TextBlock Text="&#xE74D;" FontFamily="{StaticResource AppIconFont}" FontSize="12"
+                                                       VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                            <TextBlock Text="{DynamicResource Main.PoolList.ClearFilter}" FontSize="13"
+                                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </Button>
+
+                                    <Button x:Name="BtnApplyPoolFilter" Grid.Column="1" Height="28" Padding="8,0" Margin="4,0,0,0"
+                                            HorizontalContentAlignment="Center"
+                                            Click="ApplyPoolFilter_Click">
+                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                            <TextBlock Text="&#xE73E;" FontFamily="{StaticResource AppIconFont}" FontSize="12"
+                                                       VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                            <TextBlock Text="{DynamicResource Main.PoolList.Apply}" FontSize="13"
+                                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </Button>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+                </Popup>
             </Grid>
 
             <!-- ★ 卡池列表与封面之间的分隔线 -->

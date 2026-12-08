@@ -33,7 +33,7 @@
         </Button>
 
         <!-- 展开状态：带边框的搜索框，宽度做平滑动画 -->
-        <Border x:Name="ExpandedPanel" Width="220" Height="30" Visibility="Visible"
+        <Border x:Name="ExpandedPanel" Width="220" Height="28" Visibility="Visible"
                 Background="{DynamicResource Bg_FFFFFF}"
                 BorderBrush="{DynamicResource Bd_D0D0D0}"
                 BorderThickness="1" CornerRadius="6"

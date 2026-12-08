@@ -3,6 +3,8 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:RandomDrawer"
         Title="{DynamicResource Licenses.Title}" DialogWidth="620">
+    <!-- 3.81：许可正文与各节标题全部硬编码在 XAML 里（不读语言文件，用户无法修改）；
+         仅窗口标题与下方「确定」按钮跟随界面语言。主题色仍走 DynamicResource。 -->
     <Grid Margin="22,14,22,20">
         <Grid.RowDefinitions>
             <RowDefinition Height="*"/>
@@ -12,51 +14,61 @@
         <ScrollViewer x:Name="LicensesScroll" Grid.Row="0" MaxHeight="430" VerticalScrollBarVisibility="Auto"
                       HorizontalScrollBarVisibility="Disabled" Padding="0,0,10,0">
             <StackPanel>
-                <TextBlock Text="{DynamicResource Licenses.Header}"
+                <TextBlock Text="随机抽取器 · 开源许可"
                            FontSize="16" FontWeight="Bold"
                            Foreground="{DynamicResource Fg_333333}"/>
                 <TextBlock Margin="0,6,0,0" FontSize="13" LineHeight="21" TextWrapping="Wrap"
                            Foreground="{DynamicResource Fg_666666}"
-                           Text="{DynamicResource Licenses.Intro}"/>
+                           Text="本项目由冰原雪奈（IceFieldSuenye）开发，源代码以 MIT License 发布。完整文本见仓库根目录的 LICENSE 与 THIRD-PARTY-NOTICES.md。"/>
 
-                <TextBlock Text="{DynamicResource Licenses.Sec1Title}"
+                <TextBlock Text="一、第三方开源代码"
+                           FontSize="14" FontWeight="Bold" Margin="0,16,0,6"
+                           Foreground="{DynamicResource Fg_333333}"/>
+                <!-- 与下方 MIT 全文同一套样式：灰底圆角块 + 等宽字体 -->
+                <Border Background="{DynamicResource Bg_F3F4F6}" CornerRadius="6" Padding="12,10">
+                    <TextBlock FontSize="12.5" LineHeight="19" TextWrapping="Wrap"
+                               FontFamily="Consolas, Microsoft YaHei UI"
+                               Foreground="{DynamicResource Fg_333333}"
+                               xml:space="preserve">第三方代码参考：Plain Craft Launcher 2（PCL2）
+作者：龙腾猫跃（Meloong）
+项目地址：https://github.com/Meloong-Git/PCL
+
+本软件的愚人节彩蛋「按钮躲避鼠标」在物理逻辑上参考并改编自 PCL2 的同名彩蛋（TimerFool()），包括：难度随累计移动距离衰减、静止约 5 秒后回归原位、越界后从另一侧绕回。
+本软件与 PCL2 官方无关联，不使用 PCL 相关名称，也未使用其图标、界面或其他素材。
+
+PCL2 采用《PCL 分发有限许可》与《PCL 存储库合理使用指南》：https://shimo.im/docs/rGrd8pY8xWkt6ryW
+本软件对该内容的引用属于指南中的「轻度使用」：仅参考上述极小部分逻辑，与本软件抽取工具的功能不存在重叠；按指南要求在此署名。</TextBlock>
+                </Border>
+
+                <TextBlock Text="二、运行环境"
                            FontSize="14" FontWeight="Bold" Margin="0,16,0,6"
                            Foreground="{DynamicResource Fg_333333}"/>
                 <TextBlock FontSize="13" LineHeight="21" TextWrapping="Wrap"
                            Foreground="{DynamicResource Fg_666666}"
-                           Text="{DynamicResource Licenses.Sec1Body}"/>
+                           Text="· .NET 10 / WPF（Microsoft）：运行时与界面框架，MIT License，由用户系统提供，不随本软件分发。&#10;· Segoe Fluent Icons / Segoe MDL2 Assets：Windows 系统图标字体，随 Windows 提供，不随本软件分发。"/>
 
-                <TextBlock Text="{DynamicResource Licenses.Sec2Title}"
-                           FontSize="14" FontWeight="Bold" Margin="0,16,0,6"
-                           Foreground="{DynamicResource Fg_333333}"/>
-                <TextBlock FontSize="13" LineHeight="21" TextWrapping="Wrap"
-                           Foreground="{DynamicResource Fg_666666}">
-                    <Run Text="{DynamicResource Licenses.Sec2Item1}"/><LineBreak/>
-                    <Run Text="{DynamicResource Licenses.Sec2Item2}"/>
-                </TextBlock>
-
-                <TextBlock Text="{DynamicResource Licenses.Sec3Title}"
+                <TextBlock Text="三、美术素材"
                            FontSize="14" FontWeight="Bold" Margin="0,16,0,6"
                            Foreground="{DynamicResource Fg_333333}"/>
                 <TextBlock FontSize="13" LineHeight="21" TextWrapping="Wrap"
                            Foreground="{DynamicResource Fg_666666}"
-                           Text="{DynamicResource Licenses.Sec3Body}"/>
+                           Text="软件图标、默认封面与界面截图等美术素材版权归原作者所有，不在 MIT 许可范围内；未经许可请勿单独提取、再分发或用于其他项目。"/>
 
-                <TextBlock Text="{DynamicResource Licenses.Sec4Title}"
+                <TextBlock Text="四、遗漏与更正"
                            FontSize="14" FontWeight="Bold" Margin="0,16,0,6"
                            Foreground="{DynamicResource Fg_333333}"/>
                 <TextBlock FontSize="13" LineHeight="21" TextWrapping="Wrap"
                            Foreground="{DynamicResource Fg_666666}"
-                           Text="{DynamicResource Licenses.Sec4Body}"/>
+                           Text="若您认为软件中的某部分内容使用了您的代码或素材而未标注，请通过「选项 → 关于」里的 GitHub Issues 或反馈邮箱联系作者，我们会在核实后补充署名、替换或移除相关内容。"/>
 
-                <TextBlock Text="{DynamicResource Licenses.Sec5Title}"
+                <TextBlock Text="五、免责声明"
                            FontSize="14" FontWeight="Bold" Margin="0,16,0,6"
                            Foreground="{DynamicResource Fg_333333}"/>
                 <TextBlock FontSize="13" LineHeight="21" TextWrapping="Wrap" Margin="0,0,0,4"
                            Foreground="{DynamicResource Fg_666666}"
-                           Text="{DynamicResource Licenses.Sec5Body}"/>
+                           Text="本软件按「现状」提供，不附带任何明示或暗示的担保，包括但不限于适销性、特定用途适用性与非侵权担保。使用本软件所产生的任何后果由使用者自行承担。"/>
 
-                <TextBlock Text="{DynamicResource Licenses.Sec6Title}"
+                <TextBlock Text="六、MIT License 全文（本软件）"
                            FontSize="14" FontWeight="Bold" Margin="0,16,0,6"
                            Foreground="{DynamicResource Fg_333333}"/>
                 <Border Background="{DynamicResource Bg_F3F4F6}" CornerRadius="6" Padding="12,10">
@@ -86,12 +98,12 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.</TextBlock>
                 </Border>
 
-                <TextBlock Text="{DynamicResource Licenses.Sec7Title}"
+                <TextBlock Text="七、第三方组件的完整许可"
                            FontSize="14" FontWeight="Bold" Margin="0,16,0,6"
                            Foreground="{DynamicResource Fg_333333}"/>
                 <TextBlock FontSize="13" LineHeight="21" TextWrapping="Wrap"
                            Foreground="{DynamicResource Fg_666666}"
-                           Text="{DynamicResource Licenses.Sec7Body}"/>
+                           Text="Microsoft .NET 与 WPF 同样以 MIT License 分发，版权行为 Copyright (c) .NET Foundation and Contributors，许可正文与上方第六节完全一致；完整原文见 https://github.com/dotnet/runtime/blob/main/LICENSE.TXT 。Segoe Fluent Icons / Segoe MDL2 Assets 为 Windows 系统自带字体，随 Windows 授权使用，不单独分发，也不在本项目的 MIT 许可范围内。"/>
             </StackPanel>
         </ScrollViewer>
 

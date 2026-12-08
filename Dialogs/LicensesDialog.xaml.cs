@@ -4,7 +4,8 @@ namespace RandomDrawer
 {
     /// <summary>
     /// 开源许可（窗口内浮动界面）：展示 MIT 许可与第三方组件声明。
-    /// 内容与仓库根目录的 LICENSE、THIRD-PARTY-NOTICES.md 保持一致。
+    /// 3.81 起声明文本完全硬编码在 XAML 中（不读语言文件、不读外部文件），用户无法自行修改；
+    /// 主题色仍走 DynamicResource，随深浅色主题切换。
     /// </summary>
     public partial class LicensesDialog : FloatingDialogBase
     {

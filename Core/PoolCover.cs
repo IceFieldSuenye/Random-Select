@@ -447,6 +447,89 @@ namespace RandomDrawer
             Custom = 2
         }
 
+        /// <summary>3.81：缩略图元数据的一次读盘结果（模式 / 圆角 / 是否显示文字 / 文字色 + 文件戳）。</summary>
+        public sealed class ThumbMetaInfo
+        {
+            public ThumbMode Mode = ThumbMode.Default;
+            public double Radius;
+            public bool ShowText = true;
+            public System.Windows.Media.Color? TextColor;
+            public long Stamp;
+        }
+
+        // 3.81：卡池卡片装配一次要问 4~7 次缩略图属性，以前每次都重新读 cover_thumb.txt；
+        // 这里按「目录 + 文件戳」缓存，文件没变就不重复读盘（后台扫描与 UI 线程共用）。
+        private static readonly object _thumbMetaLock = new object();
+        private static readonly Dictionary<string, (long Stamp, ThumbMetaInfo Info)> _thumbMetaCache =
+            new Dictionary<string, (long, ThumbMetaInfo)>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>cover_thumb.txt 的文件戳（不存在时为 0）。</summary>
+        private static long ThumbMetaStamp(string poolDir)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(poolDir)) return 0;
+                var fi = new FileInfo(Path.Combine(poolDir, ThumbMetaFileName));
+                if (!fi.Exists) return 0;
+                return fi.LastWriteTimeUtc.Ticks ^ fi.Length;
+            }
+            catch { return 0; }
+        }
+
+        /// <summary>一次读盘拿到全部缩略图字段；同一文件戳下直接命中缓存。</summary>
+        public static ThumbMetaInfo ReadThumbMetaOnce(string poolDir)
+        {
+            long stamp = ThumbMetaStamp(poolDir);
+
+            lock (_thumbMetaLock)
+            {
+                if (!string.IsNullOrEmpty(poolDir)
+                    && _thumbMetaCache.TryGetValue(poolDir, out var hit)
+                    && hit.Stamp == stamp
+                    && hit.Info != null)
+                    return hit.Info;
+            }
+
+            var dict = ReadThumbMeta(poolDir);
+            var info = new ThumbMetaInfo { Stamp = stamp };
+
+            if (dict.TryGetValue("mode", out string? modeRaw))
+            {
+                if (string.Equals(modeRaw, "cover", StringComparison.OrdinalIgnoreCase)) info.Mode = ThumbMode.Cover;
+                else if (string.Equals(modeRaw, "custom", StringComparison.OrdinalIgnoreCase)) info.Mode = ThumbMode.Custom;
+            }
+
+            if (dict.TryGetValue("radius", out string? radiusRaw)
+                && double.TryParse(radiusRaw, System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out double radius))
+                info.Radius = Math.Max(0, Math.Min(64, radius));
+            else if (dict.TryGetValue("round", out string? roundRaw)
+                && (string.Equals(roundRaw, "true", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(roundRaw, "1", StringComparison.OrdinalIgnoreCase)))
+                info.Radius = 9;
+
+            if (dict.TryGetValue("showText", out string? showRaw))
+                info.ShowText = !string.Equals(showRaw, "false", StringComparison.OrdinalIgnoreCase)
+                                && !string.Equals(showRaw, "0", StringComparison.OrdinalIgnoreCase);
+
+            if (dict.TryGetValue("textColor", out string? colorRaw) && !string.IsNullOrWhiteSpace(colorRaw))
+                info.TextColor = ParseColor(colorRaw);
+
+            if (!string.IsNullOrEmpty(poolDir))
+            {
+                lock (_thumbMetaLock) { _thumbMetaCache[poolDir] = (stamp, info); }
+            }
+
+            return info;
+        }
+
+        /// <summary>缩略图元数据被改写后调用，下一次读取重新读盘。</summary>
+        public static void InvalidateThumbMeta(string poolDir)
+        {
+            if (string.IsNullOrEmpty(poolDir)) return;
+            lock (_thumbMetaLock) { _thumbMetaCache.Remove(poolDir); }
+        }
+
         private static Dictionary<string, string> ReadThumbMeta(string poolDir)
         {
             var dict = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -478,20 +561,13 @@ namespace RandomDrawer
                 foreach (var kv in dict)
                     sb.Append(kv.Key).Append('=').Append(kv.Value).Append('\n');
                 File.WriteAllText(Path.Combine(poolDir, ThumbMetaFileName), sb.ToString(), new UTF8Encoding(false));
+                // 3.81：写完后让一次读盘缓存失效，避免界面继续用旧属性
+                InvalidateThumbMeta(poolDir);
             }
             catch { }
         }
 
-        public static ThumbMode GetThumbMode(string poolDir)
-        {
-            var meta = ReadThumbMeta(poolDir);
-            if (meta.TryGetValue("mode", out string? raw))
-            {
-                if (string.Equals(raw, "cover", StringComparison.OrdinalIgnoreCase)) return ThumbMode.Cover;
-                if (string.Equals(raw, "custom", StringComparison.OrdinalIgnoreCase)) return ThumbMode.Custom;
-            }
-            return ThumbMode.Default;
-        }
+        public static ThumbMode GetThumbMode(string poolDir) => ReadThumbMetaOnce(poolDir).Mode;
 
         public static void SetThumbMode(string poolDir, ThumbMode mode)
         {
@@ -520,19 +596,7 @@ namespace RandomDrawer
         }
 
         /// <summary>3.77.0-snapshot-6：主页卡片的圆角半径（0 = 方角，默认 9）。</summary>
-        public static double GetThumbRadius(string poolDir)
-        {
-            var meta = ReadThumbMeta(poolDir);
-            if (meta.TryGetValue("radius", out string? raw)
-                && double.TryParse(raw, System.Globalization.NumberStyles.Float,
-                    System.Globalization.CultureInfo.InvariantCulture, out double v))
-                return Math.Max(0, Math.Min(64, v));
-            if (meta.TryGetValue("round", out string? roundRaw)
-                && (string.Equals(roundRaw, "true", StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(roundRaw, "1", StringComparison.OrdinalIgnoreCase)))
-                return 9;
-            return 0;
-        }
+        public static double GetThumbRadius(string poolDir) => ReadThumbMetaOnce(poolDir).Radius;
 
         public static void SetThumbRadius(string poolDir, double radius)
         {
@@ -544,14 +608,7 @@ namespace RandomDrawer
         }
 
         /// <summary>卡片上是否叠上卡池名（默认显示；「默认」样式不受这个开关影响）。</summary>
-        public static bool GetThumbShowText(string poolDir)
-        {
-            var meta = ReadThumbMeta(poolDir);
-            if (meta.TryGetValue("showText", out string? raw))
-                return !string.Equals(raw, "false", StringComparison.OrdinalIgnoreCase)
-                       && !string.Equals(raw, "0", StringComparison.OrdinalIgnoreCase);
-            return true;
-        }
+        public static bool GetThumbShowText(string poolDir) => ReadThumbMetaOnce(poolDir).ShowText;
 
         public static void SetThumbShowText(string poolDir, bool show)
         {
@@ -561,12 +618,7 @@ namespace RandomDrawer
         }
 
         /// <summary>卡池名文字颜色；null 表示跟随主题（默认文字颜色）。</summary>
-        public static System.Windows.Media.Color? GetThumbTextColor(string poolDir)
-        {
-            var meta = ReadThumbMeta(poolDir);
-            if (!meta.TryGetValue("textColor", out string? raw) || string.IsNullOrWhiteSpace(raw)) return null;
-            return ParseColor(raw);
-        }
+        public static System.Windows.Media.Color? GetThumbTextColor(string poolDir) => ReadThumbMetaOnce(poolDir).TextColor;
 
         public static void SetThumbTextColor(string poolDir, System.Windows.Media.Color? color)
         {

@@ -145,9 +145,61 @@ namespace RandomDrawer
             return result;
         }
 
-        /// <summary>统计单个文件的行数（文件不存在或读失败时返回 0）。</summary>
-        public static int CountLines(string file)
+        /// <summary>3.81：最近一次抽取记录的本地时间；没有记录（或用户已清除）时返回 null。</summary>
+        public static DateTime? GetLastRecordTime(string poolDir)
         {
+            try
+            {
+                var shards = GetShards(poolDir);
+                for (int i = shards.Count - 1; i >= 0; i--)
+                {
+                    string line = ReadLastNonEmptyLine(shards[i].Path);
+                    if (string.IsNullOrEmpty(line)) continue;
+
+                    int bar = line.IndexOf('|');
+                    string first = (bar > 0 ? line.Substring(0, bar) : line).Trim();
+                    if (DateTime.TryParseExact(first, "yyyy/MM/dd HH:mm:ss",
+                            System.Globalization.CultureInfo.InvariantCulture,
+                            System.Globalization.DateTimeStyles.None, out DateTime dt))
+                        return dt;
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        /// <summary>从文件末尾读最后一个非空行（只读最后 8 KB，避免整文件扫描）。</summary>
+        private static string ReadLastNonEmptyLine(string path)
+        {
+            try
+            {
+                using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read,
+                           FileShare.ReadWrite | FileShare.Delete))
+                {
+                    long length = fs.Length;
+                    if (length <= 0) return null;
+
+                    int take = (int)Math.Min(8192, length);
+                    fs.Seek(length - take, SeekOrigin.Begin);
+                    byte[] buffer = new byte[take];
+                    int read = fs.Read(buffer, 0, take);
+                    if (read <= 0) return null;
+
+                    string text = System.Text.Encoding.UTF8.GetString(buffer, 0, read);
+                    var lines = text.Split('\n');
+                    for (int i = lines.Length - 1; i >= 0; i--)
+                    {
+                        string line = lines[i].TrimEnd('\r').Trim();
+                        if (line.Length > 0) return line;
+                    }
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        /// <summary>统计单个文件的行数（文件不存在或读失败时返回 0）。</summary>
+        public static int CountLines(string file)        {
             try
             {
                 int count = 0;

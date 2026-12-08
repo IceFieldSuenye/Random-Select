@@ -1025,6 +1025,16 @@ namespace RandomDrawer
             {
                 if (_currentPage is MainPage_UC mainPage)
                 {
+                    // 3.81：Ctrl+F 聚焦卡池搜索框并全选
+                    if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control)
+                    {
+                        if (mainPage.FocusPoolSearch()) { e.Handled = true; return; }
+                    }
+
+                    // 3.81：焦点在输入框里时，↑ / ↓ 只移动光标，绝不能把卡池切走
+                    if (Keyboard.FocusedElement is System.Windows.Controls.Primitives.TextBoxBase)
+                        return;
+
                     if (e.Key == Key.Up) { mainPage.SelectPrevPool(); e.Handled = true; return; }
                     if (e.Key == Key.Down) { mainPage.SelectNextPool(); e.Handled = true; return; }
                 }

@@ -817,6 +817,7 @@ namespace RandomDrawer
             _initialized = true;
 
             App.LoadSettings();
+            LoadPoolListSettings();
             UpdateLolChallenge();
 
             // 3.64：先按「主页布局」摆好底部（简洁 / 详细）
@@ -828,20 +829,22 @@ namespace RandomDrawer
             if (!quickLoaded) UpdateUIState();
 
             ShowSyncingIndicator(true);
-            List<PoolInfo> scanned = null;
+            PoolScanResult scan = null;
             string scanError = null;
             var scanErrors = new List<string>();
-            try { scanned = await Task.Run(() => ScanAllPoolsData(scanErrors)); }
-            catch (Exception ex) { scanned = null; scanError = ex.Message; }
+            try { scan = await Task.Run(() => ScanAllPoolsData(scanErrors)); }
+            catch (Exception ex) { scan = null; scanError = ex.Message; }
 
-            if (scanned != null && scanned.Count > 0)
+            if (scan != null && scan.Pools != null && scan.Pools.Count > 0)
             {
-                _allPools = scanned;
+                ApplyPoolMeta(scan.Meta);
+                _allPools = scan.Pools;
                 UpdateUIState();
                 if (!RestoreLastSelection())
                 {
-                    for (int i = 0; i < _allPools.Count; i++)
-                        if (_allPools[i].ItemCount > 0) { SelectPool(i); break; }
+                    var order = NavigationOrder();
+                    for (int k = 0; k < order.Count; k++)
+                        if (_allPools[order[k]].ItemCount > 0) { SelectPool(order[k]); break; }
                 }
             }
             else if (!quickLoaded) { _allPools.Clear(); UpdateUIState(); }
@@ -936,6 +939,23 @@ namespace RandomDrawer
 
         public bool TryHandleEscape()
         {
+            // 3.81：排序 / 筛选面板打开时先关面板
+            try
+            {
+                if (PoolSortPopup != null && PoolSortPopup.IsOpen) { PoolSortPopup.IsOpen = false; return true; }
+                if (PoolFilterPopup != null && PoolFilterPopup.IsOpen) { PoolFilterPopup.IsOpen = false; return true; }
+            }
+            catch { }
+
+            // 3.81：有搜索词时先清空（搜索框常驻，没有第二级「收起」）
+            if (_poolFilter != null && !string.IsNullOrEmpty(_poolFilter.Query))
+            {
+                _poolFilter.Query = "";
+                try { PoolSearchBox.SetTextWithoutSearch(""); } catch { }
+                UpdateUIState(resetCover: false);
+                return true;
+            }
+
             // 3.65：「抽取详情」面板打开时，Esc 先把它关掉
             if (DrawStatsPopup != null && DrawStatsPopup.IsOpen)
             {
@@ -1128,10 +1148,33 @@ namespace RandomDrawer
             target.BeginAnimation(UIElement.OpacityProperty, anim);
         }
 
+        /// <summary>3.81：键盘导航只在「当前可见」的卡池之间循环，不会切到被筛掉的池。</summary>
+        private IReadOnlyList<int> NavigationOrder()
+        {
+            // 已经算过可见集就严格按它走（哪怕是 0 个：筛选结果为空时不该还能切换卡池）
+            if (_visibleIndicesReady) return _visibleIndices;
+            return Enumerable.Range(0, _allPools.Count).ToList();
+        }
+
+        private static int IndexOfPool(IReadOnlyList<int> order, int poolIndex)
+        {
+            for (int i = 0; i < order.Count; i++)
+                if (order[i] == poolIndex) return i;
+            return -1;
+        }
+
         public void SelectNextPool()
         {
             if (_allPools.Count == 0) return;
-            int next = _currentPoolIndex < 0 ? 0 : (_currentPoolIndex + 1) % _allPools.Count;
+            var order = NavigationOrder();
+            if (order.Count == 0) return;
+
+            if (_currentPoolIndex < 0) { SelectPool(order[0]); return; }
+
+            int pos = IndexOfPool(order, _currentPoolIndex);
+            if (pos < 0) { SelectPool(order[0]); return; }
+
+            int next = order[(pos + 1) % order.Count];
             if (next == _currentPoolIndex) return;
             SelectPool(next);
         }
@@ -1139,7 +1182,15 @@ namespace RandomDrawer
         public void SelectPrevPool()
         {
             if (_allPools.Count == 0) return;
-            int prev = _currentPoolIndex < 0 ? (_allPools.Count - 1) : (_currentPoolIndex - 1 + _allPools.Count) % _allPools.Count;
+            var order = NavigationOrder();
+            if (order.Count == 0) return;
+
+            if (_currentPoolIndex < 0) { SelectPool(order[order.Count - 1]); return; }
+
+            int pos = IndexOfPool(order, _currentPoolIndex);
+            if (pos < 0) { SelectPool(order[order.Count - 1]); return; }
+
+            int prev = order[(pos - 1 + order.Count) % order.Count];
             if (prev == _currentPoolIndex) return;
             SelectPool(prev);
         }
@@ -1169,12 +1220,98 @@ namespace RandomDrawer
         {
             try
             {
-                foreach (var child in PoolButtonsPanel.Children)
+                // 3.81：按目录遍历缓存按钮（被筛掉的按钮不在可视树里，也要一起刷新）
+                foreach (var kv in _poolButtons)
                 {
-                    if (child is Button btn &&
-                        int.TryParse(btn.Tag?.ToString(), out int idx) && idx >= 0 && idx < _allPools.Count)
-                        btn.ContextMenu = BuildPoolContextMenu(idx);
+                    if (kv.Value == null) continue;
+                    if (int.TryParse(kv.Value.Tag?.ToString(), out int idx) && idx >= 0 && idx < _allPools.Count)
+                        kv.Value.ContextMenu = BuildPoolContextMenu(idx);
                 }
+            }
+            catch { }
+        }
+
+        /// <summary>3.81：收藏 / 取消收藏（写 pool_list.ini，失败时回滚界面）。</summary>
+        private void TogglePoolStarred(int index)
+        {
+            if (index < 0 || index >= _allPools.Count) return;
+
+            var pool = _allPools[index];
+            string searchDir = Path.GetDirectoryName(pool.Dir) ?? "";
+            string folder = Path.GetFileName(pool.Dir);
+            if (searchDir.Length == 0 || folder.Length == 0) return;
+
+            var meta = FindPoolMeta(pool.Dir);
+            bool oldValue = meta?.Starred ?? false;
+            bool newValue = !oldValue;
+
+            if (!PoolListState.SetStarred(searchDir, folder, newValue))
+            {
+                RuntimeLog.Error("收藏写入失败：" + (IniHelper.LastError ?? ""));
+                if (meta != null) meta.Starred = oldValue;
+                CustomMessageBox.Show(Window.GetWindow(this),
+                    LocalizationService.Get("Main.PoolList.StarSaveFailed"),
+                    LocalizationService.Get("Main.Common.Hint"),
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            if (meta != null) meta.Starred = newValue;
+
+            // 只切星标控件的可见性，不重建整张卡（否则点一次星标列表会闪）
+            UpdateStarMark(pool.Dir, newValue);
+
+            if (_poolButtons.TryGetValue(PoolListMeta.KeyOf(pool.Dir), out Button? btn) && btn != null)
+                btn.ContextMenu = BuildPoolContextMenu(index);
+
+            // 非自定义排序下收藏会置顶，必须重排；自定义排序顺序不变
+            if (_poolFilter.SortKey != PoolSortKey.Custom) UpdateUIState(resetCover: false);
+            else UpdatePoolFilterBadge();
+
+            try
+            {
+                string message = LocalizationService.Format(
+                    newValue ? "Main.Toast.PoolStarred" : "Main.Toast.PoolUnstarred",
+                    pool.UniqueName ?? "");
+                ToastNotification.ShowSuccess(Window.GetWindow(this), message);
+            }
+            catch { }
+        }
+
+        private void UpdateStarMark(string dir, bool starred)
+        {
+            try
+            {
+                if (!_poolStarMarks.TryGetValue(PoolListMeta.KeyOf(dir), out TextBlock? star) || star == null) return;
+                star.Visibility = starred ? Visibility.Visible : Visibility.Collapsed;
+            }
+            catch { }
+        }
+
+        /// <summary>3.81：记录「最近使用」，同一卡池 1 分钟内最多写一次盘。</summary>
+        private void MarkPoolUsed(PoolInfo pool)
+        {
+            try
+            {
+                if (pool == null || string.IsNullOrEmpty(pool.Dir)) return;
+
+                string searchDir = Path.GetDirectoryName(pool.Dir) ?? "";
+                string folder = Path.GetFileName(pool.Dir);
+                if (searchDir.Length == 0 || folder.Length == 0) return;
+
+                long now = DateTime.UtcNow.Ticks;
+                var meta = FindPoolMeta(pool.Dir);
+                if (meta != null) meta.LastUsedTicks = now;
+
+                string key = PoolListMeta.KeyOf(pool.Dir);
+                if (_lastUsedWritten.TryGetValue(key, out long last) && now - last < TimeSpan.TicksPerMinute)
+                    return;
+
+                _lastUsedWritten[key] = now;
+                string writeDir = searchDir;
+                string writeFolder = folder;
+                long ticks = now;
+                Task.Run(() => PoolListState.SetLastUsed(writeDir, writeFolder, ticks));
             }
             catch { }
         }
@@ -1332,15 +1469,15 @@ namespace RandomDrawer
 
             try
             {
-                List<PoolInfo> scanned;
-                try { scanned = await Task.Run(() => ScanAllPoolsData()); }
+                PoolScanResult scan;
+                try { scan = await Task.Run(() => ScanAllPoolsData()); }
                 catch (Exception ex)
                 {
                     RuntimeLog.Error(ex, "扫描卡池目录失败");
                     return;
                 }
 
-                ApplyScannedPools(oldPools, oldCurrentIdx, scanned, forceRebuild);
+                ApplyScannedPools(oldPools, oldCurrentIdx, scan.Pools, scan.Meta, forceRebuild);
             }
             catch (Exception ex)
             {
@@ -1383,9 +1520,20 @@ namespace RandomDrawer
             return false;
         }
 
-        private void ApplyScannedPools(List<PoolInfo> oldPools, int oldCurrentIdx,
-                                       List<PoolInfo> newPools, bool forceRebuild)
+        /// <summary>3.81：用一次扫描的元数据替换内存缓存。</summary>
+        private void ApplyPoolMeta(Dictionary<string, PoolListMeta> meta)
         {
+            _poolMeta.Clear();
+            if (meta == null) return;
+            foreach (var kv in meta) _poolMeta[kv.Key] = kv.Value;
+        }
+
+        private void ApplyScannedPools(List<PoolInfo> oldPools, int oldCurrentIdx,
+                                       List<PoolInfo> newPools, Dictionary<string, PoolListMeta> newMeta,
+                                       bool forceRebuild)
+        {
+            ApplyPoolMeta(newMeta);
+
             var oldDirs = oldPools.Select(p => p.Dir).ToList();
             string lastDir = App.LastSelectedPoolDir;
 
@@ -1439,8 +1587,11 @@ namespace RandomDrawer
                 }
 
                 UpdateUIState();
-                for (int i = 0; i < _allPools.Count; i++)
-                    if (_allPools[i].ItemCount > 0) { SelectPool(i); break; }
+                var order = NavigationOrder();
+                for (int k = 0; k < order.Count; k++)
+                {
+                    if (_allPools[order[k]].ItemCount > 0) { SelectPool(order[k]); break; }
+                }
                 UpdateDrawCountDisplay();
                 return;
             }
@@ -1495,10 +1646,12 @@ namespace RandomDrawer
                 if (_allPools.Count > 0)
                 {
                     int firstIdx = -1;
-                    for (int i = 0; i < _allPools.Count; i++)
+                    var visibleOrder = NavigationOrder();
+                    for (int k = 0; k < visibleOrder.Count; k++)
                     {
-                        if (_allPools[i].ItemCount > 0) { firstIdx = i; break; }
+                        if (_allPools[visibleOrder[k]].ItemCount > 0) { firstIdx = visibleOrder[k]; break; }
                     }
+                    if (firstIdx < 0 && visibleOrder.Count > 0) firstIdx = visibleOrder[0];
                     if (firstIdx < 0) firstIdx = 0;
                     SelectPool(firstIdx);
                 }
@@ -1526,6 +1679,7 @@ namespace RandomDrawer
             if (pool == null) return false;
             _allPools.Clear();
             _allPools.Add(pool);
+            try { ApplyPoolMeta(PoolListMeta.BuildAll(_allPools)); } catch { }
             UpdateUIState();
             SelectPool(0);
             return true;
@@ -1580,12 +1734,24 @@ namespace RandomDrawer
             return sb.ToString();
         }
 
-        private static List<PoolInfo> ScanAllPoolsData(List<string> errors = null)
+        /// <summary>3.81：一次扫描的产物：卡池列表 + 列表元数据。</summary>
+        private sealed class PoolScanResult
+        {
+            public List<PoolInfo> Pools = new List<PoolInfo>();
+            public Dictionary<string, PoolListMeta> Meta =
+                new Dictionary<string, PoolListMeta>(StringComparer.OrdinalIgnoreCase);
+        }
+
+        private static PoolScanResult ScanAllPoolsData(List<string> errors = null)
         {
             // 扫描会读写静态缓存，必须串行（见 PoolScanLock）
             lock (PoolScanLock)
             {
-                return ScanAllPoolsDataCore(errors);
+                var result = new PoolScanResult();
+                result.Pools = ScanAllPoolsDataCore(errors);
+                try { result.Meta = PoolListMeta.BuildAll(result.Pools); }
+                catch (Exception ex) { RuntimeLog.Error(ex, "构建卡池列表元数据失败"); }
+                return result;
             }
         }
 
@@ -1782,7 +1948,186 @@ namespace RandomDrawer
         private string _lastPoolSignature = "";
         // 3.77.0-snapshot-4：缩略图设置快照（模式/圆角/名字/颜色），用来判断卡片要不要重建
         private string _lastThumbSignature = "";
-        private void UpdateUIState()
+
+        // ------------------------------------------------------------------
+        // 3.81：卡池列表的搜索 / 排序 / 筛选 / 收藏
+        // ------------------------------------------------------------------
+        private readonly Dictionary<string, PoolListMeta> _poolMeta =
+            new Dictionary<string, PoolListMeta>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, Button> _poolButtons =
+            new Dictionary<string, Button>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, TextBlock> _poolStarMarks =
+            new Dictionary<string, TextBlock>(StringComparer.OrdinalIgnoreCase);
+        private readonly List<int> _visibleIndices = new List<int>();
+        private bool _visibleIndicesReady;
+        /// <summary>3.81：列表顶部当前是否有「当前卡池不在筛选结果内」提示条。</summary>
+        private bool _hiddenTipShown;
+        private readonly Dictionary<string, long> _lastUsedWritten =
+            new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+        private PoolListFilter _poolFilter = new PoolListFilter();
+        /// <summary>3.81：筛选面板的草稿条件 —— 勾选只改这里，点「应用」才写回 <see cref="_poolFilter"/>。</summary>
+        private PoolListFilter _filterDraft = new PoolListFilter();
+        private string _lastCardSignature = "";
+        private DispatcherTimer _poolSettingsSaveTimer;
+
+        /// <summary>3.81：搜索词变化（SearchBox 防抖后回调）。</summary>
+        private void PoolSearchBox_SearchChanged(string text)
+        {
+            string query = (text ?? "").Trim();
+            if (string.Equals(_poolFilter.Query, query, StringComparison.Ordinal)) return;
+            _poolFilter.Query = query;
+            UpdateUIState(resetCover: false);
+        }
+
+        /// <summary>3.81：把 App 里的排序 / 筛选设置搬到内存条件里（启动与从设置页返回时调用）。</summary>
+        private void LoadPoolListSettings()
+        {
+            try
+            {
+                _poolFilter.SortKey = App.PoolSortKey switch
+                {
+                    "lastused" => PoolSortKey.LastUsed,
+                    "modified" => PoolSortKey.Modified,
+                    "custom" => PoolSortKey.Custom,
+                    _ => PoolSortKey.Name,
+                };
+                _poolFilter.SortDescending = App.PoolSortDescending;
+
+                _poolFilter.OnlyStarred = App.PoolFilterStarred;
+                _poolFilter.Enabled = App.PoolFilterEnabled;
+                _poolFilter.LockedMode = Math.Max(0, Math.Min(2, App.PoolFilterLocked));
+                _poolFilter.OnlyProbability = App.PoolFilterProbability;
+                _poolFilter.Rules = ParseRuleFilter(App.PoolFilterRules);
+                _poolFilter.Time = ParseTimeFilter(App.PoolFilterTime);
+                _poolFilter.Months.Clear();
+                _poolFilter.Months.AddRange(ParseMonths(App.PoolFilterMonths));
+            }
+            catch { }
+        }
+
+        private static PoolRuleFilter ParseRuleFilter(string raw)
+        {
+            var result = PoolRuleFilter.None;
+            if (string.IsNullOrWhiteSpace(raw)) return result;
+
+            foreach (string token in raw.Split(new[] { '+', ',', ';' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                switch (token.Trim().ToLowerInvariant())
+                {
+                    case "starrail": result |= PoolRuleFilter.StarRail; break;
+                    case "baold": result |= PoolRuleFilter.BAOld; break;
+                    case "banew": result |= PoolRuleFilter.BANew; break;
+                    case "plain": result |= PoolRuleFilter.Plain; break;
+                }
+            }
+            return result;
+        }
+
+        private static string FormatRuleFilter(PoolRuleFilter rules)
+        {
+            if (rules == PoolRuleFilter.None) return "";
+            var parts = new List<string>();
+            if ((rules & PoolRuleFilter.StarRail) != 0) parts.Add("starrail");
+            if ((rules & PoolRuleFilter.BAOld) != 0) parts.Add("baold");
+            if ((rules & PoolRuleFilter.BANew) != 0) parts.Add("banew");
+            if ((rules & PoolRuleFilter.Plain) != 0) parts.Add("plain");
+            return string.Join("+", parts);
+        }
+
+        private static PoolTimeFilter ParseTimeFilter(string raw)
+        {
+            var result = PoolTimeFilter.None;
+            if (string.IsNullOrWhiteSpace(raw)) return result;
+
+            foreach (string token in raw.Split(new[] { '+', ',', ';' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                switch (token.Trim().ToLowerInvariant())
+                {
+                    case "today": result |= PoolTimeFilter.Today; break;
+                    case "yesterday": result |= PoolTimeFilter.Yesterday; break;
+                    case "7d": result |= PoolTimeFilter.Within7Days; break;
+                    case "30d": result |= PoolTimeFilter.Within30Days; break;
+                }
+            }
+            return result;
+        }
+
+        private static string FormatTimeFilter(PoolTimeFilter time)
+        {
+            if (time == PoolTimeFilter.None) return "";
+            var parts = new List<string>();
+            if ((time & PoolTimeFilter.Today) != 0) parts.Add("today");
+            if ((time & PoolTimeFilter.Yesterday) != 0) parts.Add("yesterday");
+            if ((time & PoolTimeFilter.Within7Days) != 0) parts.Add("7d");
+            if ((time & PoolTimeFilter.Within30Days) != 0) parts.Add("30d");
+            return string.Join("+", parts);
+        }
+
+        private static List<string> ParseMonths(string raw)
+        {
+            var list = new List<string>();
+            if (string.IsNullOrWhiteSpace(raw)) return list;
+
+            foreach (string token in raw.Split(new[] { ';', ',', '+' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string month = token.Trim();
+                if (month.Length == 7 && month[4] == '-') list.Add(month);
+            }
+            return list;
+        }
+
+        /// <summary>3.81：筛选 / 排序变化后延迟合并写一次设置，避免连续勾选时反复写盘。</summary>
+        private void SchedulePoolSettingsSave()
+        {
+            try
+            {
+                if (_poolSettingsSaveTimer == null)
+                {
+                    _poolSettingsSaveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+                    _poolSettingsSaveTimer.Tick += (s, e) =>
+                    {
+                        _poolSettingsSaveTimer.Stop();
+                        SavePoolListSettings();
+                    };
+                }
+                _poolSettingsSaveTimer.Stop();
+                _poolSettingsSaveTimer.Start();
+            }
+            catch { }
+        }
+
+        private void SavePoolListSettings()
+        {
+            try
+            {
+                App.PoolSortKey = _poolFilter.SortKey switch
+                {
+                    PoolSortKey.LastUsed => "lastused",
+                    PoolSortKey.Modified => "modified",
+                    PoolSortKey.Custom => "custom",
+                    _ => "name",
+                };
+                App.PoolSortDescending = _poolFilter.SortDescending;
+                App.PoolFilterStarred = _poolFilter.OnlyStarred;
+                App.PoolFilterEnabled = _poolFilter.Enabled;
+                App.PoolFilterLocked = _poolFilter.LockedMode;
+                App.PoolFilterProbability = _poolFilter.OnlyProbability;
+                App.PoolFilterRules = FormatRuleFilter(_poolFilter.Rules);
+                App.PoolFilterTime = FormatTimeFilter(_poolFilter.Time);
+                App.PoolFilterMonths = string.Join(";", _poolFilter.Months);
+                App.SaveSettings();
+            }
+            catch { }
+        }
+
+        /// <summary>按目录取元数据（找不到返回 null，调用方按 0 兜底）。</summary>
+        private PoolListMeta FindPoolMeta(string dir) => PoolListMeta.Find(_poolMeta, dir);
+
+        /// <param name="resetCover">
+        /// 是否重置封面显示。**只有列表整体换掉（首扫 / 刷新 / 恢复上次卡池）才需要**；
+        /// 搜索、排序、筛选、收藏只是重排列表，重置封面会让当前卡池的封面 / 视频被停掉后不再加载。
+        /// </param>
+        private void UpdateUIState(bool resetCover = true)
         {
             bool hasAnyPool = _allPools.Count > 0;
             GrayPlaceholder.Visibility = hasAnyPool ? Visibility.Collapsed : Visibility.Visible;
@@ -1794,12 +2139,92 @@ namespace RandomDrawer
             if (BtnDraw1 != null) BtnDraw1.IsEnabled = hasAnyPool;
             if (BtnDrawMulti != null) BtnDrawMulti.IsEnabled = hasAnyPool;
 
-            try { if (_activeVideo != null) _activeVideo.Stop(); } catch { }
-            DisplayImage.Visibility = Visibility.Collapsed;
-            if (_activeVideo != null) _activeVideo.Visibility = Visibility.Collapsed;
-            HideDefaultCoverName();
+            if (resetCover)
+            {
+                try { if (_activeVideo != null) _activeVideo.Stop(); } catch { }
+                DisplayImage.Visibility = Visibility.Collapsed;
+                if (_activeVideo != null) _activeVideo.Visibility = Visibility.Collapsed;
+                HideDefaultCoverName();
+            }
 
-            PoolButtonsPanel.Children.Clear();
+            try
+            {
+                SyncDrawnCountToMeta();
+
+                // 唯一一条链路：条件 → 可见集 → 重排 → 圆点与提示
+                _visibleIndices.Clear();
+                _visibleIndices.AddRange(PoolListQuery.Apply(_allPools, _poolMeta, _poolFilter));
+                _visibleIndicesReady = true;
+
+                EnsurePoolButtons();
+                ArrangePoolButtons();
+                UpdatePoolFilterBadge();
+            }
+            catch (Exception ex)
+            {
+                RuntimeLog.Error(ex, "主页：刷新卡池列表失败");
+            }
+
+            // 3.33：卡池列表重建后，其它主界面按钮也按当前背景模糊开关刷新样式
+            ApplyAcrylicButtons(App.MainBackgroundBlur);
+        }
+
+        /// <summary>3.81：Ctrl+F 聚焦卡池搜索框（由 MainWindow 调用）。</summary>
+        public bool FocusPoolSearch()
+        {
+            try
+            {
+                if (PoolSearchBox == null) return false;
+                PoolSearchBox.FocusInput();
+                return true;
+            }
+            catch { return false; }
+        }
+
+        /// <summary>3.81：把「本次已抽」同步到元数据（只对当前卡池有意义）。</summary>
+        private void SyncDrawnCountToMeta()
+        {
+            int drawn = 0;
+            try { drawn = Engine.DrawnCount; } catch { drawn = 0; }
+
+            for (int i = 0; i < _allPools.Count; i++)
+            {
+                var meta = FindPoolMeta(_allPools[i].Dir);
+                if (meta == null) continue;
+                meta.DrawnCount = i == _currentPoolIndex ? drawn : 0;
+            }
+        }
+
+        /// <summary>
+        /// 3.81：卡片实例按目录缓存，池集合与「卡片内容签名」都没变就直接复用。
+        /// 以前每次 UpdateUIState 都全量 new Button + 读盘 + 解码，搜索防抖一触发就卡。
+        /// </summary>
+        private void EnsurePoolButtons()
+        {
+            string signature = ComputeThumbSignature();
+
+            bool sameDirs = _poolButtons.Count == _allPools.Count;
+            if (sameDirs)
+            {
+                foreach (var pool in _allPools)
+                {
+                    if (!_poolButtons.ContainsKey(PoolListMeta.KeyOf(pool.Dir))) { sameDirs = false; break; }
+                }
+            }
+
+            if (sameDirs && !string.Equals(_lastCardSignature, signature, StringComparison.Ordinal))
+                sameDirs = false;
+
+            if (sameDirs)
+            {
+                _lastCardSignature = signature;
+                _lastThumbSignature = signature;
+                return;
+            }
+
+            _poolButtons.Clear();
+            _poolStarMarks.Clear();
+
             for (int i = 0; i < _allPools.Count; i++)
             {
                 PoolInfo pool = _allPools[i];
@@ -1826,18 +2251,779 @@ namespace RandomDrawer
                 btn.Click += BtnPool_Click;
                 AttachTouchContextMenu(btn);
                 btn.ContextMenu = BuildPoolContextMenu(i);
-                SetIsSelected(btn, i == _currentPoolIndex);
-                PoolButtonsPanel.Children.Add(btn);
+
+                string key = PoolListMeta.KeyOf(pool.Dir);
+                _poolButtons[key] = btn;
+
+                // 3.81：星标不放进卡片（会被卡片圆角裁掉，也会让缩略图卡与文字卡错位），
+                // 由 ArrangePoolButtons 放到卡片左侧的 18px 空白里
+                _poolStarMarks[key] = BuildStarMark(FindPoolMeta(pool.Dir)?.Starred ?? false);
             }
 
-            // 3.33：卡池列表重建后，其它主界面按钮也按当前背景模糊开关刷新样式
-            ApplyAcrylicButtons(App.MainBackgroundBlur);
-
-            // 3.77.0-snapshot-4：记下这次建卡用的缩略图设置，之后有变化就要重建
-            _lastThumbSignature = ComputeThumbSignature();
+            // 3.81：这次建卡用的签名记下来，下次比较用（只在真正重建时算一次）
+            _lastCardSignature = signature;
+            _lastThumbSignature = signature;
         }
 
-        /// <summary>3.77.0-snapshot-4：把所有卡池的缩略图设置拼成一个字符串，用来比较是否变了。</summary>
+        /// <summary>3.81：按可见集重排按钮（复用实例，只 Clear + Add）。</summary>
+        private void ArrangePoolButtons()
+        {
+            // 上一轮的「星标 + 按钮」外层容器先拆开，按钮与星标实例要复用到新容器里
+            var oldRows = PoolButtonsPanel.Children.OfType<Grid>().ToList();
+            foreach (var row in oldRows) row.Children.Clear();
+            PoolButtonsPanel.Children.Clear();
+
+            if (_allPools.Count == 0) return;
+
+            // 3.81：可见集里没有任何收藏池时，左侧不再为星标留白（收藏池存在时所有卡片统一右移，保证对齐）
+            bool anyStarredVisible = _visibleIndices.Any(i => i >= 0 && i < _allPools.Count
+                && (FindPoolMeta(_allPools[i].Dir)?.Starred ?? false));
+
+            // 当前卡池被筛掉：列表顶部提示条（随列表滚动，不额外占固定行）
+            _hiddenTipShown = _visibleIndices.Count > 0 && _currentPoolIndex >= 0 && _currentPoolIndex < _allPools.Count
+                && !_visibleIndices.Contains(_currentPoolIndex);
+
+            if (_hiddenTipShown)
+            {
+                string name = _allPools[_currentPoolIndex].UniqueName ?? "";
+                PoolButtonsPanel.Children.Add(new TextBlock
+                {
+                    Text = LocalizationService.Format("Main.PoolList.SelectionHiddenFormat", name),
+                    FontSize = 12,
+                    Foreground = ThemeManager.GetBrush("Fg_888888"),
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(2, 0, 2, 8),
+                    Tag = "hiddenTip",
+                });
+            }
+
+            foreach (int index in _visibleIndices)
+            {
+                if (index < 0 || index >= _allPools.Count) continue;
+                string key = PoolListMeta.KeyOf(_allPools[index].Dir);
+                if (!_poolButtons.TryGetValue(key, out Button? btn) || btn == null) continue;
+
+                // 菜单里的回调捕获的是「_allPools 下标」，下标变了才重建菜单（搜索过滤不会变）
+                int oldIndex = btn.Tag is int t ? t : -1;
+                if (oldIndex != index)
+                {
+                    btn.Tag = index;
+                    btn.ContextMenu = BuildPoolContextMenu(index);
+                }
+
+                SetIsSelected(btn, index == _currentPoolIndex);
+
+                // 3.81：列表项 = 左侧 18px 星标列 + 卡片按钮。
+                // 可见集里有收藏池时才留白，否则卡片直接占满；底部间距放在外层 Grid 上，
+                // 星标在 18px 列里水平 + 垂直居中，与卡片中心对齐。
+                btn.Margin = new Thickness(0);
+                var row = new Grid { Background = Brushes.Transparent, Margin = new Thickness(0, 0, 0, 10) };
+
+                if (anyStarredVisible)
+                {
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+                    if (_poolStarMarks.TryGetValue(key, out var star) && star != null)
+                    {
+                        Grid.SetColumn(star, 0);
+                        row.Children.Add(star);
+                    }
+
+                    Grid.SetColumn(btn, 1);
+                }
+
+                row.Children.Add(btn);
+                PoolButtonsPanel.Children.Add(row);
+            }
+
+            if (_visibleIndices.Count == 0)
+                PoolButtonsPanel.Children.Add(BuildNoMatchPanel());
+
+            // 3.81：重排后把选中项带回视口，否则用户会以为「筛选把当前卡池删了」
+            if (_currentPoolIndex >= 0 && _visibleIndices.Contains(_currentPoolIndex))
+            {
+                try
+                {
+                    Dispatcher.BeginInvoke(new Action(EnsureSelectionVisible), DispatcherPriority.Background);
+                }
+                catch { }
+            }
+        }
+
+        /// <summary>3.81：把当前选中卡池的卡片滚进视口。</summary>
+        private void EnsureSelectionVisible()
+        {
+            try
+            {
+                if (_currentPoolIndex < 0) return;
+                foreach (var child in PoolButtonsPanel.Children)
+                {
+                    // 3.81：列表项可能是「星标 + 按钮」的外层 Grid
+                    var btn = child as Button ?? (child as Grid)?.Children.OfType<Button>().FirstOrDefault();
+                    if (btn != null && btn.Tag is int idx && idx == _currentPoolIndex)
+                    {
+                        btn.BringIntoView();
+                        return;
+                    }
+                }
+            }
+            catch { }
+        }
+
+        /// <summary>3.81：0 命中提示（与「一个卡池都没有」的空态区分开）。</summary>
+        private UIElement BuildNoMatchPanel()
+        {
+            var panel = new StackPanel
+            {
+                Margin = new Thickness(0, 24, 0, 0),
+                HorizontalAlignment = HorizontalAlignment.Center,
+            };
+
+            panel.Children.Add(new TextBlock
+            {
+                Text = LocalizationService.Get("Main.PoolList.NoMatch"),
+                FontSize = 13,
+                Foreground = ThemeManager.GetBrush("Fg_666666"),
+                TextAlignment = TextAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 0, 0, 6),
+            });
+
+            var clear = new Button
+            {
+                Content = LocalizationService.Get("Main.PoolList.ClearFilter"),
+                FontSize = 13,
+                Height = 26,
+                Padding = new Thickness(8, 0, 8, 0),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Style = TryFindResource("ReportLinkButtonStyle") as Style,
+                Foreground = ThemeManager.GetBrush("Fl_0078D7"),
+            };
+            clear.Click += (s, e) => ClearAllPoolFilters();
+            panel.Children.Add(clear);
+
+            return panel;
+        }
+
+        /// <summary>3.81：清除搜索词 + 全部筛选条件（不重置排序）。</summary>
+        private void ClearAllPoolFilters()
+        {
+            _poolFilter.Reset();
+            try { PoolSearchBox.SetTextWithoutSearch(""); } catch { }
+            UpdateUIState(resetCover: false);
+            SchedulePoolSettingsSave();
+        }
+
+        /// <summary>3.81：刷新筛选按钮的圆点、可用状态与提示。</summary>
+        private void UpdatePoolFilterBadge()
+        {
+            try
+            {
+                bool hasCondition = _poolFilter.Enabled && _poolFilter.HasConditions;
+                bool hiddenSelection = _currentPoolIndex >= 0
+                                       && _visibleIndices.Count > 0
+                                       && !_visibleIndices.Contains(_currentPoolIndex);
+
+                if (FilterBadge != null)
+                {
+                    FilterBadge.Visibility = hasCondition ? Visibility.Visible : Visibility.Collapsed;
+                    FilterBadge.ToolTip = hiddenSelection && _currentPoolIndex >= 0 && _currentPoolIndex < _allPools.Count
+                        ? LocalizationService.Format("Main.PoolList.SelectionHiddenFormat", _allPools[_currentPoolIndex].UniqueName ?? "")
+                        : null;
+                }
+
+                if (BtnPoolFilter != null)
+                {
+                    var stats = BuildPoolFilterStats();
+                    bool any = stats.HasAnyOption;
+                    BtnPoolFilter.IsEnabled = any;
+                    BtnPoolFilter.Opacity = any ? 1.0 : 0.45;
+                    BtnPoolFilter.ToolTip = any
+                        ? LocalizationService.Get("Main.PoolList.Filter")
+                        : LocalizationService.Get("Main.PoolList.NoFilterable");
+                }
+            }
+            catch { }
+        }
+
+        // ------------------------------------------------------------------
+        // 3.81：排序 / 筛选面板（Popup 内容全部用代码生成，数量与类型是动态的）
+        // ------------------------------------------------------------------
+        private void BtnPoolSort_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                if (PoolFilterPopup != null) PoolFilterPopup.IsOpen = false;
+                if (PoolSortPopup != null)
+                {
+                    PoolSortPopup.PlacementTarget = BtnPoolSort;
+                    BuildPoolSortPanel();
+                    PoolSortPopup.IsOpen = true;
+                }
+            }
+            catch { }
+        }
+
+        private void BtnPoolFilter_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                if (PoolSortPopup != null) PoolSortPopup.IsOpen = false;
+                if (PoolFilterPopup != null)
+                {
+                    // 3.81：每次打开都从「已应用的条件」复制一份草稿，关闭面板即丢弃
+                    _filterDraft = _poolFilter.Clone();
+                    if (ChkPoolFilterEnabled != null) ChkPoolFilterEnabled.IsChecked = _filterDraft.Enabled;
+
+                    PoolFilterPopup.PlacementTarget = BtnPoolFilter;
+                    BuildPoolFilterPanel();
+                    PoolFilterPopup.IsOpen = true;
+                }
+            }
+            catch { }
+        }
+
+        private void ClearPoolFilter_Click(object sender, RoutedEventArgs e)
+        {
+            // 3.81：「清除筛选」直接清空条件并生效（搜索词一并清空）
+            _filterDraft.Reset();
+            _filterDraft.Enabled = true;
+            if (ChkPoolFilterEnabled != null) ChkPoolFilterEnabled.IsChecked = true;
+
+            _poolFilter.CopyFrom(_filterDraft);
+            _poolFilter.Query = "";
+            try { PoolSearchBox.SetTextWithoutSearch(""); } catch { }
+
+            UpdateUIState(resetCover: false);
+            try { BuildPoolFilterPanel(); } catch { }
+            SchedulePoolSettingsSave();
+        }
+
+        private void ApplyPoolFilter_Click(object sender, RoutedEventArgs e)
+        {
+            ApplyFilterDraft();
+        }
+
+        /// <summary>3.81：把草稿条件写回实际条件并刷新列表（搜索词仍由输入框实时控制）。</summary>
+        private void ApplyFilterDraft()
+        {
+            try
+            {
+                _filterDraft.Enabled = ChkPoolFilterEnabled == null || ChkPoolFilterEnabled.IsChecked == true;
+
+                _poolFilter.CopyFrom(_filterDraft);
+                UpdateUIState(resetCover: false);
+                SchedulePoolSettingsSave();
+
+                if (PoolFilterPopup != null) PoolFilterPopup.IsOpen = false;
+            }
+            catch (Exception ex)
+            {
+                RuntimeLog.Error(ex, "主页：应用筛选失败");
+            }
+        }
+
+        private void PoolFilterEnabled_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                if (_filterDraft == null) return;
+                _filterDraft.Enabled = ChkPoolFilterEnabled == null || ChkPoolFilterEnabled.IsChecked == true;
+
+                // 关闭时下方选项全部置灰、清除按钮不可点，所以整块重建一次
+                BuildPoolFilterPanel();
+            }
+            catch { }
+        }
+
+        private void OnPoolSortChanged()
+        {
+            UpdateUIState(resetCover: false);
+            try { BuildPoolSortPanel(); } catch { }
+            SchedulePoolSettingsSave();
+        }
+
+        /// <summary>3.81：勾选只改草稿，不刷新列表；只有时间联动 / 加密互斥需要重建面板。</summary>
+        private void OnPoolFilterChanged(bool rebuild = false)
+        {
+            try
+            {
+                if (rebuild) BuildPoolFilterPanel();
+                else if (BtnClearPoolFilter != null)
+                    BtnClearPoolFilter.IsEnabled = _filterDraft.Enabled && _filterDraft.HasConditions;
+            }
+            catch { }
+        }
+
+        private void BuildPoolSortPanel()
+        {
+            var panel = PoolSortPanel;
+            if (panel == null) return;
+
+            panel.Children.Clear();
+            panel.Children.Add(BuildPanelHeader(LocalizationService.Get("Main.PoolList.Sort")));
+
+            AddSortRow(panel, "Main.PoolList.SortName", PoolSortKey.Name, "\uE8CB");
+            AddSortRow(panel, "Main.PoolList.SortLastUsed", PoolSortKey.LastUsed, "\uE81C");
+            AddSortRow(panel, "Main.PoolList.SortModified", PoolSortKey.Modified, "\uE70F");
+            AddSortRow(panel, "Main.PoolList.SortCustom", PoolSortKey.Custom, "\uE8FD");
+
+            panel.Children.Add(new Border
+            {
+                Height = 1,
+                Background = ThemeManager.GetBrush("Ui.Separator"),
+                Margin = new Thickness(0, 6, 0, 6),
+            });
+
+            bool custom = _poolFilter.SortKey == PoolSortKey.Custom;
+            panel.Children.Add(BuildOptionRow(
+                LocalizationService.Get("Main.PoolList.SortAscending"), "\uE70E",
+                !_poolFilter.SortDescending, !custom,
+                () => { _poolFilter.SortDescending = false; OnPoolSortChanged(); }));
+            panel.Children.Add(BuildOptionRow(
+                LocalizationService.Get("Main.PoolList.SortDescending"), "\uE70D",
+                _poolFilter.SortDescending, !custom,
+                () => { _poolFilter.SortDescending = true; OnPoolSortChanged(); }));
+        }
+
+        private void AddSortRow(StackPanel panel, string textKey, PoolSortKey key, string glyph)
+        {
+            panel.Children.Add(BuildOptionRow(
+                LocalizationService.Get(textKey), glyph,
+                _poolFilter.SortKey == key, true,
+                () =>
+                {
+                    // 自定义排序：先弹窗排顺序，用户确认后才切换排序键
+                    if (key == PoolSortKey.Custom) { BeginCustomOrder(); return; }
+
+                    _poolFilter.SortKey = key;
+                    // 默认方向：按名称升序；按最近使用 / 修改时间降序（用户随后可手动改）
+                    _poolFilter.SortDescending = key != PoolSortKey.Name;
+
+                    // 选完排序键就收起面板（升降序仍在面板里，切换时保持打开）
+                    try { if (PoolSortPopup != null) PoolSortPopup.IsOpen = false; } catch { }
+
+                    UpdateUIState(resetCover: false);
+                    SchedulePoolSettingsSave();
+                }));
+        }
+
+        /// <summary>3.81：进入自定义排序（先提示「会取消收藏置顶」，再打开弹窗）。</summary>
+        private void BeginCustomOrder()
+        {
+            try { if (PoolSortPopup != null) PoolSortPopup.IsOpen = false; } catch { }
+
+            try
+            {
+                bool hasStarred = _allPools.Any(p => FindPoolMeta(p.Dir)?.Starred == true);
+
+                if (hasStarred && App.CustomOrderStarTip)
+                {
+                    bool dontAsk = false;
+                    var result = CustomMessageBox.ShowConfirmWithCheckbox(
+                        Window.GetWindow(this),
+                        LocalizationService.Get("Main.PoolCustom.StarFirstTip"),
+                        LocalizationService.Get("Main.PoolCustom.Title"),
+                        LocalizationService.Get("Main.PoolCustom.StarFirstTipDontAsk"),
+                        LocalizationService.Get("Main.PoolCustom.StarContinue"),
+                        LocalizationService.Get("Main.Common.Cancel"),
+                        out dontAsk);
+
+                    if (dontAsk)
+                    {
+                        App.CustomOrderStarTip = false;
+                        App.SaveSettings();
+                    }
+
+                    if (result != MessageBoxResult.Yes)
+                    {
+                        try { BuildPoolSortPanel(); } catch { }
+                        return;
+                    }
+                }
+
+                var dialog = new CustomOrderDialog(_allPools, _poolMeta) { Owner = Window.GetWindow(this) };
+                if (dialog.ShowDialog() != true)
+                {
+                    try { BuildPoolSortPanel(); } catch { }
+                    return;
+                }
+
+                // 用户刚排完，必须立刻可见：排序键自动切到「自定义」
+                _poolFilter.SortKey = PoolSortKey.Custom;
+                _poolFilter.SortDescending = false;
+                UpdateUIState(resetCover: false);
+                SchedulePoolSettingsSave();
+            }
+            catch (Exception ex)
+            {
+                RuntimeLog.Error(ex, "主页：打开自定义排序失败");
+                try { Console.WriteLine("[custom-order] " + ex.GetType().Name + ": " + ex.Message); } catch { }
+            }
+        }
+
+        private TextBlock BuildPanelHeader(string text)
+        {
+            return new TextBlock
+            {
+                Text = text,
+                FontSize = 12,
+                Foreground = ThemeManager.GetBrush("Fg_888888"),
+                Margin = new Thickness(4, 2, 4, 6),
+            };
+        }
+
+        /// <summary>面板里的一行（可选图标 + 文字 + 右侧勾选图标）。</summary>
+        private Button BuildOptionRow(string text, string glyph, bool selected, bool enabled, Action onClick)
+        {
+            var grid = new Grid();
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var icon = new TextBlock
+            {
+                Text = glyph ?? "",
+                FontFamily = App.IconFontFamily,
+                FontSize = 13,
+                Width = 18,
+                VerticalAlignment = VerticalAlignment.Center,
+                Foreground = selected ? ThemeManager.GetBrush("Fl_0078D7") : ThemeManager.GetBrush("Fg_666666"),
+                // 没有图标的行也保留 18px 占位，保证所有行的文字左边缘对齐
+            };
+            Grid.SetColumn(icon, 0);
+            grid.Children.Add(icon);
+
+            var label = new TextBlock
+            {
+                Text = text,
+                FontSize = 13,
+                VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Foreground = selected ? ThemeManager.GetBrush("Fl_0078D7") : ThemeManager.GetBrush("Fg_333333"),
+                FontWeight = selected ? FontWeights.SemiBold : FontWeights.Normal,
+            };
+            Grid.SetColumn(label, 1);
+            grid.Children.Add(label);
+
+            var check = new TextBlock
+            {
+                Text = "\uE73E",
+                FontFamily = App.IconFontFamily,
+                FontSize = 12,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(6, 0, 2, 0),
+                Foreground = ThemeManager.GetBrush("Fl_0078D7"),
+                Visibility = selected ? Visibility.Visible : Visibility.Collapsed,
+            };
+            Grid.SetColumn(check, 2);
+            grid.Children.Add(check);
+
+            var btn = new Button
+            {
+                Height = 32,
+                Padding = new Thickness(8, 0, 6, 0),
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                Style = TryFindResource("ReportLinkButtonStyle") as Style,
+                IsEnabled = enabled,
+                Opacity = enabled ? 1.0 : 0.45,
+                Content = grid,
+                FocusVisualStyle = null,
+            };
+            btn.Click += (s, e) => { try { onClick(); } catch { } };
+            return btn;
+        }
+
+        private void BuildPoolFilterPanel()
+        {
+            var panel = PoolFilterPanel;
+            if (panel == null) return;
+
+            panel.Children.Clear();
+            var stats = BuildPoolFilterStats();
+            bool any = false;
+
+            // 收藏
+            if (stats.Starred > 0 || _filterDraft.OnlyStarred)
+            {
+                panel.Children.Add(BuildPanelHeader(LocalizationService.Get("Main.PoolList.GroupStarred")));
+                panel.Children.Add(BuildFilterRow("Main.PoolList.FilterStarred", stats.Starred,
+                    _filterDraft.OnlyStarred, v => { _filterDraft.OnlyStarred = v; OnPoolFilterChanged(); }));
+                any = true;
+            }
+
+            // 加密（两个独立复选框：都不勾 = 不限；都勾 = 也不限）
+            if (stats.Locked > 0 || stats.Unlocked > 0 || _filterDraft.OnlyLocked || _filterDraft.OnlyUnlocked)
+            {
+                panel.Children.Add(BuildPanelHeader(LocalizationService.Get("Main.PoolList.GroupLocked")));
+                if (stats.Locked > 0 || _filterDraft.OnlyLocked)
+                {
+                    panel.Children.Add(BuildFilterRow("Main.PoolList.FilterLocked", stats.Locked,
+                        _filterDraft.OnlyLocked,
+                        v =>
+                        {
+                            // 3.81：加密两项互斥单选（都不勾 = 不限）
+                            _filterDraft.OnlyLocked = v;
+                            if (v) _filterDraft.OnlyUnlocked = false;
+                            OnPoolFilterChanged(rebuild: true);
+                        }));
+                }
+                if (stats.Unlocked > 0 || _filterDraft.OnlyUnlocked)
+                {
+                    panel.Children.Add(BuildFilterRow("Main.PoolList.FilterUnlocked", stats.Unlocked,
+                        _filterDraft.OnlyUnlocked,
+                        v =>
+                        {
+                            _filterDraft.OnlyUnlocked = v;
+                            if (v) _filterDraft.OnlyLocked = false;
+                            OnPoolFilterChanged(rebuild: true);
+                        }));
+                }
+                any = true;
+            }
+
+            // 抽取方式
+            if (stats.Probability > 0 || _filterDraft.OnlyProbability)
+            {
+                panel.Children.Add(BuildPanelHeader(LocalizationService.Get("Main.PoolList.GroupProbability")));
+                panel.Children.Add(BuildFilterRow("Main.PoolList.FilterProbability", stats.Probability,
+                    _filterDraft.OnlyProbability, v => { _filterDraft.OnlyProbability = v; OnPoolFilterChanged(); }));
+                any = true;
+            }
+
+            // 抽卡规则（多选 = 并集；普通抽取与三种预设并列）
+            if (stats.StarRail > 0 || stats.BAOld > 0 || stats.BANew > 0 || stats.Plain > 0
+                || _filterDraft.Rules != PoolRuleFilter.None)
+            {
+                panel.Children.Add(BuildPanelHeader(LocalizationService.Get("Main.PoolList.GroupRules")));
+                AddRuleRow(panel, "Advanced.Preset.StarRail", stats.StarRail, PoolRuleFilter.StarRail);
+                AddRuleRow(panel, "Advanced.Preset.BAOld", stats.BAOld, PoolRuleFilter.BAOld);
+                AddRuleRow(panel, "Advanced.Preset.BANew", stats.BANew, PoolRuleFilter.BANew);
+                AddRuleRow(panel, "Main.PoolList.FilterRulePlain", stats.Plain, PoolRuleFilter.Plain);
+                any = true;
+            }
+
+            // 抽取时间（今天 / 昨天 / 7 天内 / 30 天内 / 具体月份）
+            if (stats.Today > 0 || stats.Yesterday > 0 || stats.Within7Days > 0 || stats.Within30Days > 0
+                || stats.MonthOrder.Count > 0
+                || _filterDraft.Time != PoolTimeFilter.None || _filterDraft.Months.Count > 0)
+            {
+                panel.Children.Add(BuildPanelHeader(LocalizationService.Get("Main.PoolList.GroupTime")));
+
+                AddTimeRow(panel, "Main.PoolList.FilterToday", stats.Today, PoolTimeFilter.Today);
+                AddTimeRow(panel, "Main.PoolList.FilterYesterday", stats.Yesterday, PoolTimeFilter.Yesterday);
+                AddTimeRow(panel, "Main.PoolList.FilterWithin7Days", stats.Within7Days, PoolTimeFilter.Within7Days);
+                AddTimeRow(panel, "Main.PoolList.FilterWithin30Days", stats.Within30Days, PoolTimeFilter.Within30Days);
+
+                foreach (string month in stats.MonthOrder)
+                    AddMonthRow(panel, month, stats.Months.TryGetValue(month, out int c) ? c : 0);
+
+                any = true;
+            }
+
+            if (!any)
+            {
+                panel.Children.Add(new TextBlock
+                {
+                    Text = LocalizationService.Get("Main.PoolList.NoFilterable"),
+                    FontSize = 13,
+                    Foreground = ThemeManager.GetBrush("Fg_888888"),
+                    Margin = new Thickness(4, 8, 4, 8),
+                    TextWrapping = TextWrapping.Wrap,
+                });
+            }
+
+            if (BtnClearPoolFilter != null)
+                BtnClearPoolFilter.IsEnabled = _filterDraft.Enabled && _filterDraft.HasConditions;
+        }
+
+        private void AddRuleRow(StackPanel panel, string textKey, int count, PoolRuleFilter flag)
+        {
+            bool selected = (_filterDraft.Rules & flag) != 0;
+            if (count <= 0 && !selected) return;
+
+            panel.Children.Add(BuildFilterRow(textKey, count, selected, v =>
+            {
+                if (v) _filterDraft.Rules |= flag;
+                else _filterDraft.Rules &= ~flag;
+                OnPoolFilterChanged();
+            }));
+        }
+
+        private void AddTimeRow(StackPanel panel, string textKey, int count, PoolTimeFilter flag)
+        {
+            bool selected = (_filterDraft.Time & flag) != 0;
+            if (count <= 0 && !selected) return;
+
+            panel.Children.Add(BuildFilterRow(textKey, count, selected, v =>
+            {
+                if (v) _filterDraft.Time |= flag;
+                else _filterDraft.Time &= ~flag;
+
+                // 3.81：近期范围是包含关系 —— 勾「7 天内」自动勾上今天/昨天，勾「30 天内」再带上 7 天内；
+                // 反向取消时把更大范围一起取消，保证面板状态始终自洽。
+                _filterDraft.Time = NormalizeTimeFilter(_filterDraft.Time, flag, v);
+                OnPoolFilterChanged(rebuild: true);
+            }));
+        }
+
+        private static PoolTimeFilter NormalizeTimeFilter(PoolTimeFilter time, PoolTimeFilter changed, bool on)
+        {
+            if (on)
+            {
+                if ((changed & PoolTimeFilter.Within7Days) != 0 || (changed & PoolTimeFilter.Within30Days) != 0)
+                    time |= PoolTimeFilter.Today | PoolTimeFilter.Yesterday;
+                if ((changed & PoolTimeFilter.Within30Days) != 0)
+                    time |= PoolTimeFilter.Within7Days;
+            }
+            else
+            {
+                if ((changed & PoolTimeFilter.Today) != 0 || (changed & PoolTimeFilter.Yesterday) != 0)
+                    time &= ~(PoolTimeFilter.Within7Days | PoolTimeFilter.Within30Days);
+                if ((changed & PoolTimeFilter.Within7Days) != 0)
+                    time &= ~PoolTimeFilter.Within30Days;
+            }
+            return time;
+        }
+
+        private void AddMonthRow(StackPanel panel, string month, int count)
+        {
+            bool selected = _filterDraft.Months.Contains(month);
+            if (count <= 0 && !selected) return;
+
+            panel.Children.Add(BuildFilterRowText(month, count, selected, v =>
+            {
+                if (v)
+                {
+                    if (!_filterDraft.Months.Contains(month)) _filterDraft.Months.Add(month);
+                }
+                else _filterDraft.Months.Remove(month);
+
+                OnPoolFilterChanged();
+            }));
+        }
+
+        /// <summary>筛选面板的一行：复选框 + 名称（数量）。整行可点，复选框自己显示勾选状态。</summary>
+        private UIElement BuildFilterRow(string textKey, int count, bool isChecked, Action<bool> onToggle)
+            => BuildFilterRowText(LocalizationService.Get(textKey), count, isChecked, onToggle);
+
+        /// <summary>同上，但文字直接给定（月份选项用，如 2026-12）。</summary>
+        private UIElement BuildFilterRowText(string text, int count, bool isChecked, Action<bool> onToggle)
+        {
+            var label = new TextBlock
+            {
+                Text = LocalizationService.Format("Main.PoolList.FilterOptionFormat", text, count),
+                FontSize = 13,
+                VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Foreground = isChecked ? ThemeManager.GetBrush("Fl_0078D7") : ThemeManager.GetBrush("Fg_333333"),
+            };
+
+            var box = new CheckBox
+            {
+                IsChecked = isChecked,
+                Content = label,
+                Height = 28,
+                FontSize = 13,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Left,
+                Cursor = Cursors.Hand,
+                // 3.81：总开关关闭时，下方所有选项置灰不可点
+                IsEnabled = _filterDraft == null || _filterDraft.Enabled,
+            };
+
+            box.Click += (s, e) =>
+            {
+                try { onToggle(box.IsChecked == true); } catch { }
+            };
+
+            return box;
+        }
+
+        // ------------------------------------------------------------------
+        // 3.81：筛选统计（打开面板前先扫一遍：只列真实存在的类型与数量）
+        // ------------------------------------------------------------------
+        private sealed class PoolFilterStats
+        {
+            public int Starred;
+            public int Locked;
+            public int Unlocked;
+            public int Probability;
+            public int StarRail;
+            public int BAOld;
+            public int BANew;
+            public int Plain;
+
+            // 3.81：抽取时间统计（今天 / 昨天 / 7 天内 / 30 天内 / 各月份，互不排斥、各自独立计数）
+            public int Today;
+            public int Yesterday;
+            public int Within7Days;
+            public int Within30Days;
+            public readonly Dictionary<string, int> Months = new Dictionary<string, int>(StringComparer.Ordinal);
+            public readonly List<string> MonthOrder = new List<string>();
+
+            public bool HasAnyOption =>
+                Starred > 0 || Locked > 0 || Unlocked > 0 || Probability > 0
+                || StarRail > 0 || BAOld > 0 || BANew > 0 || Plain > 0
+                || Today > 0 || Yesterday > 0 || Within7Days > 0 || Within30Days > 0 || Months.Count > 0;
+        }
+
+        private PoolFilterStats BuildPoolFilterStats()
+        {
+            var stats = new PoolFilterStats();
+            foreach (var pool in _allPools)
+            {
+                if (pool == null) continue;
+
+                // 3.81：有搜索词时，面板里的数量只统计「搜索结果」，与列表保持一致；
+                // 否则会出现「面板显示 5 个，勾完只剩 1 个」的割裂。
+                if (!PoolListQuery.MatchesQuery(pool, _poolFilter.Query)) continue;
+
+                var meta = FindPoolMeta(pool.Dir);
+
+                if (meta != null && meta.Starred) stats.Starred++;
+                if (pool.IsLocked) stats.Locked++; else stats.Unlocked++;
+                if (pool.HasProbability) stats.Probability++;
+
+                switch (PoolListQuery.RuleOf(meta))
+                {
+                    case PoolRuleFilter.StarRail: stats.StarRail++; break;
+                    case PoolRuleFilter.BAOld: stats.BAOld++; break;
+                    case PoolRuleFilter.BANew: stats.BANew++; break;
+                    default: stats.Plain++; break;
+                }
+
+                DateTime baseTime = PoolListQuery.BaseTimeOf(meta);
+                if (baseTime != DateTime.MinValue)
+                {
+                    DateTime today = DateTime.Today;
+                    DateTime date = baseTime.Date;
+
+                    if (date == today) stats.Today++;
+                    if (date == today.AddDays(-1)) stats.Yesterday++;
+                    if (date >= today.AddDays(-6) && date <= today) stats.Within7Days++;
+                    if (date >= today.AddDays(-29) && date <= today) stats.Within30Days++;
+
+                    string month = baseTime.ToString("yyyy-MM", System.Globalization.CultureInfo.InvariantCulture);
+                    if (!stats.Months.ContainsKey(month))
+                    {
+                        stats.Months[month] = 0;
+                        stats.MonthOrder.Add(month);
+                    }
+                    stats.Months[month]++;
+                }
+            }
+
+            stats.MonthOrder.Sort(StringComparer.Ordinal);
+            stats.MonthOrder.Reverse();
+
+            return stats;
+        }
+
+        /// <summary>3.81：把所有卡池的卡片相关内容拼成一个字符串（全部走缓存，不读盘）。</summary>
         private string ComputeThumbSignature()
         {
             try
@@ -1845,9 +3031,12 @@ namespace RandomDrawer
                 var sb = new System.Text.StringBuilder();
                 foreach (var p in _allPools)
                 {
-                    sb.Append(PoolCover.GetThumbMode(p.Dir)).Append(':')
-                      .Append(PoolCover.GetThumbRadius(p.Dir).ToString("0.#")).Append(':')
-                      .Append(PoolCover.GetThumbShowText(p.Dir) ? '1' : '0').Append(':')
+                    var meta = FindPoolMeta(p.Dir);
+                    sb.Append(meta?.Name ?? p.UniqueName ?? "").Append('|')
+                      .Append(p.IsLocked ? '1' : '0').Append('|')
+                      .Append(meta?.ThumbStamp ?? 0).Append('|')
+                      .Append(PoolCover.GetThumbRadius(p.Dir).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)).Append('|')
+                      .Append(PoolCover.GetThumbShowText(p.Dir) ? '1' : '0').Append('|')
                       .Append(PoolCover.GetThumbTextColor(p.Dir)?.ToString() ?? "-").Append(';');
                 }
                 return sb.ToString();
@@ -1898,6 +3087,26 @@ namespace RandomDrawer
 
             dock.Children.Add(textBlock);
             return dock;
+        }
+
+        /// <summary>3.81：收藏星标（填充星）。放在列表项左侧的 18px 列里，水平与垂直都居中；不要用金色（金色是内容星级色）。</summary>
+        private static TextBlock BuildStarMark(bool visible)
+        {
+            return new TextBlock
+            {
+                Text = "\uE735",
+                FontFamily = App.IconFontFamily,
+                FontSize = 13,
+                TextAlignment = TextAlignment.Center,
+                // 字形基线略偏下，上移 2px 让星在卡片高度内视觉居中
+                Margin = new Thickness(0, -2, 0, 0),
+                Foreground = ThemeManager.GetBrush("Fl_0078D7"),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                VerticalAlignment = VerticalAlignment.Center,
+                Visibility = visible ? Visibility.Visible : Visibility.Collapsed,
+                IsHitTestVisible = false,
+                Tag = "star",
+            };
         }
 
         /// <summary>3.80.0-Snapshot-3：缩略图卡片 —— 与「编辑卡池封面 → 缩略图」预览同一套画法：
@@ -1993,6 +3202,7 @@ namespace RandomDrawer
                 var card = host.Children.OfType<Border>().FirstOrDefault();
                 if (card == null) return;
 
+                // 3.81：卡片宽度 = 按钮宽度（按钮自身已右移 18px，星标在外层 Grid 左侧）
                 double width = btn.ActualWidth;
                 if (width <= 1)
                 {
@@ -2001,6 +3211,7 @@ namespace RandomDrawer
                         ? parent.ActualWidth
                         : 154.0;
                 }
+                width = Math.Max(1.0, width);
 
                 const double baseWidth = 420.0;
                 double minHeight = width * 70.0 / baseWidth;
@@ -2408,20 +3619,35 @@ namespace RandomDrawer
             var edit = CreatePoolMenuItem(LocalizationService.Get("Main.Menu.EditPoolInfo"), "E", "\uE70F", () => EditPoolAt(index));
             var rename = CreatePoolMenuItem(LocalizationService.Get("Main.Menu.Rename"), "M", "\uE8AC", () => RenamePoolAt(index));
             var cover = CreatePoolMenuItem(LocalizationService.Get("Main.Menu.AdjustCover"), "C", "\uE91B", () => PickCoverAt(index));
+            bool starred = index >= 0 && index < _allPools.Count && (FindPoolMeta(_allPools[index].Dir)?.Starred ?? false);
+            var star = CreatePoolMenuItem(
+                LocalizationService.Get(starred ? "Main.Menu.Unstar" : "Main.Menu.Star"),
+                "S", starred ? "\uE734" : "\uE735",
+                () => TogglePoolStarred(index));
             var history = CreatePoolMenuItem(LocalizationService.Get("Main.Menu.ViewHistory"), "H", "\uE81C", () => OpenPoolHistoryAt(index));
+            var report = CreatePoolMenuItem(LocalizationService.Get("Main.Menu.ViewReport"), "V", "\uE721", () => ViewPoolReportAt(index));
             var delete = CreatePoolMenuItem(LocalizationService.Get("Main.Menu.Delete"), "D", "\uE74D", () => DeletePoolAt(index));
 
+            // 3.81：按类型分组，组间加分隔线（文件操作 / 数据 / 外观与收藏 / 查看 / 删除）
             menu.Items.Add(newPool);
             menu.Items.Add(refresh);
             menu.Items.Add(browse);
-            menu.Items.Add(export);
+
             menu.Items.Add(new Separator());
+            menu.Items.Add(export);
             // 3.74.0：选项里勾了「隐藏『编辑卡池』」时，右键菜单里的入口也要一起收起
             // （以前只隐藏了选项页的「编辑」按钮，这里漏了，设置看起来像没生效）
             if (App.IsEditPoolVisible) menu.Items.Add(edit);
             menu.Items.Add(rename);
             menu.Items.Add(cover);
+
+            menu.Items.Add(new Separator());
+            menu.Items.Add(star);
+
+            menu.Items.Add(new Separator());
             menu.Items.Add(history);
+            if (App.IsGachaReportVisible) menu.Items.Add(report);
+
             menu.Items.Add(new Separator());
             menu.Items.Add(delete);
 
@@ -2461,7 +3687,9 @@ namespace RandomDrawer
                     case Key.E: if (App.IsEditPoolVisible) action = () => EditPoolAt(index); break;
                     case Key.M: action = () => RenamePoolAt(index); break;
                     case Key.C: action = () => PickCoverAt(index); break;
+                    case Key.S: action = () => TogglePoolStarred(index); break;
                     case Key.H: action = () => OpenPoolHistoryAt(index); break;
+                    case Key.V: action = () => ViewPoolReportAt(index); break;
                     case Key.D: action = () => DeletePoolAt(index); break;
                 }
 
@@ -2786,6 +4014,9 @@ namespace RandomDrawer
                 Directory.Move(pool.Dir, target);
                 CryptoUtils.MovePasswordHash(oldName, input);
 
+                // 3.81：收藏 / 顺序 / 最近使用都是按「目录名」存档的，重命名后要迁移段，否则会丢
+                PoolListState.RenameEntry(parent ?? "", oldName, input);
+
                 if (string.Equals(App.LastSelectedPoolDir, pool.Dir, StringComparison.OrdinalIgnoreCase))
                 {
                     App.LastSelectedPoolDir = target;
@@ -2901,13 +4132,20 @@ namespace RandomDrawer
             UpdateReportButton();
             UpdatePoolWatchSignature();
 
-            foreach (Button btn in PoolButtonsPanel.Children)
+            // 3.81：列表里现在可能还有「没有匹配的卡池」提示面板与「当前卡池被隐藏」提示条，
+            // 而且每个卡池外面包了一层「星标 + 按钮」的 Grid，不能再直接强转。
+            foreach (var child in PoolButtonsPanel.Children)
             {
+                var btn = child as Button ?? (child as Grid)?.Children.OfType<Button>().FirstOrDefault();
+                if (btn == null) continue;
                 if (int.TryParse(btn.Tag?.ToString(), out int idx))
                 {
                     SetIsSelected(btn, idx == _currentPoolIndex);
                 }
             }
+
+            // 3.81：切池后把新选中项滚进视口（搜索 / 筛选导致列表变短时尤其需要）
+            EnsureSelectionVisible();
         }
 
         private void BtnPool_Click(object sender, RoutedEventArgs e)
@@ -2927,6 +4165,7 @@ namespace RandomDrawer
 
             _currentPoolIndex = index;
             Engine.ResetDrawnIndices();
+            MarkPoolUsed(pool);
 
             // 3.76：切池时先清掉上一个卡池的圆角裁剪，等新封面加载完再按新卡池自己的
             // cover_round.txt 应用；否则旧尺寸 / 旧圆角会套到新封面上，裁掉一部分内容。
@@ -2945,6 +4184,10 @@ namespace RandomDrawer
             RuntimeLog.Info($"选择卡池：{pool.UniqueName}，条目={pool.ItemCount}");
             UpdatePoolUI();
             GrayPlaceholder.Visibility = Visibility.Collapsed;
+
+            // 3.81：从「被筛掉的池」切到筛选结果里的池时，要把顶部的提示条去掉
+            if (_hiddenTipShown && _visibleIndicesReady && _visibleIndices.Contains(index))
+                ArrangePoolButtons();
 
             try
             {
@@ -3063,6 +4306,9 @@ namespace RandomDrawer
                     foreach (var btn in PoolButtonsPanel.Children.OfType<Button>())
                         btn.Style = poolStyle;
                 }
+
+                // 3.81：搜索框也跟随「主界面背景模糊」，开启时改成亚克力（半透明填充 + 轮廓）
+                if (PoolSearchBox != null) PoolSearchBox.SetAcrylic(acrylic);
             }
             catch { }
         }
@@ -5446,9 +6692,32 @@ namespace RandomDrawer
             catch { }
         }
 
-        private void BtnViewReport_Click(object sender, RoutedEventArgs e)
+        /// <summary>3.81：右键某个卡池直接打开它的抽取报告（先切到该池，再走主界面报告入口）。</summary>
+        private void ViewPoolReportAt(int index)
         {
             try
+            {
+                if (index < 0 || index >= _allPools.Count) return;
+                if (_currentPoolIndex != index) SelectPool(index);
+
+                HideDrawStatsPanel();
+                string dir = _allPools[index].Dir;
+                if (string.IsNullOrEmpty(dir)) return;
+
+                App.LastSelectedPoolDir = dir;
+                App.GachaReportReturnPage = "Main";
+                App.SaveSettings();
+
+                MessageBus.Publish(new AppMessages.NavigateTo("GachaReport"));
+            }
+            catch (Exception ex)
+            {
+                RuntimeLog.Error(ex, "主页：打开卡池抽取报告失败");
+            }
+        }
+
+        private void BtnViewReport_Click(object sender, RoutedEventArgs e)
+        {            try
             {
                 HideDrawStatsPanel();
                 string dir = CurrentPoolDir();

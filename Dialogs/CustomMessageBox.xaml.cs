@@ -161,6 +161,48 @@ namespace RandomDrawer
         }
 
         /// <summary>
+        /// 3.81：带「不再提示」复选框的确认框（左侧取消、右侧继续）。
+        /// 与 <see cref="ShowWithCheckbox"/> 的区别：那个只有「确定」，这里能取消。
+        /// </summary>
+        public static MessageBoxResult ShowConfirmWithCheckbox(Window owner, string message, string title,
+            string checkboxText, string yesText, string noText, out bool isChecked,
+            MessageBoxImage image = MessageBoxImage.Question)
+        {
+            var msgBox = new CustomMessageBox();
+            msgBox.Title = title ?? LocalizationService.Get("Dialogs.Common.Title.Info");
+            msgBox.Owner = owner;
+
+            msgBox.TxtMessage.Text = NormalizeMessage(message);
+
+            switch (image)
+            {
+                case MessageBoxImage.Warning:
+                    msgBox.TxtIcon.Text = "\uE7BA";
+                    msgBox.TxtIcon.Foreground = ThemeManager.GetThemedBrushFromHex("#F57C00");
+                    break;
+                case MessageBoxImage.None:
+                    msgBox.TxtIcon.Visibility = Visibility.Collapsed;
+                    break;
+                default:
+                    msgBox.TxtIcon.Text = "\uE9CE";
+                    msgBox.TxtIcon.Foreground = ThemeManager.GetThemedBrushFromHex("#0078D7");
+                    break;
+            }
+
+            msgBox.ChkDontAsk.Content = checkboxText;
+            msgBox.ChkDontAsk.Visibility = Visibility.Visible;
+            msgBox.ChkDontAsk.IsChecked = false;
+
+            MessageBoxResult result = MessageBoxResult.Cancel;
+            msgBox.AddButton(noText, MessageBoxResult.No, false, "\uE711");
+            msgBox.AddButton(yesText, MessageBoxResult.Yes, true, "\uE73E");
+
+            msgBox.ShowDialog();
+            isChecked = msgBox.ChkDontAsk.IsChecked == true;
+            return msgBox._result;
+        }
+
+        /// <summary>
         /// 专用的"未保存修改"提示框。
         /// 按钮顺序：取消 → 放弃 → 保留（默认）。
         /// </summary>

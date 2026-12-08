@@ -1,0 +1,150 @@
+<local:FloatingDialogBase x:Class="RandomDrawer.CustomOrderDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:RandomDrawer"
+        Title="{DynamicResource Main.PoolCustom.Title}" DialogWidth="760">
+    <local:FloatingDialogBase.Resources>
+        <!-- 自定义列表项：默认 ListBoxItem 模板用系统高亮色（深色 / 米色），这里统一成主题的浅蓝选中底 -->
+        <Style x:Key="CustomOrderItemStyle" TargetType="ListBoxItem">
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="Margin" Value="0,0,0,2"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Border x:Name="Bd" CornerRadius="6" Background="Transparent"
+                                Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
+                            <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource Bg_F3F4F6}"/>
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource Bg_EFF6FF}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </local:FloatingDialogBase.Resources>
+
+    <Grid Margin="20,14,20,16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <TextBlock Grid.Row="0" Text="{DynamicResource Main.PoolCustom.NoStarFirst}"
+                   FontSize="12" Foreground="{DynamicResource Fg_888888}" Margin="2,0,0,4"/>
+        <TextBlock Grid.Row="1" Text="{DynamicResource Main.PoolCustom.Hint}"
+                   FontSize="12" Foreground="{DynamicResource Fg_888888}" Margin="2,0,0,10"
+                   TextWrapping="Wrap"/>
+
+        <Grid Grid.Row="2" Height="460">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- 左：已排序 -->
+            <Grid Grid.Column="0" Margin="0,0,14,0">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+
+                <TextBlock x:Name="TxtSortedTitle" FontSize="13" FontWeight="SemiBold"
+                           Foreground="{DynamicResource Ui.TitleText}" Margin="2,0,0,6"/>
+
+                <ListBox x:Name="ListSorted" Grid.Row="1"
+                         Background="Transparent" BorderThickness="0" Padding="0"
+                         ItemContainerStyle="{StaticResource CustomOrderItemStyle}"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         SelectionChanged="ListSorted_SelectionChanged"/>
+
+                <StackPanel Grid.Row="2" Orientation="Horizontal" Margin="0,8,0,0">
+                    <Button x:Name="BtnMoveUp" MinWidth="84" Height="30" Margin="0,0,8,0" Click="MoveUp_Click" MaxWidth="130" Padding="10,0">
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <TextBlock Text="&#xE70E;" FontFamily="{StaticResource AppIconFont}" FontSize="12"
+                                       VerticalAlignment="Center" Margin="0,0,6,0"/>
+                            <TextBlock Text="{DynamicResource Main.PoolCustom.MoveUp}" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="BtnMoveDown" MinWidth="84" Height="30" Margin="0,0,8,0" Click="MoveDown_Click" MaxWidth="130" Padding="10,0">
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <TextBlock Text="&#xE70D;" FontFamily="{StaticResource AppIconFont}" FontSize="12"
+                                       VerticalAlignment="Center" Margin="0,0,6,0"/>
+                            <TextBlock Text="{DynamicResource Main.PoolCustom.MoveDown}" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="BtnRemoveSorted" MinWidth="76" Height="30" Click="Remove_Click" MaxWidth="120" Padding="10,0">
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <TextBlock Text="&#xE738;" FontFamily="{StaticResource AppIconFont}" FontSize="12"
+                                       VerticalAlignment="Center" Margin="0,0,6,0"/>
+                            <TextBlock Text="{DynamicResource Main.PoolCustom.Remove}" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+            </Grid>
+
+            <Border Grid.Column="1" Width="1" Background="{DynamicResource Ui.Separator}"/>
+
+            <!-- 右：全部卡池 -->
+            <Grid Grid.Column="2" Margin="14,0,0,0">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+
+                <TextBlock x:Name="TxtAllTitle" FontSize="13" FontWeight="SemiBold"
+                           Foreground="{DynamicResource Ui.TitleText}" Margin="2,0,0,6"/>
+
+                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled" Background="Transparent">
+                    <WrapPanel x:Name="PanelAll" ItemWidth="104" ItemHeight="92"/>
+                </ScrollViewer>
+            </Grid>
+        </Grid>
+
+        <Grid Grid.Row="3" Margin="0,10,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+
+            <TextBlock x:Name="TxtUnsorted" FontSize="12" Foreground="{DynamicResource Fg_888888}"
+                       VerticalAlignment="Center" TextWrapping="Wrap" Margin="2,0,10,0"/>
+
+            <StackPanel Grid.Column="1" Orientation="Horizontal">
+                <Button x:Name="BtnAutoFill" MinWidth="104" Height="32" Margin="0,0,8,0" Click="AutoFill_Click" MaxWidth="150" Padding="10,0">
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <TextBlock Text="&#xE710;" FontFamily="{StaticResource AppIconFont}" FontSize="12"
+                                   VerticalAlignment="Center" Margin="0,0,6,0"/>
+                        <TextBlock Text="{DynamicResource Main.PoolCustom.AutoFill}" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+                <Button x:Name="BtnCancelOrder" MinWidth="92" Height="32" Margin="0,0,8,0" Click="Cancel_Click" MaxWidth="140" Padding="12,0">
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <TextBlock Text="&#xE711;" FontFamily="{StaticResource AppIconFont}" FontSize="12"
+                                   VerticalAlignment="Center" Margin="0,0,6,0"/>
+                        <TextBlock Text="{DynamicResource Dialogs.Common.Cancel}" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+                <Button x:Name="BtnDone" MinWidth="92" Height="32" Click="Done_Click" MaxWidth="140" Padding="12,0">
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <TextBlock Text="&#xE73E;" FontFamily="{StaticResource AppIconFont}" FontSize="12"
+                                   VerticalAlignment="Center" Margin="0,0,6,0"/>
+                        <TextBlock Text="{DynamicResource Main.PoolCustom.Done}" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+            </StackPanel>
+        </Grid>
+    </Grid>
+</local:FloatingDialogBase>

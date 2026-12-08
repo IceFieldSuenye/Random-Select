@@ -187,6 +187,15 @@
                 </StackPanel>
             </CheckBox>
 
+            <Button x:Name="BtnStarPool" MinWidth="104" Height="32" Margin="0,0,10,0" Click="ToggleStar_Click"
+                    VerticalAlignment="Center" MaxWidth="170" Padding="12,0" Visibility="Collapsed">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock x:Name="TxtStarPoolIcon" Text="&#xE735;" FontFamily="{StaticResource AppIconFont}"
+                               FontSize="13" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                    <TextBlock x:Name="TxtStarPoolLabel" Text="{DynamicResource NewPool.StarPool}" VerticalAlignment="Center"/>
+                </StackPanel>
+            </Button>
+
             <Button MinWidth="90" Height="32" Margin="0,0,10,0" Click="Cancel_Click" VerticalAlignment="Center" MaxWidth="150" Padding="12,0">
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <TextBlock Text="&#xE711;" FontFamily="{StaticResource AppIconFont}"
@@ -197,9 +206,9 @@
 
             <Button MinWidth="90" Height="32" Click="Create_Click" VerticalAlignment="Center" MaxWidth="150" Padding="12,0">
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock Text="&#xE73E;" FontFamily="{StaticResource AppIconFont}"
+                    <TextBlock x:Name="TxtCreateSaveIcon" Text="&#xE710;" FontFamily="{StaticResource AppIconFont}"
                                FontSize="13" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                    <TextBlock Text="{DynamicResource NewPool.Create}" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="TxtCreateSaveLabel" Text="{DynamicResource NewPool.Create}" VerticalAlignment="Center"/>
                 </StackPanel>
             </Button>
         </StackPanel>
