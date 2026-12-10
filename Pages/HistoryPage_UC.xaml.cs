@@ -8,6 +8,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using RandomDrawer.Messaging;
 
 namespace RandomDrawer
@@ -125,29 +126,89 @@ namespace RandomDrawer
             if (src == PageEnterSource.Main) fromY = 60;
             else fromX = 80;
 
+            var duration = src == PageEnterSource.Main
+                ? TimeSpan.FromMilliseconds(420)
+                : TimeSpan.FromMilliseconds(280);
+
             _lastEnterFromX = fromX;
             _lastEnterFromY = fromY;
 
             _enterAnimating = true;
+            UpdateHistoryDisabledHint(animate: false);
+
+            // 状态栏与页面同一时刻开始、同一时长：页面位移 fromY→0，
+            // 状态栏自身从 -fromY-30→0，合成后视觉上从顶部向下 30px 落到 0。
+            if (DisabledHistoryBanner != null
+                && DisabledHistoryBanner.Visibility == Visibility.Visible)
+            {
+                var t = EnsureHistoryBannerTransform();
+                t.BeginAnimation(TranslateTransform.YProperty, null);
+                if (App.IsAnimationDisabled)
+                {
+                    t.Y = 0;
+                }
+                else
+                {
+                    t.Y = -fromY - HistoryBannerHeight;
+                    var slide = new DoubleAnimation(-fromY - HistoryBannerHeight, 0, duration)
+                    {
+                        EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+                    };
+                    t.BeginAnimation(TranslateTransform.YProperty, slide);
+                }
+            }
+
             Action done = () =>
             {
                 _enterAnimating = false;
                 var pending = _pendingRender;
                 _pendingRender = null;
                 if (pending.HasValue) RenderHistoryPage(pending.Value.Rows, pending.Value.MaxCols, pending.Value.Heavy);
+                UpdateHistoryDisabledHint(animate: false);
                 onComplete?.Invoke();
             };
 
-            if (src == PageEnterSource.Main)
-                SlideInAnimationHelper.PlaySlideIn(this, fromX, fromY, TimeSpan.FromMilliseconds(420), done);
-            else
-                SlideInAnimationHelper.PlaySlideIn(this, fromX, fromY, done);
+            try
+            {
+                SlideInAnimationHelper.PlaySlideIn(this, fromX, fromY, duration, done);
+            }
+            catch
+            {
+                _enterAnimating = false;
+                try { onComplete?.Invoke(); } catch { }
+            }
         }
 
         public void PlayExitAnimation(Action onComplete)
         {
-            // 3.42：返回主界面时统一「整个页面向下淡出」
+            // 页面向下 60px 退场；状态栏自身向上 90px，合成后视觉上向上 30px 离开。
+            if (DisabledHistoryBanner != null
+                && DisabledHistoryBanner.Visibility == Visibility.Visible
+                && !App.IsAnimationDisabled)
+            {
+                var t = EnsureHistoryBannerTransform();
+                t.BeginAnimation(TranslateTransform.YProperty, null);
+                t.Y = 0;
+                var dur = TimeSpan.FromMilliseconds(150);
+                var slide = new DoubleAnimation(0, -60 - HistoryBannerHeight, dur)
+                {
+                    EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
+                };
+                t.BeginAnimation(TranslateTransform.YProperty, slide);
+            }
+
             SlideInAnimationHelper.PlaySlideOut(this, 0, 60, onComplete);
+        }
+
+        private TranslateTransform EnsureHistoryBannerTransform()
+        {
+            var transform = DisabledHistoryBanner.RenderTransform as TranslateTransform;
+            if (transform == null)
+            {
+                transform = new TranslateTransform();
+                DisabledHistoryBanner.RenderTransform = transform;
+            }
+            return transform;
         }
 
         private void OnLoaded(object sender, RoutedEventArgs e)
@@ -155,6 +216,7 @@ namespace RandomDrawer
             LoadPoolComboBox();
             UpdateNoPoolState();
             RestoreLastSelection();
+            UpdateHistoryDisabledHint();
         }
 
         private void OnUnloaded(object sender, RoutedEventArgs e)
@@ -209,6 +271,7 @@ namespace RandomDrawer
             LoadPoolComboBox();
             UpdateNoPoolState();
             RestoreLastSelection();
+            UpdateHistoryDisabledHint();
         }
 
         private void OnPoolListChanged(AppMessages.PoolListChanged msg)
@@ -379,10 +442,221 @@ namespace RandomDrawer
             if (EmptyHistoryPanel == null || HistoryGridContainer == null) return;
             EmptyHistoryPanel.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
             HistoryGridContainer.Visibility = visible ? Visibility.Collapsed : Visibility.Visible;
+            UpdateHistoryDisabledHint();
         }
+
+        private const double HistoryBannerHeight = 30;
+        private static readonly Thickness HistoryBannerMargin = new Thickness(-15, -15, -15, 10);
+        private static readonly Thickness HistoryBannerCollapsedMargin = new Thickness(-15, -15, -15, 0);
+        private int _bannerAnimVersion;
+
+        private void UpdateHistoryDisabledHint(bool animate = true)
+        {
+            bool disabled = App.IsHistoryDisabled;
+            bool noRecords = !_hasHistoryRows;
+
+            if (TxtEmptyHistoryIcon != null)
+                TxtEmptyHistoryIcon.Text = disabled && noRecords ? "\uEA39" : "\uE8FF";
+            if (TxtEmptyHistoryText != null)
+                TxtEmptyHistoryText.Visibility = disabled && noRecords ? Visibility.Collapsed : Visibility.Visible;
+            if (TxtEmptyHistoryDisabledText != null)
+                TxtEmptyHistoryDisabledText.Visibility = disabled && noRecords ? Visibility.Visible : Visibility.Collapsed;
+
+            bool showBanner = disabled && !noRecords;
+            if (showBanner) ShowHistoryBanner(animate);
+            else HideHistoryBanner(animate);
+        }
+
+        private void SetHistoryBannerImmediate(bool visible)
+        {
+            _bannerAnimVersion++;
+            var banner = DisabledHistoryBanner;
+            if (banner == null) return;
+
+            banner.BeginAnimation(OpacityProperty, null);
+            banner.BeginAnimation(HeightProperty, null);
+            banner.BeginAnimation(MarginProperty, null);
+            banner.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+            banner.Opacity = visible ? 1 : 0;
+            banner.Height = HistoryBannerHeight;
+            banner.Margin = HistoryBannerMargin;
+        }
+
+        private void ShowHistoryBanner(bool animate)
+        {
+            var banner = DisabledHistoryBanner;
+            if (banner == null) return;
+            if (banner.Visibility == Visibility.Visible && banner.Height >= HistoryBannerHeight - 0.5)
+                return;
+
+            int version = ++_bannerAnimVersion;
+            banner.BeginAnimation(OpacityProperty, null);
+            banner.BeginAnimation(HeightProperty, null);
+            banner.BeginAnimation(MarginProperty, null);
+            banner.Visibility = Visibility.Visible;
+
+            if (!animate || App.IsAnimationDisabled)
+            {
+                banner.Opacity = 1;
+                banner.Height = HistoryBannerHeight;
+                banner.Margin = HistoryBannerMargin;
+                return;
+            }
+
+            banner.Opacity = 0;
+            banner.Height = 0;
+            banner.Margin = HistoryBannerCollapsedMargin;
+
+            var dur = TimeSpan.FromMilliseconds(180);
+            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+            var fade = new DoubleAnimation(0, 1, dur) { EasingFunction = ease };
+            var grow = new DoubleAnimation(0, HistoryBannerHeight, dur) { EasingFunction = ease };
+            var margin = new ThicknessAnimation(HistoryBannerCollapsedMargin, HistoryBannerMargin, dur)
+            {
+                EasingFunction = ease
+            };
+            fade.Completed += (s, e) =>
+            {
+                if (version != _bannerAnimVersion) return;
+                banner.BeginAnimation(OpacityProperty, null);
+                banner.BeginAnimation(HeightProperty, null);
+                banner.BeginAnimation(MarginProperty, null);
+                banner.Opacity = 1;
+                banner.Height = HistoryBannerHeight;
+                banner.Margin = HistoryBannerMargin;
+            };
+            banner.BeginAnimation(OpacityProperty, fade);
+            banner.BeginAnimation(HeightProperty, grow);
+            banner.BeginAnimation(MarginProperty, margin);
+        }
+
+        private void HideHistoryBanner(bool animate)
+        {
+            var banner = DisabledHistoryBanner;
+            if (banner == null) return;
+            if (banner.Visibility != Visibility.Visible)
+            {
+                SetHistoryBannerImmediate(false);
+                return;
+            }
+
+            if (!animate || App.IsAnimationDisabled)
+            {
+                SetHistoryBannerImmediate(false);
+                return;
+            }
+
+            int version = ++_bannerAnimVersion;
+            banner.BeginAnimation(OpacityProperty, null);
+            banner.BeginAnimation(HeightProperty, null);
+            banner.BeginAnimation(MarginProperty, null);
+
+            double fromHeight = banner.ActualHeight > 0 ? banner.ActualHeight : HistoryBannerHeight;
+            var dur = TimeSpan.FromMilliseconds(180);
+            var ease = new CubicEase { EasingMode = EasingMode.EaseIn };
+            var fade = new DoubleAnimation(banner.Opacity, 0, dur) { EasingFunction = ease };
+            var shrink = new DoubleAnimation(fromHeight, 0, dur) { EasingFunction = ease };
+            var margin = new ThicknessAnimation(HistoryBannerMargin, HistoryBannerCollapsedMargin, dur)
+            {
+                EasingFunction = ease
+            };
+            fade.Completed += (s, e) =>
+            {
+                if (version != _bannerAnimVersion) return;
+                banner.BeginAnimation(OpacityProperty, null);
+                banner.BeginAnimation(HeightProperty, null);
+                banner.BeginAnimation(MarginProperty, null);
+                banner.Visibility = Visibility.Collapsed;
+                banner.Opacity = 0;
+                banner.Height = HistoryBannerHeight;
+                banner.Margin = HistoryBannerMargin;
+            };
+            banner.BeginAnimation(OpacityProperty, fade);
+            banner.BeginAnimation(HeightProperty, shrink);
+            banner.BeginAnimation(MarginProperty, margin);
+        }
+
+        private void ShowHistoryBannerFromTop()
+        {
+            var banner = DisabledHistoryBanner;
+            if (banner == null || banner.Visibility != Visibility.Visible) return;
+
+            var transform = banner.RenderTransform as TranslateTransform;
+            if (transform == null)
+            {
+                transform = new TranslateTransform();
+                banner.RenderTransform = transform;
+            }
+
+            transform.BeginAnimation(TranslateTransform.YProperty, null);
+            transform.Y = -HistoryBannerHeight;
+            banner.Opacity = 1;
+
+            if (App.IsAnimationDisabled)
+            {
+                transform.Y = 0;
+                return;
+            }
+
+            var slide = new DoubleAnimation(-HistoryBannerHeight, 0, TimeSpan.FromMilliseconds(180))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+            };
+            transform.BeginAnimation(TranslateTransform.YProperty, slide);
+        }
+
+        private void HideHistoryBannerToTop(Action done)
+        {
+            var banner = DisabledHistoryBanner;
+            if (banner == null || banner.Visibility != Visibility.Visible)
+            {
+                done?.Invoke();
+                return;
+            }
+
+            var transform = banner.RenderTransform as TranslateTransform;
+            if (transform == null)
+            {
+                transform = new TranslateTransform();
+                banner.RenderTransform = transform;
+            }
+
+            transform.BeginAnimation(TranslateTransform.YProperty, null);
+            banner.BeginAnimation(HeightProperty, null);
+            banner.BeginAnimation(MarginProperty, null);
+            banner.Height = HistoryBannerHeight;
+            banner.Margin = HistoryBannerMargin;
+            transform.Y = 0;
+
+            if (App.IsAnimationDisabled)
+            {
+                banner.Visibility = Visibility.Collapsed;
+                done?.Invoke();
+                return;
+            }
+
+            var dur = TimeSpan.FromMilliseconds(150);
+            var slide = new DoubleAnimation(0, -HistoryBannerHeight, dur)
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
+            };
+            var fade = new DoubleAnimation(1, 0, dur);
+            slide.Completed += (s, e) =>
+            {
+                banner.Visibility = Visibility.Collapsed;
+                banner.Opacity = 1;
+                transform.Y = 0;
+                done?.Invoke();
+            };
+            transform.BeginAnimation(TranslateTransform.YProperty, slide);
+            banner.BeginAnimation(OpacityProperty, fade);
+        }
+
+        private bool _hasHistoryRows;
 
         private void ShowEmptyPage()
         {
+            _hasHistoryRows = false;
             HistoryGrid.ItemsSource = null;
             _historyTable = null;
             _historyView = null;
@@ -391,9 +665,9 @@ namespace RandomDrawer
             _showAllAppending = false;
             ResetHistoryScroll();
             if (SearchEmptyPanel != null) SearchEmptyPanel.Visibility = Visibility.Collapsed;
-            TxtPage.Text = LocalizationService.Format("History.PageFormat", 1, 1);
             _totalPages = 1;
             _currentPage = 1;
+            UpdateHistoryPager();
             SetEmptyStateVisible(true);
 
             // ★ 禁用重置按钮
@@ -423,6 +697,7 @@ namespace RandomDrawer
 
             if (total <= 0) { ShowEmptyPage(); return; }
 
+            _hasHistoryRows = true;
             SetEmptyStateVisible(false);
 
             // ★ 启用重置按钮
@@ -528,7 +803,7 @@ namespace RandomDrawer
             // 重新建表后排序状态会丢失，搜索范围也回到「全部列」
             _searchColumn = null;
             ApplyHistorySearch();
-            TxtPage.Text = LocalizationService.Format("History.PageFormat", _currentPage, _totalPages);
+            UpdateHistoryPager();
 
             // 3.67：新数据排好版后再摆一次滚动条 —— 先滚回顶部，再按真实高度重算，
             // 避免沿用上一次的偏移 / 比例（进入页面时表现为滚动条位置不对）。
@@ -824,6 +1099,68 @@ namespace RandomDrawer
                 e.Row.Background = null;
                 try { e.Row.ClearValue(DataGridRow.ForegroundProperty); } catch { }
             }
+        }
+
+        private void UpdateHistoryPager()
+        {
+            try
+            {
+                if (TxtPageInput != null)
+                {
+                    TxtPageInput.Text = _currentPage.ToString();
+                    int digits = Math.Max(1, _totalPages.ToString("N0").Length);
+                    TxtPageInput.Width = Math.Max(52, 14 + digits * 9);
+                    TxtPageInput.IsEnabled = _totalPages > 1;
+                }
+                if (TxtPageTotal != null)
+                    TxtPageTotal.Text = LocalizationService.Format("DrawResult.PageTotalFormat", _totalPages);
+                if (BtnPrevPage != null) BtnPrevPage.IsEnabled = _currentPage > 1;
+                if (BtnNextPage != null) BtnNextPage.IsEnabled = _currentPage < _totalPages;
+            }
+            catch { }
+        }
+
+        private void TxtPageInput_KeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key != Key.Enter) return;
+            e.Handled = true;
+
+            int page;
+            if (!PagerInput.TryParse(TxtPageInput.Text, _totalPages, out page))
+            {
+                ShowInvalidPageWarning();
+                TxtPageInput.Text = _currentPage.ToString();
+                return;
+            }
+
+            if (page == _currentPage)
+            {
+                TxtPageInput.Text = _currentPage.ToString();
+                return;
+            }
+
+            _currentPage = page;
+            LoadPage();
+        }
+
+        private void ShowInvalidPageWarning()
+        {
+            try
+            {
+                ToastNotification.ShowWarning(Window.GetWindow(this),
+                    LocalizationService.Format("Pager.InvalidPageFormat", _totalPages));
+            }
+            catch { }
+        }
+
+        private void TxtPageInput_GotFocus(object sender, RoutedEventArgs e)
+        {
+            try { TxtPageInput?.SelectAll(); } catch { }
+        }
+
+        private void TxtPageInput_LostFocus(object sender, RoutedEventArgs e)
+        {
+            try { if (TxtPageInput != null) TxtPageInput.Text = _currentPage.ToString(); } catch { }
         }
 
         public void GoToNextPage()

@@ -579,6 +579,29 @@ namespace RandomDrawer
             try
             {
                 _enterAnimating = true;
+                UpdateHistoryDisabledNotice();
+
+                // 状态栏与页面同一时刻开始、同一时长：页面 36→0，
+                // 状态栏自身 -66→0，合成后视觉上从顶部向下 30px 落到 0。
+                if (DisabledReportBanner != null
+                    && DisabledReportBanner.Visibility == Visibility.Visible)
+                {
+                    var bt = EnsureReportBannerTransform();
+                    bt.BeginAnimation(TranslateTransform.YProperty, null);
+                    if (App.IsAnimationDisabled)
+                    {
+                        bt.Y = 0;
+                    }
+                    else
+                    {
+                        bt.Y = -66;
+                        var bannerSlide = new DoubleAnimation(-66, 0, TimeSpan.FromMilliseconds(320))
+                        {
+                            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+                        };
+                        bt.BeginAnimation(TranslateTransform.YProperty, bannerSlide);
+                    }
+                }
 
                 Root.BeginAnimation(OpacityProperty, null);
                 RootTransform.BeginAnimation(TranslateTransform.YProperty, null);
@@ -627,6 +650,8 @@ namespace RandomDrawer
             if (pending.HasValue)
                 ApplyReport(pending.Value.Data, pending.Value.PoolDir, pending.Value.Timer, pending.Value.SaveCache);
 
+            UpdateHistoryDisabledNotice();
+
             onComplete?.Invoke();
         }
 
@@ -658,8 +683,34 @@ namespace RandomDrawer
             }
             catch { }
 
-            // 3.42：返回主界面时整个页面向下淡出
+            // 页面向下 60px 退场；状态栏自身向上 90px，合成后视觉上向上 30px 离开。
+            if (DisabledReportBanner != null
+                && DisabledReportBanner.Visibility == Visibility.Visible
+                && !App.IsAnimationDisabled)
+            {
+                var bt = EnsureReportBannerTransform();
+                bt.BeginAnimation(TranslateTransform.YProperty, null);
+                bt.Y = 0;
+                var dur = TimeSpan.FromMilliseconds(150);
+                var bannerSlide = new DoubleAnimation(0, -90, dur)
+                {
+                    EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
+                };
+                bt.BeginAnimation(TranslateTransform.YProperty, bannerSlide);
+            }
+
             SlideInAnimationHelper.PlaySlideOut(Root, 0, 60, onComplete);
+        }
+
+        private TranslateTransform EnsureReportBannerTransform()
+        {
+            var transform = DisabledReportBanner.RenderTransform as TranslateTransform;
+            if (transform == null)
+            {
+                transform = new TranslateTransform();
+                DisabledReportBanner.RenderTransform = transform;
+            }
+            return transform;
         }
 
         public void PlayEnterAsReverseAnimation(Action onComplete) => PlayEnterAnimation(onComplete);
@@ -702,6 +753,113 @@ namespace RandomDrawer
 
             IntroPanel.Visibility = Visibility.Visible;
             IntroPanel.Opacity = 1;
+
+            UpdateHistoryDisabledNotice();
+        }
+
+        /// <summary>3.81.1：历史记录已禁用时，在页面顶部显示蓝色状态栏；状态栏不参与分享长图。</summary>
+        private void UpdateHistoryDisabledNotice()
+        {
+            bool disabled = App.IsHistoryDisabled;
+
+            if (ReportScroll != null)
+                ReportScroll.Margin = disabled
+                    ? new Thickness(0, 38, 0, 96)
+                    : new Thickness(0, 0, 0, 96);
+
+            if (PageScrollBar != null)
+                PageScrollBar.Margin = disabled
+                    ? new Thickness(0, 38, 0, 0)
+                    : new Thickness(0);
+
+            if (DisabledReportBanner != null)
+                DisabledReportBanner.Visibility = disabled ? Visibility.Visible : Visibility.Collapsed;
+
+            // 状态栏文案区分「有原有记录」与「暂无记录」
+            bool hasRecords = false;
+            try
+            {
+                string poolDir = App.LastSelectedPoolDir ?? "";
+                hasRecords = !string.IsNullOrEmpty(poolDir) && HistoryFiles.CountTotalLines(poolDir) > 0;
+            }
+            catch { }
+
+            if (TxtReportDisabledWithRecords != null)
+                TxtReportDisabledWithRecords.Visibility = hasRecords ? Visibility.Visible : Visibility.Collapsed;
+            if (TxtReportDisabledNoRecords != null)
+                TxtReportDisabledNoRecords.Visibility = hasRecords ? Visibility.Collapsed : Visibility.Visible;
+        }
+
+        private void ShowReportBannerFromTop()
+        {
+            var banner = DisabledReportBanner;
+            if (banner == null || banner.Visibility != Visibility.Visible) return;
+
+            var transform = banner.RenderTransform as TranslateTransform;
+            if (transform == null)
+            {
+                transform = new TranslateTransform();
+                banner.RenderTransform = transform;
+            }
+
+            transform.BeginAnimation(TranslateTransform.YProperty, null);
+            transform.Y = -30;
+            banner.Opacity = 1;
+
+            if (App.IsAnimationDisabled)
+            {
+                transform.Y = 0;
+                return;
+            }
+
+            var slide = new DoubleAnimation(-30, 0, TimeSpan.FromMilliseconds(180))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+            };
+            transform.BeginAnimation(TranslateTransform.YProperty, slide);
+        }
+
+        private void HideReportBannerToTop(Action done)
+        {
+            var banner = DisabledReportBanner;
+            if (banner == null || banner.Visibility != Visibility.Visible)
+            {
+                done?.Invoke();
+                return;
+            }
+
+            var transform = banner.RenderTransform as TranslateTransform;
+            if (transform == null)
+            {
+                transform = new TranslateTransform();
+                banner.RenderTransform = transform;
+            }
+
+            transform.BeginAnimation(TranslateTransform.YProperty, null);
+            transform.Y = 0;
+
+            if (App.IsAnimationDisabled)
+            {
+                banner.Visibility = Visibility.Collapsed;
+                done?.Invoke();
+                return;
+            }
+
+            var dur = TimeSpan.FromMilliseconds(150);
+            var slide = new DoubleAnimation(0, -30, dur)
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
+            };
+            var fade = new DoubleAnimation(1, 0, dur);
+            slide.Completed += (s, e) =>
+            {
+                banner.Visibility = Visibility.Collapsed;
+                banner.Opacity = 1;
+                transform.Y = 0;
+                done?.Invoke();
+            };
+            transform.BeginAnimation(TranslateTransform.YProperty, slide);
+            banner.BeginAnimation(OpacityProperty, fade);
         }
 
         // ================================================================
@@ -918,6 +1076,7 @@ namespace RandomDrawer
         // ================================================================
         private void RenderReport(GachaReportData data)
         {
+            UpdateHistoryDisabledNotice();
             StopGifPlayers();
             _stripeAnimations.Clear();
             _runningStripes.Clear();

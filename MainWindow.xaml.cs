@@ -1044,8 +1044,10 @@ namespace RandomDrawer
             {
                 if (_currentPage is HistoryPage_UC historyPage)
                 {
-                    if (e.Key == Key.Left) { historyPage.GoToPrevPage(); e.Handled = true; return; }
-                    if (e.Key == Key.Right) { historyPage.GoToNextPage(); e.Handled = true; return; }
+                    // 页码输入框获得焦点时，左右键交给文本框处理，不翻页
+                    bool textBoxFocused = Keyboard.FocusedElement is System.Windows.Controls.Primitives.TextBoxBase;
+                    if (!textBoxFocused && e.Key == Key.Left) { historyPage.GoToPrevPage(); e.Handled = true; return; }
+                    if (!textBoxFocused && e.Key == Key.Right) { historyPage.GoToNextPage(); e.Handled = true; return; }
                 }
             }
 

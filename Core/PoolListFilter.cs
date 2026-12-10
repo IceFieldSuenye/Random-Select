@@ -214,15 +214,31 @@ namespace RandomDrawer
         }
 
         /// <summary>
-        /// 3.81：卡池的「抽取记录时间」基准值 —— 有历史记录用最近一次抽取时间，
-        /// 没有记录（含用户主动清除记录）用卡池创建时间。
+        /// 3.81.1：卡池「最近使用」时间基准 —— 优先 pool_list.ini 的最近使用时间，
+        /// 旧数据没有这个值时退回最近抽取时间，再退回创建 / 修改时间。
         /// </summary>
         public static DateTime BaseTimeOf(PoolListMeta meta)
         {
             if (meta == null) return DateTime.MinValue;
-            long ticks = meta.LastDrawTicks > 0 ? meta.LastDrawTicks : meta.CreatedTicks;
-            if (ticks <= 0) ticks = meta.DirWriteTicks;
-            try { return ticks > 0 ? new DateTime(ticks) : DateTime.MinValue; }
+
+            // LastUsedTicks 由 DateTime.UtcNow.Ticks 写入，必须按 UTC 转本地，
+            // 否则东八区会把「今天凌晨」算到前一天。
+            if (meta.LastUsedTicks > 0) return UtcTicksToLocal(meta.LastUsedTicks);
+            if (meta.LastDrawTicks > 0) return LocalTicks(meta.LastDrawTicks);
+            if (meta.CreatedTicks > 0) return LocalTicks(meta.CreatedTicks);
+            if (meta.DirWriteTicks > 0) return UtcTicksToLocal(meta.DirWriteTicks);
+            return DateTime.MinValue;
+        }
+
+        private static DateTime LocalTicks(long ticks)
+        {
+            try { return new DateTime(ticks); }
+            catch { return DateTime.MinValue; }
+        }
+
+        private static DateTime UtcTicksToLocal(long ticks)
+        {
+            try { return new DateTime(ticks, DateTimeKind.Utc).ToLocalTime(); }
             catch { return DateTime.MinValue; }
         }
 

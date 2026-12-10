@@ -13,7 +13,7 @@ namespace RandomDrawer
 {
     /// <summary>
     /// 更新日志（窗口内浮动界面）。
-    /// 版本号规则：3.x.y —— x 为内容更新，y 为问题修复，每次对应 +1（y 为 0 时可写作 3.x）。
+    /// 版本号规则：3.x.y —— x 为内容更新，y 为问题修复和（或）调整及优化，每次对应 +1（y 为 0 时可写作 3.x）。
     /// </summary>
     public partial class ChangelogDialog : FloatingDialogBase
     {
@@ -276,7 +276,8 @@ namespace RandomDrawer
             if (string.IsNullOrEmpty(text)) return list;
 
             // 3.77：版本号允许带预发布后缀（如 3.77.0-snapshot-1），否则该条目会被整段跳过。
-            var versionRegex = new Regex(@"^(\d+(?:\.\d+)+(?:-[0-9A-Za-z][0-9A-Za-z.\-]*)?)（(.+?)）\s*(\d{4}-\d{2}-\d{2})", RegexOptions.Compiled);
+            // 3.81.1：快照版不带「（内容更新）」标签，标签组改为可选，否则快照条目会被整段跳过。
+            var versionRegex = new Regex(@"^(\d+(?:\.\d+)+(?:-[0-9A-Za-z][0-9A-Za-z.\-]*)?)(?:（(.+?)）)?\s*(\d{4}-\d{2}-\d{2})", RegexOptions.Compiled);
             var itemRegex = new Regex(@"^\d+\s*[\.、]\s*(.+)$", RegexOptions.Compiled);
             // 3.76.11：识别「一、新增内容。」这类分节标题和「 - 子项」，应用内按原文分层显示
             var sectionRegex = new Regex(@"^[一二三四五六七八九十]+、\s*(.+)$", RegexOptions.Compiled);

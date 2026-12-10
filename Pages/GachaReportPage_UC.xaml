@@ -8,6 +8,31 @@
             <TranslateTransform x:Name="RootTransform" Y="0"/>
         </Grid.RenderTransform>
 
+        <!-- 3.81.1：历史记录禁用状态栏（页面顶部、导航栏下方，全宽紧凑；不参与分享长图渲染） -->
+        <Border x:Name="DisabledReportBanner"
+                VerticalAlignment="Top" Panel.ZIndex="60"
+                Background="{DynamicResource Bg_E5F3FF}"
+                CornerRadius="0"
+                Padding="12,0"
+                Height="30"
+                Margin="0"
+                HorizontalAlignment="Stretch"
+                Visibility="Collapsed">
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                <TextBlock Text="&#xE946;" FontFamily="{StaticResource AppIconFont}"
+                           FontSize="14" Foreground="{DynamicResource Fg_0078D7}"
+                           VerticalAlignment="Center" Margin="0,0,6,0"/>
+                <TextBlock x:Name="TxtReportDisabledWithRecords"
+                           Text="{DynamicResource GachaReport.DisabledBannerWithRecords}"
+                           FontSize="12" Foreground="{DynamicResource Fg_0078D7}"
+                           VerticalAlignment="Center"/>
+                <TextBlock x:Name="TxtReportDisabledNoRecords"
+                           Text="{DynamicResource GachaReport.DisabledBannerNoRecords}"
+                           FontSize="12" Foreground="{DynamicResource Fg_0078D7}"
+                           VerticalAlignment="Center" Visibility="Collapsed"/>
+            </StackPanel>
+        </Border>
+
         <!-- 初始页：标题 + 立即查看 -->
         <Grid x:Name="IntroPanel">
             <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">

@@ -36,9 +36,9 @@ namespace RandomDrawer
         /// <summary>卡池创建时间（本地 ticks；没有抽取记录时按它归类）。</summary>
         public long CreatedTicks;
 
-        /// <summary>目录或封面的最后写入时间（按修改时间排序用）。</summary>
+        /// <summary>目录或封面的最后写入时间（UTC ticks；按修改时间排序用）。</summary>
         public long DirWriteTicks;
-        /// <summary>最近一次使用时间（pool_list.ini 的 LastUsed）。</summary>
+        /// <summary>最近一次使用时间（pool_list.ini 的 LastUsed，UTC ticks）。</summary>
         public long LastUsedTicks;
 
         /// <summary>cover_thumb.txt 的文件戳（缩略图卡片是否需要重建）。</summary>

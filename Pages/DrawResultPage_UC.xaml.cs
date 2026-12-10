@@ -917,8 +917,9 @@ namespace RandomDrawer
             e.Handled = true;
 
             int page;
-            if (!int.TryParse(TxtPageInput.Text, out page))
+            if (!PagerInput.TryParse(TxtPageInput.Text, _pageCount, out page))
             {
+                ShowInvalidPageWarning();
                 TxtPageInput.Text = _pageIndex.ToString();
                 return;
             }
@@ -930,6 +931,16 @@ namespace RandomDrawer
             }
 
             await GoToPageAsync(page);
+        }
+
+        private void ShowInvalidPageWarning()
+        {
+            try
+            {
+                ToastNotification.ShowWarning(Window.GetWindow(this),
+                    LocalizationService.Format("Pager.InvalidPageFormat", _pageCount));
+            }
+            catch { }
         }
 
         private void TxtPageInput_GotFocus(object sender, RoutedEventArgs e)
