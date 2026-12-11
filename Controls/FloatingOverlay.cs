@@ -349,8 +349,6 @@ namespace RandomDrawer
                 layer.Measure(new Size(hostW, hostH));
                 layer.Arrange(new Rect(0, 0, hostW, hostH));
                 layer.UpdateLayout();
-                if (App.IconCompatActive)
-                    try { IconSupport.NormalizeTree(layer); } catch { }
                 CenterCard(entry);
             }
 

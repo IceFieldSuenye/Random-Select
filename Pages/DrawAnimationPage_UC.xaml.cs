@@ -14,7 +14,7 @@ using System.Windows.Threading;
 
 namespace RandomDrawer
 {
-    public partial class DrawAnimationPage_UC : UserControl, IPageAnimation, IHandleEscape
+    public partial class DrawAnimationPage_UC : UserControl, IPageAnimation, IHandleEscape, IPageLeaveAware
     {
         private const double StartScale = 6.0;
         private const double EndScale = 1.0;   // ★ 从 1.3 改为 1.0：完整显示，不超出容器
@@ -117,6 +117,14 @@ namespace RandomDrawer
         }
         public void PlayExitAnimation(Action onComplete) { StopSound(); StopIllustGifPlayback(); ReleaseVisuals(); onComplete?.Invoke(); }
         public void PlayEnterAsReverseAnimation(Action onComplete) { StopSound(); StopIllustGifPlayback(); ReleaseVisuals(); onComplete?.Invoke(); }
+
+        /// <summary>3.81.2-Snapshot-1：动画禁用等路径不会走 PlayExitAnimation，由页面离开契约兜底释放。</summary>
+        public void OnPageLeave()
+        {
+            StopSound();
+            StopIllustGifPlayback();
+            ReleaseVisuals();
+        }
 
         private void ReleaseVisuals()
         {
@@ -323,7 +331,8 @@ namespace RandomDrawer
             StopSound();
             StopIllustGifPlayback();
             MessageBus.Publish(new AppMessages.OpenDrawResultPage(
-                _items, _poolDir, _count, _pers, _highlight, _displayMode));
+                _items, _poolDir, _count, _pers, _highlight, _displayMode,
+                0, App.IsHistoryDisabled));
             MessageBus.Publish(new AppMessages.NavigateTo("DrawResultPage"));
         }
 
@@ -812,7 +821,8 @@ namespace RandomDrawer
                 return;
             }
             MessageBus.Publish(new AppMessages.OpenDrawResultPage(
-                _items, _poolDir, _count, _pers, _highlight, _displayMode));
+                _items, _poolDir, _count, _pers, _highlight, _displayMode,
+                0, App.IsHistoryDisabled));
             MessageBus.Publish(new AppMessages.NavigateTo("DrawResultPage"));
         }
 

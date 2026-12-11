@@ -94,10 +94,10 @@ namespace RandomDrawer
         public string IllustrationDisplay => string.IsNullOrEmpty(_illustrationFile) ? LocalizationService.Get("Personalization.IllustrationPlaceholder") : Path.GetFileName(_illustrationFile);
         public string SoundDisplay => string.IsNullOrEmpty(_soundFile) ? LocalizationService.Get("Personalization.SoundPlaceholder") : Path.GetFileName(_soundFile);
 
-        // 图标绑定到 TextBlock.Text 上，兼容层无法直接改写绑定值，因此在数据源侧先解析
-        public string AvatarButtonIcon => IconSupport.Resolve(string.IsNullOrEmpty(_avatarFile) ? "\uE8B0" : "\uE70F");
-        public string IllustrationButtonIcon => IconSupport.Resolve(string.IsNullOrEmpty(_illustrationFile) ? "\uEB9F" : "\uE70F");
-        public string SoundButtonIcon => IconSupport.Resolve(string.IsNullOrEmpty(_soundFile) ? "\uE8D6" : "\uE70F");
+        // 图标直接使用固定码位，不再做字形检测/替换
+        public string AvatarButtonIcon => string.IsNullOrEmpty(_avatarFile) ? "\uE8B0" : "\uE70F";
+        public string IllustrationButtonIcon => string.IsNullOrEmpty(_illustrationFile) ? "\uEB9F" : "\uE70F";
+        public string SoundButtonIcon => string.IsNullOrEmpty(_soundFile) ? "\uE8D6" : "\uE70F";
 
         public Visibility AvatarDeleteVisibility => string.IsNullOrEmpty(_avatarFile) ? Visibility.Collapsed : Visibility.Visible;
         public Visibility IllustrationDeleteVisibility => string.IsNullOrEmpty(_illustrationFile) ? Visibility.Collapsed : Visibility.Visible;

@@ -124,14 +124,11 @@ namespace RandomDrawer
         /// </summary>
         public static readonly int WindowsBuild = DetectWindowsBuild();
 
-        /// <summary>低于该构建号视为「旧版 Windows」：Windows 7 / 8 / 10 早期版本。</summary>
-        public const int LegacyWindowsBuild = 17763; // Windows 10 1809
+        /// <summary>最低支持的系统构建号：Windows 10 1809（17763）。</summary>
+        public const int MinimumSupportedWindowsBuild = 17763;
 
         /// <summary>系统版本号的可读名称。</summary>
         public static string WindowsDisplayName => DescribeWindows(WindowsBuild);
-
-        /// <summary>是否为旧版 Windows（Windows 7 / 8 / 10 早期版本）。</summary>
-        public static bool IsLegacyWindows => WindowsBuild > 0 && WindowsBuild < LegacyWindowsBuild;
 
         /// <summary>
         /// 是否为低配设备（虚拟机常见）：2 核及以下，或可用内存不足 6 GB。
@@ -168,8 +165,9 @@ namespace RandomDrawer
 
         /// <summary>
         /// 3.77.0-snapshot-17：实验性功能「无上限抽取次数」（选项 → 系统 → 实验性功能，默认关闭）。
-        /// 开启后抽取次数上限从 9 999 提升到 int.MaxValue，并改走独立的批量抽取路径；
-        /// 关闭时完全沿用原来的抽取逻辑。
+        /// 开启后抽取次数上限提升到 1,000,000（含高级规则卡池）；
+        /// 普通卡池在关闭「不重复抽取」时改走独立批量路径，高级规则卡池仍走原有状态机。
+        /// 3.81.2-Snapshot-2：输入超过 1,000,000 次会被拒绝；大次数抽取不播逐条动画。
         /// </summary>
         public static bool UnlimitedDrawCount = false;
 
@@ -211,14 +209,12 @@ namespace RandomDrawer
             return false;
         }
 
-        /// <summary>系统图标字体能否显示界面用到的全部图标；不能时需要进入图标兼容模式。</summary>
-        public static bool IconCompatActive => IconSupport.CompatActive;
-
-        /// <summary>是否需要提醒用户图标显示异常（只有真正缺字形才提示，正常降级不打扰）。</summary>
-        public static bool IconCompatNeedsNotice => IconSupport.NeedsCompatNotice;
-
-        /// <summary>图标统一使用的字体（由 IconSupport 在启动时决定）。</summary>
-        public static FontFamily IconFontFamily => IconSupport.IconFontFamily;
+        /// <summary>
+        /// 图标统一使用的字体。固定使用 Windows 自带字体的回退列表，不再检测字形、
+        /// 不做兼容模式替换，也不写任何检测日志。
+        /// </summary>
+        public static readonly FontFamily IconFontFamily =
+            new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets");
 
         public static string LastMusicPath = "";
         public static bool IsMusicEnabled = false;
@@ -259,9 +255,6 @@ namespace RandomDrawer
         public static MainPageLayoutKind MainPageLayout = MainPageLayoutKind.Compact;
 
         public static bool HideGachaReport = false;
-
-        /// <summary>已勾选「不再提示」后，不再显示图标兼容模式启动提示。</summary>
-        public static bool SuppressIconCompatNotice = false;
 
         /// <summary>true = Windows 11 风格右键菜单；false = 旧版经典菜单。</summary>
         public static bool UseModernContextMenu = true;
@@ -318,36 +311,6 @@ namespace RandomDrawer
 
             if (sender is Control control && control.ContextMenu == null)
                 control.ContextMenu = new ThemedTextContextMenu();
-        }
-
-        private static void IconTextBlock_Loaded(object sender, RoutedEventArgs e)
-        {
-            if (sender is TextBlock textBlock) IconSupport.Normalize(textBlock);
-        }
-
-        private static void IconAccessText_Loaded(object sender, RoutedEventArgs e)
-        {
-            if (sender is AccessText accessText) IconSupport.Normalize(accessText);
-        }
-
-        private static void Window_Loaded_ForIcons(object sender, RoutedEventArgs e)
-        {
-            if (!IconCompatActive || sender is not Window window) return;
-            try
-            {
-                window.Dispatcher.BeginInvoke(new Action(() =>
-                {
-                    try { IconSupport.NormalizeTree(window); } catch { }
-                    try { IconSupport.RequestSweep(window); } catch { }
-                }), System.Windows.Threading.DispatcherPriority.Background);
-            }
-            catch { }
-        }
-
-        private static void ContextMenu_Opened_ForIcons(object sender, RoutedEventArgs e)
-        {
-            if (!IconCompatActive || sender is not ContextMenu menu) return;
-            try { IconSupport.NormalizeTree(menu); } catch { }
         }
 
         private static void ToolTip_Opening(object sender, ToolTipEventArgs e)
@@ -484,14 +447,6 @@ namespace RandomDrawer
                 new RoutedEventHandler(TextInput_Loaded));
             EventManager.RegisterClassHandler(typeof(PasswordBox), FrameworkElement.LoadedEvent,
                 new RoutedEventHandler(TextInput_Loaded));
-            EventManager.RegisterClassHandler(typeof(TextBlock), FrameworkElement.LoadedEvent,
-                new RoutedEventHandler(IconTextBlock_Loaded));
-            EventManager.RegisterClassHandler(typeof(AccessText), FrameworkElement.LoadedEvent,
-                new RoutedEventHandler(IconAccessText_Loaded));
-            EventManager.RegisterClassHandler(typeof(Window), FrameworkElement.LoadedEvent,
-                new RoutedEventHandler(Window_Loaded_ForIcons));
-            EventManager.RegisterClassHandler(typeof(ContextMenu), ContextMenu.OpenedEvent,
-                new RoutedEventHandler(ContextMenu_Opened_ForIcons));
             // 移除所有原生悬浮提示（ToolTip）
             EventManager.RegisterClassHandler(typeof(FrameworkElement), ToolTipService.ToolTipOpeningEvent,
                 new ToolTipEventHandler(ToolTip_Opening));
@@ -533,14 +488,7 @@ namespace RandomDrawer
                 return;
             }
 
-            // ★ 图标字体检测：必须在任何界面元素创建之前完成
-            try
-            {
-                IconSupport.Initialize();
-                this.Resources["AppIconFont"] = IconSupport.IconFontFamily;
-                RuntimeLog.Info($"图标字体：{IconSupport.StatusDescription}；系统：{WindowsDisplayName}（{WindowsBuild}）");
-            }
-            catch (Exception ex) { RuntimeLog.Error(ex, "初始化图标字体失败"); }
+            // ★ 图标字体固定使用 Windows 自带字体的回退列表，不做检测、不写检测日志
             try { System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance); } catch { }
 
             // ★ 配置文件：能读就用；缺失/为空则立即生成；生成失败要明确报错
@@ -721,16 +669,12 @@ namespace RandomDrawer
             catch { return 0; }
         }
 
-        /// <summary>把构建号转成可读的系统名称。</summary>
+        /// <summary>把构建号转成可读的系统名称；低于最低支持版本时统一显示为不受支持。</summary>
         private static string DescribeWindows(int build)
         {
             if (build <= 0) return LocalizationService.Get("App.Error.OS.Unknown");
-            if (build < 2600) return LocalizationService.Get("App.Error.OS.XpOrEarlier");
-            if (build < 6000) return "Windows Vista";
-            if (build < 7600) return LocalizationService.Get("App.Error.OS.BeforeWin7");
-            if (build < 9200) return "Windows 7";
-            if (build < 10240) return "Windows 8 / 8.1";
-            if (build < LegacyWindowsBuild) return LocalizationService.Format("App.Error.OS.Win10EarlyFormat", build);
+            if (build < MinimumSupportedWindowsBuild)
+                return LocalizationService.Format("App.Error.OS.UnsupportedFormat", build);
             if (build < 22000) return $"Windows 10（Build {build}）";
             return $"Windows 11（Build {build}）";
         }
@@ -926,9 +870,6 @@ namespace RandomDrawer
             var titleTag = Environment.GetEnvironmentVariable("RS_TITLE_TAG");
             if (!string.IsNullOrWhiteSpace(titleTag))
                 WindowTitleFormat = WindowTitleFormatter.DefaultTitle + " {version} " + titleTag.Trim();
-                SuppressIconCompatNotice = IniHelper.ReadBool("UI", "SuppressIconCompatNotice", false, SettingsFile)
-                    || IniHelper.ReadBool("UI", "SuppressWin7CompatNotice", false, SettingsFile);
-
                 // F12 临时显示状态不保存，每次启动重置
                 IsHiddenRevealed = false;
 
@@ -1131,7 +1072,6 @@ namespace RandomDrawer
                 IniHelper.WriteValue("UI", "MainBackgroundBlurRadius",
                     ((int)Math.Round(Math.Max(0, Math.Min(100, MainBackgroundBlurRadius)))).ToString(), SettingsFile);
                 IniHelper.WriteValue("UI", "WindowTitle", WindowTitleFormat ?? "", SettingsFile);
-                IniHelper.WriteBool("UI", "SuppressIconCompatNotice", SuppressIconCompatNotice, SettingsFile);
                 // 3.74.1：欢迎页只有第一次（或手动写 ShowWelcome=true）才出现；用户点「开始使用」后
                 // 这里会把 false 落盘，避免下次启动又被弹出
                 IniHelper.WriteBool("UI", "ShowWelcome", ShowWelcome, SettingsFile);

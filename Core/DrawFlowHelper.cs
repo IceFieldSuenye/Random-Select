@@ -9,6 +9,24 @@ namespace RandomDrawer
     public static class DrawFlowHelper
     {
         /// <summary>
+        /// 3.81.2-Snapshot-3：开启「无上限抽取」且禁用历史记录时的输入次数上限（1,000,000）。
+        /// 禁用历史时没有落盘记录，超过该值的抽取无法保留，因此直接拒绝。
+        /// 启用历史记录时仍允许旧版的 2,147,483,647 次（见 <see cref="GetDrawCountLimit"/>）。
+        /// </summary>
+        public const int MaxUnlimitedDrawCount = UnlimitedDrawEngine.MaxKeptResults;
+
+        /// <summary>
+        /// 当前单次抽取上限：
+        /// · 未开启「无上限抽取」→ 9,999；
+        /// · 开启 + 禁用历史记录 → 1,000,000；
+        /// · 开启 + 启用历史记录 → int.MaxValue（旧版上限，2,147,483,647）。
+        /// </summary>
+        public static int GetDrawCountLimit()
+        {
+            if (!App.UnlimitedDrawCount) return 9999;
+            return App.IsHistoryDisabled ? MaxUnlimitedDrawCount : int.MaxValue;
+        }
+        /// <summary>
         /// 检查"不重复抽取"下剩余可抽取对象数量，并在越界时进行交互。
         ///
         /// · noRepeat=false 或启用了高级规则 → 直接返回 requestedCount；
@@ -60,6 +78,33 @@ namespace RandomDrawer
             }
 
             return requestedCount;
+        }
+
+        /// <summary>
+        /// 3.81.2-Snapshot-1：历史记录禁用且抽取次数超过内存明细上限时，需要先提示。
+        /// 纯判定，供 UI 与冒烟测试共用。
+        /// </summary>
+        public static bool ShouldWarnHistoryOverflow(bool historyDisabled, int count)
+            => historyDisabled && count > MaxUnlimitedDrawCount;
+
+        /// <summary>
+        /// 3.81.2-Snapshot-1：历史禁用且超过 100 万次时，提示“超出部分与离开后的明细无法恢复”。
+        /// 返回 false 表示用户取消。
+        /// </summary>
+        public static bool ConfirmHistoryDisabledOverflow(Window owner, int count)
+        {
+            if (!ShouldWarnHistoryOverflow(App.IsHistoryDisabled, count)) return true;
+
+            var result = CustomMessageBox.ShowCustom(
+                owner,
+                LocalizationService.Format(
+                    "DrawFlow.HistoryOverflowFormat", count, MaxUnlimitedDrawCount),
+                LocalizationService.Get("DrawFlow.HistoryOverflowTitle"),
+                LocalizationService.Get("DrawFlow.HistoryOverflowContinue"), "\uE72A",
+                LocalizationService.Get("Dialogs.Common.Cancel"), "\uE711",
+                MessageBoxImage.Warning);
+
+            return result == MessageBoxResult.Yes;
         }
     }
 }

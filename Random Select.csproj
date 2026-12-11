@@ -9,7 +9,7 @@
     <UseWPF>true</UseWPF>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <ApplicationManifest>Assets\app.manifest</ApplicationManifest>
-    <Version>3.81.1</Version>
+    <Version>3.81.2</Version>
     <Authors>冰原雪奈</Authors>
     <Company>冰原雪奈</Company>
     <Product>Random Select</Product>

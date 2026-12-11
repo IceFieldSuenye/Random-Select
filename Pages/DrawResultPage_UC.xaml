@@ -71,13 +71,21 @@
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <TextBlock x:Name="TxtCountHint"
-                   Grid.Row="0"
-                   HorizontalAlignment="Left" VerticalAlignment="Top"
-                   Margin="24,20,0,0"
-                   FontSize="20"
-                   FontWeight="SemiBold"
-                   Foreground="{DynamicResource Fg_333333}"/>
+        <StackPanel Grid.Row="0" Margin="24,20,24,0">
+            <TextBlock x:Name="TxtCountHint"
+                       HorizontalAlignment="Left"
+                       FontSize="20"
+                       FontWeight="SemiBold"
+                       Foreground="{DynamicResource Fg_333333}"/>
+            <!-- 3.81.2-Snapshot-1：历史记录禁用且明细被截断时的风险提示 -->
+            <TextBlock x:Name="TxtHistoryNotice"
+                       HorizontalAlignment="Left"
+                       Margin="0,6,0,0"
+                       FontSize="13"
+                       TextWrapping="Wrap"
+                       Foreground="{DynamicResource Fg_D32F2F}"
+                       Visibility="Collapsed"/>
+        </StackPanel>
 
         <ScrollViewer x:Name="ResultScrollViewer" Grid.Row="1" PanningMode="VerticalOnly"
                       VerticalScrollBarVisibility="Auto"

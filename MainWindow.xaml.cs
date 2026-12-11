@@ -58,7 +58,6 @@ namespace RandomDrawer
         private bool _musicPendingMuted;
         private bool _isAppActive = true;
         private bool _startupErrorShown;
-        private bool _iconCompatNoticeShown;
 
         private readonly List<Key> _cheatCode = new List<Key>
         { Key.Up, Key.Up, Key.Down, Key.Down, Key.Left, Key.Right, Key.Left, Key.Right };
@@ -275,38 +274,6 @@ namespace RandomDrawer
             }
         }
 
-        private void ShowIconCompatNotice()
-        {
-            try
-            {
-                var lines = new List<string>
-                {
-                    LocalizationService.Format("Main.IconCompat.Line1", App.WindowsDisplayName)
-                };
-
-                if (App.IsLegacyWindows)
-                    lines.Add(LocalizationService.Get("Main.IconCompat.Line2"));
-
-                lines.Add(LocalizationService.Get("Main.IconCompat.Line3"));
-                lines.Add(LocalizationService.Get("Main.IconCompat.Line4"));
-                lines.Add(LocalizationService.Get("Main.IconCompat.Line5"));
-
-                CustomMessageBox.ShowWithCheckbox(this, string.Join("\n", lines), LocalizationService.Get("Main.IconCompat.Title"),
-                    LocalizationService.Get("Dialogs.Common.DontAsk"), out bool dontAskAgain, MessageBoxImage.Warning);
-
-                if (dontAskAgain && !App.SuppressIconCompatNotice)
-                {
-                    App.SuppressIconCompatNotice = true;
-                    App.SaveSettings();
-                    RuntimeLog.Info("用户勾选不再提示图标兼容模式");
-                }
-            }
-            catch (Exception ex)
-            {
-                RuntimeLog.Error(ex, "显示图标兼容模式提示失败");
-            }
-        }
-
         private void MainWindow_Loaded(object sender, RoutedEventArgs e)
         {
             App.LoadSettings();
@@ -327,15 +294,6 @@ namespace RandomDrawer
                     catch { }
                 }), DispatcherPriority.ApplicationIdle);
             }
-
-            // 只有真正缺字形（或根本没有图标字体）才提示；Windows 10 上的等价字形替换属于正常降级
-            if (App.IconCompatNeedsNotice && !App.SuppressIconCompatNotice && !_iconCompatNoticeShown)
-            {
-                _iconCompatNoticeShown = true;
-                Dispatcher.BeginInvoke(new Action(ShowIconCompatNotice), DispatcherPriority.ApplicationIdle);
-            }
-
-            try { IconSupport.StartAutoSweep(this); } catch { }
 
             try { ThemeManager.ApplyWindowChrome(this); } catch { }
 
@@ -897,13 +855,28 @@ namespace RandomDrawer
             }
 
             int count = msg.DrawCount <= 0 ? 1 : msg.DrawCount;
+
+            // 3.81.2-Snapshot-3：上限随无上限开关与历史记录状态变化
+            int drawLimit = DrawFlowHelper.GetDrawCountLimit();
+            if (count > drawLimit)
+            {
+                CustomMessageBox.Show(this,
+                    LocalizationService.Format("Main.InvalidDrawCountFormat", drawLimit),
+                    LocalizationService.Get("Main.Common.Hint"), MessageBoxButton.OK, MessageBoxImage.Warning);
+                if (_pageCache.TryGetValue("DrawResultPage", out var resultPageObj)
+                    && resultPageObj is DrawResultPage_UC resultPage)
+                    resultPage.SetDrawButtonsVisible(true);
+                return;
+            }
+
             var drawTimer = System.Diagnostics.Stopwatch.StartNew();
 
-            // ★与主页一致——超大数据量且关闭不重复抽取时走独立批量路径
-            // ★启用高级抽卡规则的卡池不能走批量路径，否则保底/状态机被绕过
+            // ★与主页一致——超大数据量且关闭不重复抽取的普通卡池走独立批量路径
+            // ★高级抽卡规则卡池仍走 PerformDraw，保留保底/状态机；3.81.2-Snapshot-2 起也允许 > 9999 次
             bool advancedRules = session.Engine.HasActiveGachaStrategy(session.Pool.Dir);
             bool unlimitedPath = App.UnlimitedDrawCount && !advancedRules && count > 9999 && session.NoRepeat == false;
-            if (unlimitedPath) session.UseAnimation = false;
+            bool hugeDraw = App.UnlimitedDrawCount && count > 9999;
+            if (hugeDraw) session.UseAnimation = false;
 
             RuntimeLog.Info($"继续抽取开始：卡池={session.Pool.UniqueName}，条目={session.Pool.ItemCount}，次数={count}，不重复={session.NoRepeat}，动画={session.UseAnimation}，展示模式={session.DisplayMode}");
             // 计算放后台；遮罩只在 ≥500 次时显示，避免少量抽取时闪一下
@@ -964,7 +937,7 @@ namespace RandomDrawer
                 MessageBus.Publish(new AppMessages.OpenDrawResultPage(
                     results, session.Pool.Dir, count, session.Pers,
                     session.Highlight, session.DisplayMode,
-                    unlimitedPath ? session.TotalDrawn : 0));
+                    unlimitedPath ? session.TotalDrawn : 0, App.IsHistoryDisabled));
                 if (!isOnResult) Navigate("DrawResultPage");
             }
         }
@@ -1227,15 +1200,6 @@ namespace RandomDrawer
                 UpdateCoverAudioForPage(key);
                 MessageBus.Publish(new AppMessages.PageActivated(key));
             });
-
-            if (App.IconCompatActive)
-            {
-                Dispatcher.BeginInvoke(new Action(() =>
-                {
-                    try { IconSupport.NormalizeTree(this); } catch { }
-                    try { IconSupport.RequestSweep(this); } catch { }
-                }), System.Windows.Threading.DispatcherPriority.Loaded);
-            }
         }
 
         private void RestoreMainPageDrawButtons()
@@ -1306,6 +1270,13 @@ namespace RandomDrawer
 
             if (App.IsAnimationDisabled)
             {
+                // 动画禁用时不会走 PlayExitAnimation，必须在这里执行页面离开清理，
+                // 否则结果页的百万级明细会一直挂在被缓存的页面实例上。
+                if (oldPage is IPageLeaveAware leaveAwareDisabled)
+                {
+                    try { leaveAwareDisabled.OnPageLeave(); } catch { }
+                }
+
                 try { PageHost.Children.Remove(oldPage); } catch { }
                 if (!PageHost.Children.Contains(newPage)) PageHost.Children.Add(newPage);
                 newPage.Visibility = Visibility.Visible;
@@ -1314,8 +1285,18 @@ namespace RandomDrawer
 
                 if (newPage is IPageAnimation newAnimSkip) { try { newAnimSkip.PlayEnterAnimation(() => { }); } catch { } }
 
-                if (needShowTopBar) { TopBar.Visibility = Visibility.Visible; TopBar.Height = TopBarFullHeight; TopBar.Opacity = 1; }
-                if (needHideTopBar) { TopBar.Visibility = Visibility.Collapsed; TopBar.Height = 0; TopBar.Opacity = 0; TxtPageTitle.Text = ""; }
+                if (needShowTopBar)
+                {
+                    TopBar.Visibility = Visibility.Visible;
+                    TopBar.Height = TopBarFullHeight;
+                    TopBar.Opacity = 1;
+                    if (TopBarBackdrop != null)
+                    {
+                        TopBarBackdrop.Visibility = Visibility.Visible;
+                        TopBarBackdrop.Height = TopBarFullHeight;
+                    }
+                }
+                if (needHideTopBar) CollapseTopBarInstant();
 
                 _currentPage = newPage;
                 onComplete?.Invoke();
@@ -1362,6 +1343,13 @@ namespace RandomDrawer
                 if (cleaned) return;
                 cleaned = true;
                 _switchWatchdog?.Stop();
+
+                // 兜底：正常动画、看门狗超时与异常路径都从这里收尾，
+                // 页面离开清理必须幂等，不能只依赖 PlayExitAnimation 的 Completed 回调。
+                if (oldPage is IPageLeaveAware leaveAware)
+                {
+                    try { leaveAware.OnPageLeave(); } catch { }
+                }
 
                 try { PageHost.Children.Remove(oldPage); } catch { }
                 if (switchMask != null)

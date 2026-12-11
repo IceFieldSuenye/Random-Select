@@ -277,6 +277,9 @@ namespace RandomDrawer.Messaging
             /// </summary>
             public long TotalDrawn { get; }
 
+            /// <summary>3.81.2-Snapshot-1：发布时的历史记录开关快照，用于结果页提示“离开后无法恢复”。</summary>
+            public bool HistoryDisabled { get; }
+
             public OpenDrawResultPage(
                 List<DrawResultData> items,
                 string poolDir,
@@ -284,7 +287,8 @@ namespace RandomDrawer.Messaging
                 PersonalizationSettings settings,
                 HighlightConfig highlight,
                 DrawResultDisplayMode displayMode = DrawResultDisplayMode.CardGrid,
-                long totalDrawn = 0)
+                long totalDrawn = 0,
+                bool historyDisabled = false)
             {
                 Items = items ?? new List<DrawResultData>();
                 PoolDir = poolDir ?? "";
@@ -293,6 +297,7 @@ namespace RandomDrawer.Messaging
                 Highlight = highlight;
                 DisplayMode = displayMode;
                 TotalDrawn = totalDrawn;
+                HistoryDisabled = historyDisabled;
             }
         }
 

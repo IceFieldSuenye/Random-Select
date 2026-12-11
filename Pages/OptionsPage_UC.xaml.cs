@@ -2690,14 +2690,6 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		}
 		PlayTabSwitchAnimation(_currentNavIndex, result, navPanel, navPanel2);
 		BindEdgeScrollBarFor(result);
-		if (App.IconCompatActive)
-		{
-			Dispatcher.BeginInvoke(new Action(() =>
-			{
-				try { IconSupport.NormalizeTree(this); } catch { }
-				try { IconSupport.RequestSweep(this); } catch { }
-			}), System.Windows.Threading.DispatcherPriority.Background);
-		}
 		if (result == 1)
 		{
 			try
@@ -3383,14 +3375,14 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 			bool want = ChkExperimentalUnlimitedDraw.IsChecked == true;
 			if (want && !App.UnlimitedDrawCount)
 			{
+				// 3.81.2-Snapshot-4：弹窗期间开关先保持关闭，用户确认后再打开
+				ChkExperimentalUnlimitedDraw.IsChecked = false;
 				var result = CustomMessageBox.Show(Window.GetWindow(this),
 					LocalizationService.Get("Options.System.ExpUnlimitedConfirm"),
 					LocalizationService.Get("Options.System.ExpTitle"), MessageBoxButton.OKCancel, MessageBoxImage.Warning);
 				if (result != MessageBoxResult.OK)
-				{
-					ChkExperimentalUnlimitedDraw.IsChecked = false;
 					return;
-				}
+				ChkExperimentalUnlimitedDraw.IsChecked = true;
 			}
 
 			App.UnlimitedDrawCount = want;

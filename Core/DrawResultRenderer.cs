@@ -98,6 +98,26 @@ namespace RandomDrawer
             _activeGifPlayers.Clear();
         }
 
+        /// <summary>
+        /// 3.81.2-Snapshot-1：结果页离开时调用。
+        /// 断开静态字段对旧视觉树、分页数据与头像位图的引用，避免随页面缓存长期驻留。
+        /// </summary>
+        public static void ReleaseResultCache(Grid host)
+        {
+            StopAllAnimations();
+
+            foreach (var cleanup in _hostCleanups)
+            {
+                try { cleanup(); } catch { }
+            }
+            _hostCleanups.Clear();
+
+            _listState = null;
+            _bitmapCache.Clear();
+
+            try { if (host != null) host.Tag = null; } catch { }
+        }
+
         /// <summary>未指定颜色时的默认文字色：深色模式下自动变亮。</summary>
 
         private static Brush DefaultTextBrush =>
@@ -207,7 +227,7 @@ namespace RandomDrawer
             public double RowHeight = 46;
         }
 
-        private static ListRenderState _listState;
+        private static ListRenderState? _listState;
 
         /// <summary>列表模式每次渲染的条数，滚动到底部再追加下一页。</summary>
         public const int ListPageSize = 120;
@@ -968,9 +988,8 @@ namespace RandomDrawer
                 }
                 fallbackGrid.Children.Add(new TextBlock
                 {
-                    // 报告卡片可能在未连接到窗口的视觉树上渲染（不会触发 Loaded），
-                    // 所以这里直接取已解析的图标文本与字体，避免出现方框。
-                    Text = IconSupport.Resolve("\uE77B"),
+                    // 报告卡片可能在未连接到窗口的视觉树上渲染；图标直接使用固定码位与固定字体
+                    Text = "\uE77B",
                     FontFamily = App.IconFontFamily,
                     FontSize = 56,
                     Foreground = useGlass

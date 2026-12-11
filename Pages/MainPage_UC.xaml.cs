@@ -4746,7 +4746,7 @@ namespace RandomDrawer
                 _bgBlurApplied = false;
                 ApplyPoolBgBlur();
                 SafeUpdateRealtimeBlurFrame();
-                if (!_bgBlurRenderingHooked && !App.IsAnimationDisabled)
+                if (!_bgBlurRenderingHooked)
                 {
                     try { CompositionTarget.Rendering += OnBgBlurRendering; _bgBlurRenderingHooked = true; } catch { }
                 }
@@ -4811,13 +4811,8 @@ namespace RandomDrawer
             // 先糊出第一帧，避免等第一帧回调才出现背景
             SafeUpdateRealtimeBlurFrame();
 
-            // 「禁用动画」时封面本身是静止的，取一帧就够
-            if (App.IsAnimationDisabled)
-            {
-                StopRealtimeBlur();
-                return;
-            }
-
+            // 实时背景（视频 / GIF）是媒体画面，不是界面过渡动画；
+            // 「禁用动画」只关闭界面动画，不能停掉这里的逐帧刷新。
             if (isVideo)
             {
                 if (!_bgBlurRenderingHooked)
@@ -6587,6 +6582,18 @@ namespace RandomDrawer
             var pool = _allPools[_currentPoolIndex];
             if (pool.Items.Count == 0) return;
 
+            // 3.81.2-Snapshot-3：未开无上限 9,999；开启后禁用历史 1,000,000；启用历史保留 2,147,483,647
+            int drawLimit = DrawFlowHelper.GetDrawCountLimit();
+            if (count > drawLimit)
+            {
+                CustomMessageBox.Show(Window.GetWindow(this),
+                    LocalizationService.Format("Main.InvalidDrawCountFormat", drawLimit),
+                    LocalizationService.Get("Main.Common.Hint"), MessageBoxButton.OK, MessageBoxImage.Warning);
+                UpdateDrawCountDisplay();
+                SetDrawButtonsVisible(true);
+                return;
+            }
+
             var drawTimer = System.Diagnostics.Stopwatch.StartNew();
             RuntimeLog.Info($"开始抽取：卡池={pool.UniqueName}，次数={count}，不重复={ChkNoRepeat.IsChecked == true}");
 
@@ -6603,13 +6610,22 @@ namespace RandomDrawer
             session.UseAnimation = _shouldShowAnimationCheckbox
                                 && ChkDrawAnimation?.IsChecked == true;
 
-            // ★ 3.77.0-snapshot-17：只有「开启实验性开关 + 次数 > 9999 + 关闭不重复抽取」才走独立批量路径，
-            //   其余情况完全沿用原有 PerformDraw。
-            // ★ 3.77.0-snapshot-18：高级抽卡规则（蔚蓝档案 / 星铁等）有自己的保底与状态机，
-            //   批量路径会绕过它们，因此启用高级规则的卡池一律不走批量路径，也不放开上限。
+            // ★ 3.77.0-snapshot-17：只有「开启实验性开关 + 次数 > 9999 + 关闭不重复抽取」的普通卡池，
+            //   才走独立批量路径；高级规则卡池仍走原有 PerformDraw，保留保底/状态机。
+            // ★ 3.81.2-Snapshot-2：高级规则卡池也允许 > 9999 次；所有大次数抽取都不播逐条动画。
             bool advancedRules = Engine.HasActiveGachaStrategy(pool.Dir);
             bool unlimitedPath = App.UnlimitedDrawCount && !advancedRules && count > 9999 && session.NoRepeat == false;
-            if (unlimitedPath) session.UseAnimation = false;
+            bool hugeDraw = App.UnlimitedDrawCount && count > 9999;
+            if (hugeDraw) session.UseAnimation = false;
+
+            // 3.81.2-Snapshot-1：历史禁用且超过 100 万次时，先确认明细无法恢复
+            if (unlimitedPath
+                && !DrawFlowHelper.ConfirmHistoryDisabledOverflow(Window.GetWindow(this), count))
+            {
+                UpdateDrawCountDisplay();
+                SetDrawButtonsVisible(true);
+                return;
+            }
 
             DrawSession.Current = session;
             RuntimeLog.Info($"抽取参数：卡池={pool.UniqueName}，条目={pool.ItemCount}，次数={count}，不重复={session.NoRepeat}，动画={session.UseAnimation}，展示模式={session.DisplayMode}");
@@ -6668,7 +6684,7 @@ namespace RandomDrawer
             {
                 MessageBus.Publish(new AppMessages.OpenDrawResultPage(
                     results, pool.Dir, count, session.Pers, session.Highlight, session.DisplayMode,
-                    unlimitedPath ? session.TotalDrawn : 0));
+                    unlimitedPath ? session.TotalDrawn : 0, App.IsHistoryDisabled));
                 MessageBus.Publish(new AppMessages.NavigateTo("DrawResultPage"));
             }
 
@@ -6796,14 +6812,8 @@ namespace RandomDrawer
             var pool = _allPools[_currentPoolIndex];
             if (pool.Items.Count == 0) return;
 
-            // ★ 3.77.0-snapshot-18：高级抽卡规则卡池保持 1~9999，避免规则被批量路径绕过
-            bool advancedRules = Engine.HasActiveGachaStrategy(pool.Dir);
-            if (advancedRules && App.UnlimitedDrawCount)
-            {
-                // 开关开着但当前卡池有高级规则时，明确告诉用户为什么上限还是 9999
-                ToastNotification.ShowWarning(win, LocalizationService.Get("Main.Draw.Max9999"));
-            }
-            int panelMax = (App.UnlimitedDrawCount && !advancedRules) ? int.MaxValue : 9999;
+            // 3.81.2-Snapshot-3：次数面板上限按开关与历史记录状态决定
+            int panelMax = DrawFlowHelper.GetDrawCountLimit();
             int? picked = await win.ShowDrawCountPanelAsync(10, panelMax);
             if (picked == null)
             {

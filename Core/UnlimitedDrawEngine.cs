@@ -16,14 +16,18 @@ namespace RandomDrawer
     }
 
     /// <summary>
-    /// 3.77.0-snapshot-17：实验性「无上限抽取次数」的批量抽取。
+    /// 3.77.0-snapshot-17：实验性「无上限抽取次数」的批量抽取（普通卡池）。
     /// 仅在「开启实验性开关 + 输入超过 9 999 + 未开启不重复抽取」时由 DrawSession 调用，
     /// 原有 DrawEngine.ExecuteDraw / WriteDrawHistory 完全不受影响。
+    /// 3.81.2-Snapshot-2：输入次数上限与内存明细上限统一为 1,000,000；高级规则卡池不走本引擎。
     /// 与普通抽取一致的规则：概率列 &gt; 0 的对象按权重抽取，全部非法时退化为均匀抽取。
     /// </summary>
     internal static class UnlimitedDrawEngine
     {
-        /// <summary>逐条保留的结果上限（其余只累计次数，避免占用几十 GB 内存）。</summary>
+        /// <summary>
+        /// 逐条保留的结果上限，同时也是无上限抽取的输入次数上限（1,000,000）。
+        /// 超过该值的输入会被拒绝，避免产生无意义的、无法保留的抽取。
+        /// </summary>
         public const int MaxKeptResults = 1_000_000;
 
         private const int ProgressBatch = 10000;

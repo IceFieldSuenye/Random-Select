@@ -16,7 +16,7 @@ using System.Threading.Tasks;
 
 namespace RandomDrawer
 {
-    public partial class DrawResultPage_UC : UserControl, IPageAnimation, IHandleEscape, IDrawButtonsHost
+    public partial class DrawResultPage_UC : UserControl, IPageAnimation, IHandleEscape, IPageLeaveAware, IDrawButtonsHost
     {
         private List<DrawResultData> _items = new List<DrawResultData>();
         private string _poolDir = "";
@@ -31,6 +31,11 @@ namespace RandomDrawer
         private int _pageCount = 1;
         private long _totalDrawn;
         private bool _isPaging;
+
+        // ★ 3.81.2-Snapshot-1：离开页面时释放百万级明细与视觉树，避免随页面缓存长期驻留
+        private bool _released;
+        private int _releasedItemCount;
+        private bool _historyDisabled;
 
         private readonly MediaPlayer _soundPlayer = new MediaPlayer();
 
@@ -214,9 +219,39 @@ namespace RandomDrawer
             this.BeginAnimation(UIElement.OpacityProperty, fade);
         }
 
+        /// <summary>
+        /// 3.81.2-Snapshot-1：页面被移出导航宿主时调用。
+        /// 动画禁用、切换看门狗兜底等路径不会走 PlayExitAnimation，必须由这里释放。
+        /// </summary>
+        public void OnPageLeave()
+        {
+            _renderCancelled = true;
+            HideRenderLoading();
+            ReleaseResultVisuals();
+        }
+
         private void ReleaseResultVisuals()
         {
+            // 3.81.2-Snapshot-1：释放可能被“动画完成”和“页面离开”重复调用，必须幂等
+            if (_released) return;
+            _released = true;
+            _releasedItemCount = _items?.Count ?? 0;
+
+            _renderCancelled = true;
             try { DrawResultRenderer.StopAllAnimations(); } catch { }
+            try { _soundPlayer.Stop(); } catch { }
+
+            // 断开列表滚动事件与字段，避免旧滚动区随页面缓存驻留
+            try
+            {
+                if (_listScroll != null)
+                {
+                    _listScroll.ScrollChanged -= ListScroll_ScrollChanged;
+                    _listScroll = null;
+                }
+            }
+            catch { }
+
             try
             {
                 if (CardsHost != null)
@@ -224,13 +259,55 @@ namespace RandomDrawer
                     CardsHost.Children.Clear();
                     CardsHost.ColumnDefinitions.Clear();
                     CardsHost.RowDefinitions.Clear();
+                    CardsHost.ClearValue(FrameworkElement.MaxHeightProperty);
                     CardsHost.Tag = null;
                 }
             }
             catch { }
 
-            _items = new List<DrawResultData>();
+            // 背景图片画刷、加载遮罩背景也持有位图引用；下次 OnOpen 会重新 ApplyBackground
             _glassBackdrop = null;
+            _loadingBrush = null;
+            try { if (RenderLoadingPanel != null) RenderLoadingPanel.Background = null; } catch { }
+            try { if (ResultRoot != null) ResultRoot.Background = null; } catch { }
+
+            // 断开对百万级 DrawResultData 的引用；消息发布后没有其它长期持有者
+            try
+            {
+                if (_items != null)
+                {
+                    _items.Clear();
+                    _items.TrimExcess();
+                }
+            }
+            catch { }
+            _items = new List<DrawResultData>();
+
+            _pageIndex = 1;
+            _pageCount = 1;
+            _totalDrawn = 0;
+            _isPaging = false;
+
+            try { if (TxtCountHint != null) TxtCountHint.Text = ""; } catch { }
+            try { if (TxtHistoryNotice != null) TxtHistoryNotice.Visibility = Visibility.Collapsed; } catch { }
+            try { if (PagerPanel != null) PagerPanel.Visibility = Visibility.Collapsed; } catch { }
+
+            // 渲染器的静态缓存也持有当前页数据与整棵视觉树
+            try { DrawResultRenderer.ReleaseResultCache(CardsHost); } catch { }
+
+            // 大结果离开后做一次 LOH 压缩，避免工作集长期停在峰值
+            if (_releasedItemCount >= 100_000)
+            {
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    long before = GC.GetTotalMemory(false) / (1024 * 1024);
+                    try { System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce; } catch { }
+                    GC.Collect(2, GCCollectionMode.Forced, true, true);
+                    GC.WaitForPendingFinalizers();
+                    GC.Collect(2, GCCollectionMode.Forced, true, true);
+                    RuntimeLog.Info($"结果页释放完成：条目={_releasedItemCount}，托管 {before}MB -> {GC.GetTotalMemory(false) / (1024 * 1024)}MB，工作集={Environment.WorkingSet / (1024 * 1024)}MB");
+                }), DispatcherPriority.ApplicationIdle);
+            }
         }
 
         public void PlayEnterAsReverseAnimation(Action onComplete) => PlayEnterAnimation(onComplete);
@@ -252,6 +329,7 @@ namespace RandomDrawer
 
             // 先释放上一轮结果，避免大量抽取时新旧两套视觉树同时驻留
             ReleaseResultVisuals();
+            _released = false;
 
             _items = msg.Items ?? new List<DrawResultData>();
             _poolDir = msg.PoolDir ?? "";
@@ -259,6 +337,7 @@ namespace RandomDrawer
             _displayMode = msg.DisplayMode;
             _highlight = msg.Highlight;
             _settings = msg.Settings ?? new PersonalizationSettings();
+            _historyDisabled = msg.HistoryDisabled;
 
             // ★ 3.77.0-snapshot-17：分页状态复位（普通抽取只有 1 页，分页条隐藏）
             _totalDrawn = msg.TotalDrawn > 0 ? msg.TotalDrawn : _items.Count;
@@ -802,6 +881,20 @@ namespace RandomDrawer
             if (total > _items.Count)
                 TxtCountHint.Text += LocalizationService.Format("DrawResult.CountTruncated", _items.Count);
 
+            // 3.81.2-Snapshot-1：历史记录禁用时，离开结果页后明细无法恢复
+            if (TxtHistoryNotice != null)
+            {
+                if (_historyDisabled && total > _items.Count)
+                {
+                    TxtHistoryNotice.Text = LocalizationService.Format("DrawResult.HistoryDisabledTruncated", _items.Count);
+                    TxtHistoryNotice.Visibility = Visibility.Visible;
+                }
+                else
+                {
+                    TxtHistoryNotice.Visibility = Visibility.Collapsed;
+                }
+            }
+
             if (_displayMode == DrawResultDisplayMode.List)
             {
                 // 列表模式：垂直滚动条由页面右侧单独提供，滚动区贴到窗口边缘
@@ -835,6 +928,9 @@ namespace RandomDrawer
                 _glassBackdrop as BitmapSource, ResultRoot,
                 (built, total) => UpdateRenderProgress(built, total),
                 () => _renderCancelled);
+
+            // 页面已离开（用户在大结果渲染中返回主界面）时，不再更新 UI 或播放音效
+            if (_renderCancelled) return;
 
             // 等一次布局完成后再收起遮罩，避免大结果集的首帧布局期间露出空白
             await Dispatcher.Yield(DispatcherPriority.Loaded);
@@ -1062,19 +1158,8 @@ namespace RandomDrawer
             }
             else
             {
-                // ★ 3.77.0-snapshot-18：高级抽卡规则卡池保持 1~9999，避免规则被批量路径绕过
-                bool advancedRules = false;
-                try
-                {
-                    string gachaFile = Path.Combine(_poolDir, "gacha_settings.ini");
-                    if (File.Exists(gachaFile))
-                    {
-                        var gs = GachaSettings.LoadSettingsFromFile(gachaFile);
-                        advancedRules = gs != null && gs.Enabled;
-                    }
-                }
-                catch { }
-                int panelMax = (App.UnlimitedDrawCount && !advancedRules) ? int.MaxValue : 9999;
+                // 3.81.2-Snapshot-3：次数面板上限按开关与历史记录状态决定
+                int panelMax = DrawFlowHelper.GetDrawCountLimit();
                 int? picked = await win.ShowDrawCountPanelAsync(_lastDrawCount, panelMax);
                 if (picked == null)
                 {
@@ -1090,6 +1175,13 @@ namespace RandomDrawer
             if (adjusted == null)
             {
                 // ★ 修复：数量超出/抽完提示框取消时，平滑恢复按钮
+                SetDrawButtonsVisible(true);
+                return;
+            }
+
+            // 3.81.2-Snapshot-1：历史禁用且超过 100 万次时，先确认明细无法恢复
+            if (!DrawFlowHelper.ConfirmHistoryDisabledOverflow(win, adjusted.Value))
+            {
                 SetDrawButtonsVisible(true);
                 return;
             }
