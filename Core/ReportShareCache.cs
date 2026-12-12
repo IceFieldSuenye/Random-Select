@@ -46,11 +46,22 @@ namespace RandomDrawer
         /// 缓存格式标记：生成规则（尺寸、页眉、清晰度）一变就改这个值，
         /// 旧缓存自动作废，避免升级后还复用上一版生成的图片。
         /// 3.10.8：单张恢复原分辨率 + 多张加页眉 → 旧图不再复用。
+        /// 3.82.0-Snapshot-1：常规报告加入图表 → 旧长图（无图表）作废。
+        /// 3.82.0-Snapshot-2：图表改为页内三档切换 → 旧长图作废。
+        /// 3.82.0-Snapshot-4：缓存标记加入显示方式；切换后不再复用旧图。
         /// </summary>
-        private const string FormatTag = "v4";   // v4：页眉改成「第X页/共N页」「第X张/共N张」，旧缓存作废
+        private const string FormatTag = "v7";   // v7：格式标记带上显示方式（v7|list / v7|rank / v7|share）
 
-        /// <summary>读取缓存；图片路径仍存在时才视为有效。</summary>
-        public static bool TryGet(string poolDir, out long historyTicks, out string imagePath)
+        /// <summary>当前缓存标记：版本 + 显示方式，保证切换视图后不会复用旧长图。</summary>
+        private static string TagFor(string mode)
+        {
+            string m = (mode ?? "").Trim().ToLowerInvariant();
+            if (m != "rank" && m != "share") m = "list";
+            return FormatTag + "|" + m;
+        }
+
+        /// <summary>读取缓存；图片路径仍存在且显示方式一致时才视为有效。</summary>
+        public static bool TryGet(string poolDir, string mode, out long historyTicks, out string imagePath)
         {
             historyTicks = 0;
             imagePath = "";
@@ -62,7 +73,7 @@ namespace RandomDrawer
 
                 string[] lines = File.ReadAllLines(file, Encoding.UTF8);
                 if (lines.Length < 3) return false;
-                if (!string.Equals(lines[0].Trim(), FormatTag, StringComparison.Ordinal)) return false;
+                if (!string.Equals(lines[0].Trim(), TagFor(mode), StringComparison.Ordinal)) return false;
                 if (!long.TryParse(lines[1].Trim(), out historyTicks)) return false;
 
                 string path = lines[2].Trim();
@@ -74,7 +85,7 @@ namespace RandomDrawer
             catch { return false; }
         }
 
-        public static void Save(string poolDir, long historyTicks, string imagePath)
+        public static void Save(string poolDir, string mode, long historyTicks, string imagePath)
         {
             try
             {
@@ -82,13 +93,13 @@ namespace RandomDrawer
                 if (string.IsNullOrEmpty(file) || string.IsNullOrEmpty(imagePath)) return;
 
                 Directory.CreateDirectory(CacheDir);
-                File.WriteAllLines(file, new[] { FormatTag, historyTicks.ToString(), imagePath }, new UTF8Encoding(false));
+                File.WriteAllLines(file, new[] { TagFor(mode), historyTicks.ToString(), imagePath }, new UTF8Encoding(false));
             }
             catch { }
         }
 
-        /// <summary>读取「拆分多张」的缓存；所有图片都仍存在时才视为有效。</summary>
-        public static bool TryGetMulti(string poolDir, out long historyTicks, out List<string> imagePaths)
+        /// <summary>读取「拆分多张」的缓存；所有图片都仍存在且显示方式一致时才视为有效。</summary>
+        public static bool TryGetMulti(string poolDir, string mode, out long historyTicks, out List<string> imagePaths)
         {
             historyTicks = 0;
             imagePaths = new List<string>();
@@ -99,9 +110,9 @@ namespace RandomDrawer
                 if (string.IsNullOrEmpty(file) || !File.Exists(file)) return false;
 
                 string[] lines = File.ReadAllLines(file, Encoding.UTF8);
-                // 格式：格式标记 / ticks / "MULTI" / path1 / path2 / ...
+                // 格式：格式标记（含显示方式） / ticks / "MULTI" / path1 / path2 / ...
                 if (lines.Length < 4) return false;
-                if (!string.Equals(lines[0].Trim(), FormatTag, StringComparison.Ordinal)) return false;
+                if (!string.Equals(lines[0].Trim(), TagFor(mode), StringComparison.Ordinal)) return false;
                 if (!long.TryParse(lines[1].Trim(), out historyTicks)) return false;
                 if (!string.Equals(lines[2].Trim(), "MULTI", StringComparison.Ordinal)) return false;
 
@@ -120,14 +131,14 @@ namespace RandomDrawer
             catch { return false; }
         }
 
-        public static void SaveMulti(string poolDir, long historyTicks, IList<string> imagePaths)
+        public static void SaveMulti(string poolDir, string mode, long historyTicks, IList<string> imagePaths)
         {
             try
             {
                 string file = FileFor(poolDir);
                 if (string.IsNullOrEmpty(file) || imagePaths == null || imagePaths.Count == 0) return;
 
-                var lines = new List<string> { FormatTag, historyTicks.ToString(), "MULTI" };
+                var lines = new List<string> { TagFor(mode), historyTicks.ToString(), "MULTI" };
                 foreach (var p in imagePaths)
                     if (!string.IsNullOrEmpty(p)) lines.Add(p);
                 if (lines.Count <= 3) return;
@@ -149,7 +160,7 @@ namespace RandomDrawer
         /// 读取 PDF 缓存：history 时间戳、PDF 路径，以及（用于预览的）每页图片路径。
         /// 只做「路径存在 + 文件没坏」的粗校验，调用方还要用 <see cref="IsValidPdf"/> 再验一次。
         /// </summary>
-        public static bool TryGetPdf(string poolDir, out long historyTicks, out string pdfPath, out List<string> pagePaths)
+        public static bool TryGetPdf(string poolDir, string mode, out long historyTicks, out string pdfPath, out List<string> pagePaths)
         {
             historyTicks = 0;
             pdfPath = "";
@@ -161,9 +172,9 @@ namespace RandomDrawer
                 if (string.IsNullOrEmpty(file) || !File.Exists(file)) return false;
 
                 string[] lines = File.ReadAllLines(file, Encoding.UTF8);
-                // 格式：格式标记 / ticks / "PDF" / pdf 路径 / page1 / page2 / ...
+                // 格式：格式标记（含显示方式） / ticks / "PDF" / pdf 路径 / page1 / page2 / ...
                 if (lines.Length < 4) return false;
-                if (!string.Equals(lines[0].Trim(), FormatTag, StringComparison.Ordinal)) return false;
+                if (!string.Equals(lines[0].Trim(), TagFor(mode), StringComparison.Ordinal)) return false;
                 if (!long.TryParse(lines[1].Trim(), out historyTicks)) return false;
                 if (!string.Equals(lines[2].Trim(), PdfTag, StringComparison.Ordinal)) return false;
 
@@ -187,7 +198,7 @@ namespace RandomDrawer
             catch { return false; }
         }
 
-        public static void SavePdf(string poolDir, long historyTicks, string pdfPath, IList<string> pagePaths)
+        public static void SavePdf(string poolDir, string mode, long historyTicks, string pdfPath, IList<string> pagePaths)
         {
             try
             {
@@ -195,7 +206,7 @@ namespace RandomDrawer
                 if (string.IsNullOrEmpty(file) || string.IsNullOrEmpty(pdfPath)) return;
                 if (pagePaths == null || pagePaths.Count == 0) return;
 
-                var lines = new List<string> { FormatTag, historyTicks.ToString(), PdfTag, pdfPath };
+                var lines = new List<string> { TagFor(mode), historyTicks.ToString(), PdfTag, pdfPath };
                 foreach (var p in pagePaths)
                     if (!string.IsNullOrEmpty(p)) lines.Add(p);
 

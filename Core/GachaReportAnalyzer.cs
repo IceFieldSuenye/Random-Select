@@ -21,6 +21,13 @@ namespace RandomDrawer
 
     public class GachaReportData
     {
+        /// <summary>
+        /// 3.82.0-Snapshot-2：报告缓存格式版本。旧缓存反序列化后该字段为旧值（JSON 里没有时为 0），
+        /// 由 <see cref="ReportCache.TryLoad"/> 判失效并重新统计。
+        /// Snapshot-2 移除了按日统计，但为保证「旧图表缓存 → 新版列表/排行」不串数据，版本继续递增。
+        /// </summary>
+        public const int CurrentDataVersion = 6;
+
         public GachaGameKind Game = GachaGameKind.HSR;
         public string PoolName = "";
         public string Title = LocalizationService.Get("GachaReport.NoData");
@@ -48,6 +55,9 @@ namespace RandomDrawer
         public bool IsPermanent;       // 蔚蓝档案（旧）常驻招募：不显示 UP 统计
         public int CurrentPity;        // 已垫抽数（距上次出金到现在）
         public int UpCount;            // 获得 UP 五星 / UP 三星的次数
+
+        /// <summary>写入缓存时的格式版本；旧缓存为 0。</summary>
+        public int DataVersion;
 
         // ★ 3.20.0：报告按跃迁类型智能显示
         public string WarpType = "";       // 角色活动跃迁 / 光锥活动跃迁 / 群星跃迁
@@ -93,7 +103,11 @@ namespace RandomDrawer
 
         public static GachaReportData Analyze(string poolDir, string poolName)
         {
-            var data = new GachaReportData { PoolName = poolName ?? "" };
+            var data = new GachaReportData
+            {
+                PoolName = poolName ?? "",
+                DataVersion = GachaReportData.CurrentDataVersion
+            };
 
             if (string.IsNullOrEmpty(poolDir) || !Directory.Exists(poolDir))
             {

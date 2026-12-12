@@ -3,6 +3,32 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:local="clr-namespace:RandomDrawer">
 
+    <UserControl.Resources>
+        <!-- 3.82.0-Snapshot-3：报告显示方式切换（居中段控件，白底 + 滑动选中块）。 -->
+        <Style x:Key="ReportModeButtonStyle" TargetType="Button">
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Height" Value="28"/>
+            <Setter Property="Padding" Value="10,0"/>
+            <Setter Property="Margin" Value="0"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="{DynamicResource Fg_666666}"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="HorizontalAlignment" Value="Stretch"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bg" Background="{TemplateBinding Background}" CornerRadius="7"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </UserControl.Resources>
+
     <Grid x:Name="Root" Background="{DynamicResource Bg_F0F0F0}" ClipToBounds="True">
         <Grid.RenderTransform>
             <TranslateTransform x:Name="RootTransform" Y="0"/>
@@ -71,6 +97,14 @@
                    Margin="0" Visibility="Collapsed"
                    ValueChanged="PageScrollBar_ValueChanged"/>
 
+        <!-- 3.82.0-Snapshot-10：占比视图的图例滚动条独立放置，贴靠窗口右边缘；
+             图例自身的内置滚动条隐藏（仍可滚轮滚动），由本条同步滚动。 -->
+        <ScrollBar x:Name="ShareLegendBar" Orientation="Vertical"
+                   Panel.ZIndex="31"
+                   HorizontalAlignment="Right" VerticalAlignment="Center"
+                   Margin="0" Visibility="Collapsed"
+                   ValueChanged="ShareLegendBar_ValueChanged"/>
+
         <!-- 生成分享长图时的进度遮罩已移到窗口层级（MainWindow.ShareBusyOverlay）：
              放在页面里会被 PageHost 裁掉顶部导航栏，卡片也只会相对内容区居中。 -->
 
@@ -81,11 +115,53 @@
             </Grid.RenderTransform>
 
             <ScrollViewer x:Name="ReportScroll" PanningMode="VerticalOnly" VerticalScrollBarVisibility="Hidden"
-                          HorizontalScrollBarVisibility="Disabled" Margin="0,0,0,96">
-                <StackPanel x:Name="ReportContent" MaxWidth="940" Margin="30,24,30,20">
-                    <TextBlock x:Name="TxtTitle" FontSize="32" FontWeight="Bold"
-                               HorizontalAlignment="Center" Foreground="{DynamicResource Fg_000000}"
-                               TextWrapping="Wrap" TextAlignment="Center"/>
+                          HorizontalScrollBarVisibility="Disabled" Margin="0,0,0,108">
+                <StackPanel x:Name="ReportContent" MaxWidth="940" Margin="30,24,30,8">
+                    <!-- 3.82.0-Snapshot-5：常规报告用居中的两档切换取代标题；高级报告仍显示原标题。 -->
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="TxtTitle" Grid.Column="1" FontSize="32" FontWeight="Bold"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center"
+                                   Foreground="{DynamicResource Fg_000000}"
+                                   TextWrapping="Wrap" TextAlignment="Center"/>
+                        <Grid x:Name="ViewModeHost" Grid.Column="1"
+                              HorizontalAlignment="Center" VerticalAlignment="Center"
+                              Visibility="Collapsed">
+                            <Border x:Name="ViewModeBar" CornerRadius="10" Padding="3"
+                                    Background="{DynamicResource Ui.CardBg}"
+                                    BorderBrush="{DynamicResource Ui.CardBorder}" BorderThickness="1">
+                                <Grid x:Name="ViewModeTrack" Height="28">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Border x:Name="ModeIndicator" Grid.Column="0" CornerRadius="7"
+                                            Background="{DynamicResource Ui.AccentFill}"
+                                            IsHitTestVisible="False" RenderTransformOrigin="0,0.5">
+                                        <Border.Effect>
+                                            <DropShadowEffect BlurRadius="10" ShadowDepth="2"
+                                                              Direction="270" Opacity="0.22" Color="#000000"/>
+                                        </Border.Effect>
+                                        <Border.RenderTransform>
+                                            <TranslateTransform x:Name="ModeIndicatorShift"/>
+                                        </Border.RenderTransform>
+                                    </Border>
+                                    <Button x:Name="BtnModeRank" Grid.Column="0" Tag="rank"
+                                            Content="{DynamicResource GachaReport.ViewMode.Rank}"
+                                            Style="{StaticResource ReportModeButtonStyle}"
+                                            Click="ModeButton_Click"/>
+                                    <Button x:Name="BtnModeShare" Grid.Column="1" Tag="share"
+                                            Content="{DynamicResource GachaReport.ViewMode.Share}"
+                                            Style="{StaticResource ReportModeButtonStyle}"
+                                            Click="ModeButton_Click"/>
+                                </Grid>
+                            </Border>
+                        </Grid>
+                    </Grid>
                     <TextBlock x:Name="TxtPoolLine" FontSize="15" Margin="0,10,0,0"
                                HorizontalAlignment="Center" Foreground="{DynamicResource Fg_666666}"/>
                     <TextBlock x:Name="TxtSummary" FontSize="13" Margin="0,6,0,0"
@@ -95,7 +171,14 @@
                                HorizontalAlignment="Center" Foreground="{DynamicResource Fg_0078D7}"
                                TextWrapping="Wrap" TextAlignment="Center"/>
 
+                    <!-- 3.82.0-Snapshot-3：常规报告三档互斥显示，内容不再套白色卡片。
+                         基础数据 → EntriesHost；次数排行 → ChartHost 内的 RankRows；占比 → 固定层 ShareViewHost。 -->
                     <StackPanel x:Name="EntriesHost" Margin="0,20,0,0"/>
+
+                    <StackPanel x:Name="ChartHost" Visibility="Collapsed"
+                                HorizontalAlignment="Stretch" MaxWidth="640" Margin="0,16,0,0">
+                        <StackPanel x:Name="RankRows"/>
+                    </StackPanel>
                     <!-- 3.79.1-Snapshot-3：高级报告的行容器。总高度按出金条数×固定行高撑开，
                          只挂当前可视区附近的行；旧写法把所有出金明细都塞进 StackPanel，
                          几万条时布局会直接卡死。
@@ -108,7 +191,29 @@
                 </StackPanel>
             </ScrollViewer>
 
-            <StackPanel VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="0,0,0,18">
+            <!-- 3.82.0-Snapshot-4：占比视图固定层。圆环不随页面滚动，右侧图例自行滚动（1 列优先，放不下转 2 列）。
+                 3.82.0-Snapshot-8：圆环与图例作为整体居中，两者距离更近。 -->
+            <Grid x:Name="ShareViewHost" Visibility="Collapsed" Panel.ZIndex="5"
+                  Margin="30,108,0,108">
+                <Grid x:Name="ShareViewLayout" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <local:ReportChart x:Name="ShareChart" Width="260" Height="260"
+                                       VerticalAlignment="Center" Margin="0,0,32,0"/>
+                    <ScrollViewer x:Name="ShareLegendScroll" Grid.Column="1"
+                                  VerticalAlignment="Center" MaxWidth="640"
+                                  VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled"
+                                  PanningMode="VerticalOnly" Margin="0,4,0,4">
+                        <!-- 3.82.0-Snapshot-7：图例列宽 Auto、整体居中，不强行铺满 -->
+                        <Grid x:Name="ShareLegendHost" HorizontalAlignment="Center"/>
+                    </ScrollViewer>
+                </Grid>
+            </Grid>
+
+            <StackPanel x:Name="BottomBar" VerticalAlignment="Bottom" HorizontalAlignment="Center"
+                        Margin="0,0,0,18" Panel.ZIndex="20">
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,0,0,8">
                     <TextBlock x:Name="TxtFooterIcon" Text="&#xE946;" FontFamily="{StaticResource AppIconFont}" FontSize="12" VerticalAlignment="Center" Margin="0,0,5,0" Foreground="{DynamicResource Fg_888888}"/>
                     <TextBlock Name="TxtFooterNote" Text="{DynamicResource GachaReport.FooterNote}" FontSize="12" VerticalAlignment="Center" Foreground="{DynamicResource Fg_888888}"/>

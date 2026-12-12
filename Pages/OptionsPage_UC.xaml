@@ -411,31 +411,40 @@
                                                 Click="ChkMusic_Click"/>
                         </Grid>
 
-                        <!-- 背景音乐：选文件 + 导入 / 刷新 另起一行 -->
+                        <!-- 背景音乐：播放列表 / 正在播放 -->
                         <Grid Style="{StaticResource OptionsRowStyle}">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
-                            <TextBlock Text="{DynamicResource Options.Sound.MusicFile}" Style="{StaticResource OptionsRowLabelStyle}"/>
-                            <StackPanel Grid.Column="1" Orientation="Horizontal"
-                                        VerticalAlignment="Center" HorizontalAlignment="Right">
-                                <ComboBox Name="ComboMusic" Width="200" Height="30" FontSize="13"
-                                          VerticalAlignment="Center"
-                                          Style="{StaticResource AppComboBoxStyle}" SelectionChanged="ComboMusic_SelectionChanged"/>
-                                <Button x:Name="BtnImportMusic" MinWidth="105" Height="30" Margin="8,0,0,0" Padding="12,0" Click="BtnImportMusic_Click">
-                                    <StackPanel Orientation="Horizontal">
-                                        <TextBlock Text="&#xE8E5;" FontFamily="{StaticResource AppIconFont}" FontSize="13" VerticalAlignment="Center" Margin="0,0,5,0" Foreground="{DynamicResource Fg_333333}"/>
-                                        <TextBlock Text="{DynamicResource Options.Sound.ImportMusic}" VerticalAlignment="Center" Foreground="{DynamicResource Fg_333333}"/>
-                                    </StackPanel>
-                                </Button>
-                                <Button x:Name="BtnRefreshMusic" MinWidth="70" Height="30" Margin="8,0,0,0" Padding="12,0" Click="BtnRefreshMusic_Click">
-                                    <StackPanel Orientation="Horizontal">
-                                        <TextBlock Text="&#xE72C;" FontFamily="{StaticResource AppIconFont}" FontSize="13" VerticalAlignment="Center" Margin="0,0,5,0" Foreground="{DynamicResource Fg_333333}"/>
-                                        <TextBlock Text="{DynamicResource Options.Sound.Refresh}" VerticalAlignment="Center" Foreground="{DynamicResource Fg_333333}"/>
-                                    </StackPanel>
-                                </Button>
-                            </StackPanel>
+                            <TextBlock Text="{DynamicResource Options.Sound.Playlist}" Style="{StaticResource OptionsRowLabelStyle}"/>
+                            <Button x:Name="BtnOpenPlaylist" Grid.Column="1" MinWidth="96" Height="30" Padding="12,0"
+                                    HorizontalAlignment="Right" VerticalAlignment="Center" Click="BtnOpenPlaylist_Click">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="&#xE8D6;" FontFamily="{StaticResource AppIconFont}" FontSize="13" VerticalAlignment="Center" Margin="0,0,6,0" Foreground="{DynamicResource Fg_333333}"/>
+                                    <TextBlock Text="{DynamicResource Options.Sound.Open}" VerticalAlignment="Center" Foreground="{DynamicResource Fg_333333}"/>
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+
+                        <Grid x:Name="RowNowPlaying" Style="{StaticResource OptionsRowStyle}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="{DynamicResource Options.Sound.NowPlaying}" Style="{StaticResource OptionsRowLabelStyle}"/>
+                            <TextBlock x:Name="TxtNowPlaying" Grid.Column="1" Margin="16,0,12,0"
+                                       HorizontalAlignment="Right" VerticalAlignment="Center"
+                                       FontSize="13" Foreground="{DynamicResource Fg_666666}"
+                                       TextTrimming="CharacterEllipsis"/>
+                            <Button x:Name="BtnChangeMusic" Grid.Column="2" MinWidth="96" Height="30" Padding="12,0"
+                                    HorizontalAlignment="Right" VerticalAlignment="Center" Click="BtnChangeMusic_Click">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="&#xEDAB;" FontFamily="{StaticResource AppIconFont}" FontSize="13" VerticalAlignment="Center" Margin="0,0,6,0" Foreground="{DynamicResource Fg_333333}"/>
+                                    <TextBlock Text="{DynamicResource Options.Sound.Change}" VerticalAlignment="Center" Foreground="{DynamicResource Fg_333333}"/>
+                                </StackPanel>
+                            </Button>
                         </Grid>
 
                         <Grid Style="{StaticResource OptionsRowStyle}">

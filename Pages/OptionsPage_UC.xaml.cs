@@ -33,11 +33,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 
 	private bool _isLoading = true;
 
-	private string _musicScanError = "";
-
-	/// <summary>资源目录还没创建（不是错误）：刷新 / 打开目录时给一句可操作的提示，而不是报错。</summary>
-	private bool _musicDirMissing;
-
+	/// <summary>3.82.0-Snapshot-9：背景音乐改为播放列表 + 正在播放，选项页不再缓存扫描错误。</summary>
 	private const string IconMute = "\ue74f";
 
 	private const string IconVolumeLow = "\ue993";
@@ -53,8 +49,6 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 	private const string IconAnimationOn = "\ue72c";
 
 	private const string IconAnimationOff = "\ue711";
-
-	private static readonly string[] SupportedAudioExtensions = new string[7] { ".mp3", ".wav", ".wma", ".m4a", ".flac", ".aac", ".ogg" };
 
 	private static readonly HashSet<string> VideoExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".mp4", ".avi", ".mkv", ".mov", ".wmv", ".m4v", ".webm", ".flv", ".mpg", ".mpeg" };
 
@@ -96,6 +90,11 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 
 	private Action<AppMessages.LolChanged> _onLolChanged;
 
+	/// <summary>3.82.0-Snapshot-9：主窗口自动切歌 / 用户在播放列表里换曲后刷新「正在播放」。</summary>
+	private Action<AppMessages.CurrentMusicChanged> _onCurrentMusicChanged;
+
+	private Action<AppMessages.MusicSettingsChanged> _onMusicSettingsChanged;
+
 	private DispatcherTimer _poolWatchTimer;
 
 	private string _lastPoolSignature = "";
@@ -127,10 +126,14 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		_onPoolListChanged = OnPoolListChanged;
 		_onUiOptionsChanged = OnUiOptionsChanged;
 		_onLolChanged = OnLolChanged;
+		_onCurrentMusicChanged = OnCurrentMusicChanged;
+		_onMusicSettingsChanged = OnMusicSettingsChanged;
 		MessageBus.Subscribe(_onPageActivated);
 		MessageBus.Subscribe(_onPoolListChanged);
 		MessageBus.Subscribe(_onUiOptionsChanged);
 		MessageBus.Subscribe(_onLolChanged);
+		MessageBus.Subscribe(_onCurrentMusicChanged);
+		MessageBus.Subscribe(_onMusicSettingsChanged);
 		Loaded += OptionsPage_UC_Loaded;
 		Unloaded += OptionsPage_UC_Unloaded;
 		// 3.77.0-snapshot-21：主题切换后帮助正文要立刻换成新主题的字色
@@ -432,7 +435,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 				LoadUIState();
 				bool isLoading = _isLoading;
 				_isLoading = true;
-				RefreshMusicList();
+				RefreshNowPlayingUI();
 				_isLoading = isLoading;
 				ComboPools_SelectionChanged(null, null);
 				TryOpenSpecialChallengeCard();
@@ -467,6 +470,26 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		Dispatcher.Invoke((Action)(() =>
 		{
 			if (_initialized) RefreshSpecialChallengeUI();
+		}));
+	}
+
+	/// <summary>3.82.0-Snapshot-9：主窗口换曲后刷新「正在播放」。</summary>
+	private void OnCurrentMusicChanged(AppMessages.CurrentMusicChanged msg)
+	{
+		Dispatcher.Invoke((Action)(() =>
+		{
+			if (_initialized) RefreshNowPlayingUI();
+		}));
+	}
+
+	/// <summary>3.82.0-Snapshot-9：背景音乐开关 / 曲目在别处变化时同步选项页显示。</summary>
+	private void OnMusicSettingsChanged(AppMessages.MusicSettingsChanged msg)
+	{
+		Dispatcher.Invoke((Action)(() =>
+		{
+			if (!_initialized) return;
+			RefreshNowPlayingUI();
+			UpdateMusicControlsEnabled();
 		}));
 	}
 
@@ -2730,7 +2753,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		{
 			bool isLoading = _isLoading;
 			_isLoading = true;
-			RefreshMusicList();
+			RefreshNowPlayingUI();
 			_isLoading = isLoading;
 		}
 		if (result == 2)
@@ -3407,7 +3430,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 	{
 		if (!_isLoading)
 		{
-			App.LastMusicPath = ComboMusic.SelectedItem?.ToString() ?? "";
+			// 3.82.0-Snapshot-9：曲目改由播放列表 / 更换音乐维护，这里只保存开关与音量
 			App.IsMusicEnabled = ChkMusic.IsChecked == true;
 			App.MusicVolume = SliderVolume.Value / 100.0;
 			App.SoundEffectVolume = SliderSoundVolume.Value / 100.0;
@@ -3418,7 +3441,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 
 	private void LoadMusicSettingsUI()
 	{
-		RefreshMusicList();
+		RefreshNowPlayingUI();
 		SliderVolume.Value = App.MusicVolume * 100.0;
 		TxtVolumeValue.Text = (App.MusicVolume * 100.0).ToString("0");
 		UpdateVolumeIcon();
@@ -3517,167 +3540,112 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		return !string.IsNullOrEmpty(resourcesDir) && Directory.Exists(resourcesDir);
 	}
 
-	private void RefreshMusicList()
+	/// <summary>3.82.0-Snapshot-9：刷新「正在播放」显示（内嵌标题优先，否则文件名）。</summary>
+	private void RefreshNowPlayingUI()
 	{
-		_musicScanError = "";
-		string text = ComboMusic.SelectedItem?.ToString();
-		if (string.IsNullOrEmpty(text))
-		{
-			text = App.LastMusicPath;
-		}
-		ComboMusic.Items.Clear();
-		if (!ResourcesDirExists())
-		{
-			// 资源目录还没建：这不是错误，导入音乐时会一并创建，这里只是列表为空
-			_musicDirMissing = true;
-			ComboMusic.ToolTip = LocalizationService.Get("Options.Sound.NoResTooltip");
-			return;
-		}
-		_musicDirMissing = false;
-		ComboMusic.ToolTip = null;
 		try
 		{
-			List<string> list = Directory.GetFiles(App.ResourcesDir, "*", SearchOption.AllDirectories).Where((string f) =>
+			string track = (App.LastMusicPath ?? "").Trim();
+			string title = track.Length == 0
+				? LocalizationService.Get("Options.Sound.NoTrack")
+				: MusicLibrary.GetDisplayName(App.ResourcesDir, track);
+			if (TxtNowPlaying != null)
 			{
-				string extension = Path.GetExtension(f);
-				return !string.IsNullOrEmpty(extension) && SupportedAudioExtensions.Contains(extension.ToLowerInvariant());
-			}).Select((string f) =>
+				TxtNowPlaying.Text = title;
+				TxtNowPlaying.ToolTip = track.Length == 0
+					? null
+					: (string.Equals(title, track, StringComparison.OrdinalIgnoreCase) ? null : track);
+			}
+			if (ChkMusic != null)
 			{
+				bool isLoading = _isLoading;
+				_isLoading = true;
 				try
 				{
-					return Path.GetRelativePath(App.ResourcesDir, f);
+					ChkMusic.IsChecked = App.IsMusicEnabled;
 				}
-				catch
+				finally
 				{
-					return Path.GetFileName(f);
+					_isLoading = isLoading;
 				}
-			})
-				.Distinct(StringComparer.OrdinalIgnoreCase)
-				.OrderBy((string f) => f, StringComparer.OrdinalIgnoreCase)
-				.ToList();
-			foreach (string item in list)
-			{
-				ComboMusic.Items.Add(item);
 			}
+			UpdateNowPlayingRowVisibility();
+		}
+		catch { }
+	}
+
+	/// <summary>
+	/// 3.82.0-Snapshot-12：「正在播放」只在背景音乐开启且没有播放失败时显示。
+	/// 背景音乐关闭（无论播放列表里有没有音乐）或本次运行播放失败过，整行收起。
+	/// </summary>
+	private void UpdateNowPlayingRowVisibility()
+	{
+		try
+		{
+			if (RowNowPlaying == null) return;
+			bool show = App.IsMusicEnabled && !App.MusicPlaybackFailed;
+			RowNowPlaying.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+		}
+		catch { }
+	}
+
+	/// <summary>3.82.0-Snapshot-9：打开播放列表；未指定资源文件夹时提示先创建或指定。</summary>
+	private void BtnOpenPlaylist_Click(object sender, RoutedEventArgs e)
+	{
+		if (!EnsureResourcesDirForMusic("Options.Sound.PlaylistNoResDirTitle")) return;
+
+		try
+		{
+			var dialog = new PlaylistDialog { Owner = Window.GetWindow(this) };
+			dialog.ShowDialog();
 		}
 		catch (Exception ex)
 		{
-			_musicScanError = LocalizationService.Format("Options.Sound.ScanFailedFormat", App.ResourcesDir ?? LocalizationService.Get("Options.Common.NotSet"), ex.Message);
+			RuntimeLog.Error(ex, "打开播放列表失败");
+			return;
 		}
-		if (!string.IsNullOrEmpty(text) && ComboMusic.Items.Contains(text))
-		{
-			ComboMusic.SelectedItem = text;
-		}
-		else if (ComboMusic.Items.Count > 0)
-		{
-			ComboMusic.SelectedItem = ComboMusic.Items[0];
-		}
+
+		RefreshNowPlayingUI();
+		UpdateMusicControlsEnabled();
 	}
 
-	private void BtnImportMusic_Click(object sender, RoutedEventArgs e)
+	/// <summary>3.82.0-Snapshot-9：「正在播放」旁的「更换」：列出全部音乐供用户切换。</summary>
+	private void BtnChangeMusic_Click(object sender, RoutedEventArgs e)
 	{
-		OpenFileDialog openFileDialog = new OpenFileDialog
-		{
-			Filter = LocalizationService.SafeFilter(LocalizationService.Get("Options.Sound.ImportAudioFilter")),
-			Title = LocalizationService.Get("Options.Sound.ImportAudioTitle")
-		};
-		if (openFileDialog.ShowDialog() != true)
-		{
-			return;
-		}
-		string text = (ResourcesDirExists() ? App.ResourcesDir : App.BaseDir);
-		OpenFolderDialog openFolderDialog = new OpenFolderDialog
-		{
-			Title = LocalizationService.Get("Options.Sound.SaveAudioTitle"),
-			Multiselect = false
-		};
+		if (!EnsureResourcesDirForMusic("Options.Sound.SelectNoResDirTitle")) return;
+
+		string selected = "";
 		try
 		{
-			if (!string.IsNullOrEmpty(text) && Directory.Exists(text))
-			{
-				openFolderDialog.InitialDirectory = text;
-			}
-		}
-		catch
-		{
-		}
-		if (openFolderDialog.ShowDialog() != true)
-		{
-			return;
-		}
-		string folderName = openFolderDialog.FolderName;
-		if (string.IsNullOrWhiteSpace(folderName))
-		{
-			return;
-		}
-		if (!App.IsDirectoryWritable(folderName))
-		{
-			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Format("Options.Sound.SaveNotWritableFormat", folderName), LocalizationService.Get("Main.Common.Hint"), MessageBoxButton.OK, MessageBoxImage.Exclamation);
-			return;
-		}
-		try
-		{
-			Directory.CreateDirectory(folderName);
-			App.ResourcesDir = folderName;
-			App.SaveSettings();
-			RefreshDirectoryUI();
-			string fileName = Path.GetFileName(openFileDialog.FileName);
-			string text2 = Path.Combine(folderName, fileName);
-			if (!string.Equals(openFileDialog.FileName, text2, StringComparison.OrdinalIgnoreCase))
-			{
-				File.Copy(openFileDialog.FileName, text2, overwrite: true);
-			}
-			App.LastMusicPath = fileName;
-			RuntimeLog.Info($"导入音频：{fileName} -> {folderName}");
-			bool isLoading = _isLoading;
-			_isLoading = true;
-			RefreshMusicList();
-			_isLoading = isLoading;
-			if (ComboMusic.Items.Contains(fileName))
-			{
-				ComboMusic.SelectedItem = fileName;
-			}
-			ChkMusic.IsChecked = true;
-			SaveMusicSettings();
-			ToastNotification.ShowSuccess(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Get("Options.Sound.ImportSuccess"));
+			var dialog = new MusicSelectDialog { Owner = Window.GetWindow(this) };
+			if (dialog.ShowDialog() == true) selected = dialog.SelectedPath;
 		}
 		catch (Exception ex)
 		{
-			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Format("Options.Sound.ImportFailedFormat", ex.Message), LocalizationService.Get("Main.Common.Error"), MessageBoxButton.OK, MessageBoxImage.Hand);
+			RuntimeLog.Error(ex, "打开更换音乐窗口失败");
+			return;
 		}
+
+		if (string.IsNullOrWhiteSpace(selected)) return;
+
+		App.MusicPlaybackFailed = false;
+		App.LastMusicPath = selected;
+		App.IsMusicEnabled = true;
+		App.SaveSettings();
+		MessageBus.Publish(new AppMessages.MusicSettingsChanged());
+		RefreshNowPlayingUI();
+		UpdateMusicControlsEnabled();
 	}
 
-	private void BtnRefreshMusic_Click(object sender, RoutedEventArgs e)
+	/// <summary>未指定资源文件夹时统一提示用户先创建或指定。</summary>
+	private bool EnsureResourcesDirForMusic(string titleKey)
 	{
-		RefreshMusicList();
-		if (!string.IsNullOrEmpty(_musicScanError))
-		{
-			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), _musicScanError, LocalizationService.Get("Options.Sound.ReadResFailedTitle"), MessageBoxButton.OK, MessageBoxImage.Exclamation);
-			return;
-		}
-		if (_musicDirMissing)
-		{
-			// 目录还没建时刷新是正常操作，给一句怎么做的提示就好
-			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this),
-				LocalizationService.Get("Options.Sound.NoResDirHint"), LocalizationService.Get("Main.Common.Hint"),
-				MessageBoxButton.OK, MessageBoxImage.Information);
-			return;
-		}
-		if (ComboMusic.Items.Count == 0)
-		{
-			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Format("Options.Sound.NoAudioInResFormat", App.ResourcesDir ?? LocalizationService.Get("Options.Common.NotSet")));
-			return;
-		}
-		ToastNotification.ShowSuccess(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Format("Options.Sound.SyncedAudiosFormat", ComboMusic.Items.Count));
-	}
+		if (MusicLibrary.HasResourcesDir()) return true;
 
-	private void ComboMusic_SelectionChanged(object sender, SelectionChangedEventArgs e)
-	{
-		if (!_isLoading && ComboMusic.SelectedItem != null)
-		{
-			App.LastMusicPath = ComboMusic.SelectedItem.ToString();
-			SaveMusicSettings();
-		}
+		CustomMessageBox.Show(Window.GetWindow(this),
+			LocalizationService.Get("Options.Sound.NoResDirPlaylistHint"),
+			LocalizationService.Get(titleKey), MessageBoxButton.OK, MessageBoxImage.Information);
+		return false;
 	}
 
 	private void ChkMusic_Click(object sender, RoutedEventArgs e)
@@ -3687,37 +3655,32 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 
 		if (ChkMusic.IsChecked == true)
 		{
-			if (!ResourcesDirExists())
+			if (!MusicLibrary.HasResourcesDir())
 			{
 				CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this),
-					LocalizationService.Get("Options.Sound.NoResDirHint"), LocalizationService.Get("Main.Common.Hint"),
+					LocalizationService.Get("Options.Sound.NoResDirPlaylistHint"), LocalizationService.Get("Main.Common.Hint"),
 					MessageBoxButton.OK, MessageBoxImage.Information);
 				ChkMusic.IsChecked = false;
 				UpdateMusicControlsEnabled();
 				return;
 			}
-			RefreshMusicList();
-			if (!string.IsNullOrEmpty(_musicScanError))
-			{
-				CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), _musicScanError, LocalizationService.Get("Options.Sound.ReadResFailedTitle"), MessageBoxButton.OK, MessageBoxImage.Exclamation);
-				ChkMusic.IsChecked = false;
-				UpdateMusicControlsEnabled();
-				return;
-			}
-			if (ComboMusic.Items.Count == 0)
+
+			List<string> tracks = MusicLibrary.Enumerate(App.ResourcesDir);
+			if (tracks.Count == 0)
 			{
 				CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Get("Options.Sound.NoAudio"), LocalizationService.Get("Main.Common.Hint"), MessageBoxButton.OK, MessageBoxImage.Exclamation);
 				ChkMusic.IsChecked = false;
 				UpdateMusicControlsEnabled();
 				return;
 			}
-			if (ComboMusic.SelectedItem == null)
-			{
-				ComboMusic.SelectedIndex = 0;
-			}
+
+			bool exists = tracks.Any(x => string.Equals(x, App.LastMusicPath, StringComparison.OrdinalIgnoreCase));
+			if (!exists) App.LastMusicPath = tracks[0];
+			App.MusicPlaybackFailed = false;
 		}
 		SaveMusicSettings();
 		UpdateMusicControlsEnabled();
+		RefreshNowPlayingUI();
 	}
 
 	private void UpdateMusicControlsEnabled()
@@ -3725,18 +3688,6 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		if (ChkMusic != null)
 		{
 			bool valueOrDefault = ChkMusic.IsChecked == true;
-			if (ComboMusic != null)
-			{
-				ComboMusic.IsEnabled = valueOrDefault;
-			}
-			if (BtnImportMusic != null)
-			{
-				BtnImportMusic.IsEnabled = true;
-			}
-			if (BtnRefreshMusic != null)
-			{
-				BtnRefreshMusic.IsEnabled = true;
-			}
 			if (SliderVolume != null)
 			{
 				SliderVolume.IsEnabled = valueOrDefault;
@@ -4055,7 +4006,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 			RefreshDirectoryUI();
 			bool isLoading = _isLoading;
 			_isLoading = true;
-			RefreshMusicList();
+			RefreshNowPlayingUI();
 			_isLoading = isLoading;
 			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Format("Options.System.ResUpdatedFormat", folderName));
 		}

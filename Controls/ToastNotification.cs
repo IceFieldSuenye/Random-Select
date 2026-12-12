@@ -74,9 +74,6 @@ namespace RandomDrawer
                 if (owner.Content is not Panel root) return;   // 没有可叠的根容器就不显示
 
                 message = (message ?? "").Trim();
-                string period = LocalizationService.Get("Common.SentenceEnd");
-                if (message.Length > 0 && !message.EndsWith(period, StringComparison.Ordinal))
-                    message += period;
 
                 // 同一窗口只保留一条：新的来了先把旧的收掉，避免叠在一起
                 RemoveLayer(owner);

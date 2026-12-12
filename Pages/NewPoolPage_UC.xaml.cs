@@ -1828,9 +1828,12 @@ private void UpdateCoverButtonText()
                 App.SaveSettings();
 
                 RuntimeLog.Info($"{(_editPoolName == null ? "创建卡池" : "修改卡池")}成功：{poolName}，目录={finalPoolDir}，条目={dtView.Table.Rows.Count}");
-                CustomMessageBox.Show(Window.GetWindow(this),
-                    _editPoolName == null ? LocalizationService.Format("NewPool.CreatedFormat", poolName) : LocalizationService.Get("NewPool.Saved"),
-                    LocalizationService.Get("NewPool.SuccessTitle"), MessageBoxButton.OK, MessageBoxImage.Information);
+
+                // 3.82.0-Snapshot-9：成功不再弹窗打断操作，改为窗口顶部吐司；只有失败才弹窗
+                ToastNotification.ShowSuccess(Window.GetWindow(this),
+                    _editPoolName == null
+                        ? LocalizationService.Format("NewPool.CreatedFormat", poolName)
+                        : LocalizationService.Get("NewPool.Saved"));
 
                 MessageBus.Publish(new AppMessages.PoolListChanged());
                 if (navigateBackOnSuccess) MessageBus.Publish(new AppMessages.NavigateBack());

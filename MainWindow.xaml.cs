@@ -47,6 +47,10 @@ namespace RandomDrawer
         /// <summary>当前卡池封面视频是否带声音（由主界面探测后通知）。</summary>
         private bool _coverAudioActive = false;
         private string _loadedMusicFullPath = "";
+        /// <summary>本次运行内确认无法播放的曲目（相对资源目录）；列表循环 / 随机播放会自动跳过。</summary>
+        private readonly HashSet<string> _brokenMusicTracks = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        /// <summary>当前自动切歌的目标曲目；为空表示本次加载来自用户主动选择。</summary>
+        private string _autoAdvancePath = "";
         private string _currentMusicPath = "";
         private bool _musicErrorShown = false;
         private bool _musicShouldPlay;
@@ -1925,14 +1929,27 @@ namespace RandomDrawer
             try { _musicPlayer.Volume = volume; } catch { }
 
             string newPath = path ?? "";
-            if (!string.Equals(_currentMusicPath, newPath, StringComparison.OrdinalIgnoreCase)) _musicErrorShown = false;
-            _currentMusicPath = newPath;
+            // 用户主动选了另一首（不是上一次自动切歌的目标）：清除自动切歌标记，失败时仍按主动选择处理
+            if (!string.Equals(newPath, _autoAdvancePath, StringComparison.OrdinalIgnoreCase))
+                _autoAdvancePath = "";
 
-            string fullPath = Path.Combine(App.ResourcesDir, newPath);
-            if (!File.Exists(fullPath))
+            bool pathChanged = !string.Equals(_currentMusicPath, newPath, StringComparison.OrdinalIgnoreCase);
+            if (pathChanged) _musicErrorShown = false;
+            _currentMusicPath = newPath;
+            if (pathChanged)
+                MessageBus.Publish(new AppMessages.CurrentMusicChanged(newPath));
+
+            string fullPath = MusicLibrary.GetFullPath(App.ResourcesDir, newPath);
+            if (string.IsNullOrWhiteSpace(fullPath) || !File.Exists(fullPath))
             {
                 try { _musicPlayer.Stop(); } catch { }
                 RuntimeLog.Warn("背景音乐文件不存在：" + newPath);
+                if (IsAutoAdvanceFailure(newPath))
+                {
+                    MarkBrokenTrack(newPath);
+                    SkipBrokenTrackAndContinue(newPath);
+                    return;
+                }
                 ShowMusicError(LocalizationService.Format("Main.Music.MissingFormat", newPath, fullPath));
                 return;
             }
@@ -1952,6 +1969,12 @@ namespace RandomDrawer
                 catch (Exception ex)
                 {
                     RuntimeLog.Error(ex, "背景音乐加载失败：" + newPath);
+                    if (IsAutoAdvanceFailure(newPath))
+                    {
+                        MarkBrokenTrack(newPath);
+                        SkipBrokenTrackAndContinue(newPath);
+                        return;
+                    }
                     ShowMusicError(LocalizationService.Format("Main.Music.LoadFailedFormat", newPath, ex.Message));
                     return;
                 }
@@ -1963,13 +1986,25 @@ namespace RandomDrawer
             if (!_musicShouldPlay || !App.IsMusicEnabled) return;
 
             try { _musicPlayer.Play(); }
-            catch (Exception ex) { ShowMusicError(LocalizationService.Format("Main.Music.PlayFailedFormat", newPath, ex.Message)); }
+            catch (Exception ex)
+            {
+                if (IsAutoAdvanceFailure(newPath))
+                {
+                    MarkBrokenTrack(newPath);
+                    SkipBrokenTrackAndContinue(newPath);
+                    return;
+                }
+                ShowMusicError(LocalizationService.Format("Main.Music.PlayFailedFormat", newPath, ex.Message));
+            }
         }
 
 
         private void MusicPlayer_MediaOpened(object sender, EventArgs e)
         {
             try { _musicPlayer.Volume = App.MusicVolume; } catch { }
+
+            // 能打开就说明这首可以播放，结束自动切歌的「目标」标记
+            _autoAdvancePath = "";
 
             // ★ 防止关闭音乐后，缓冲完成的 MediaOpened 又把声音播出来
             if (!_musicShouldPlay || !App.IsMusicEnabled) return;
@@ -1981,7 +2016,18 @@ namespace RandomDrawer
         private void MusicPlayer_MediaFailed(object sender, ExceptionEventArgs e)
         {
             string reason = e?.ErrorException?.Message ?? LocalizationService.Get("Main.Music.UnknownError");
-            ShowMusicError(LocalizationService.Format("Main.Music.PlayErrorFormat", _currentMusicPath, reason));
+            string failed = _currentMusicPath;
+            MarkBrokenTrack(failed);
+
+            // 3.82.0-Snapshot-12：列表循环 / 随机播放自动切到这首时，跳过它继续下一首，不弹窗也不停止播放；
+            // 只有用户主动选择的曲目失败才走错误提示。
+            if (App.IsMusicEnabled && IsAutoAdvanceFailure(failed))
+            {
+                SkipBrokenTrackAndContinue(failed);
+                return;
+            }
+
+            ShowMusicError(LocalizationService.Format("Main.Music.PlayErrorFormat", failed, reason));
         }
 
         private void MusicPlayer_MediaEnded(object sender, EventArgs e)
@@ -1989,30 +2035,155 @@ namespace RandomDrawer
             if (!_musicShouldPlay || !App.IsMusicEnabled) return;
             if (string.IsNullOrEmpty(_loadedMusicFullPath)) return;
 
+            // 3.82.0-Snapshot-12：按播放模式找下一首可播放的曲目，自动跳过本次运行内失败过的曲目
+            string next = MusicLibrary.GetNextPlayable(App.ResourcesDir, _currentMusicPath, App.MusicPlayMode, _brokenMusicTracks);
+
+            if (string.IsNullOrEmpty(next))
+            {
+                // 列表里已经没有任何可播放的曲目：停止并提示一次（不再静默）
+                HandleNoPlayableMusic();
+                return;
+            }
+
+            if (string.Equals(next, _currentMusicPath, StringComparison.OrdinalIgnoreCase))
+            {
+                // 单曲循环，或列表里没有其它可切换的曲目：从头重播当前曲目
+                try
+                {
+                    _musicPlayer.Stop();
+                    _musicPlayer.Position = TimeSpan.Zero;
+                    _musicPlayer.Play();
+                    UpdateMusicMuteState();
+                }
+                catch { }
+                return;
+            }
+
+            RuntimeLog.Info("背景音乐自动切换：" + next);
+            App.LastMusicPath = next;
+            App.SaveSettings();
+
+            // 防抖计时器里可能还留着上一首的待应用路径，这里同步成新曲目
+            _musicPendingPath = next;
+            _autoAdvancePath = next;
+            ApplyBackgroundMusic(next, App.IsMusicEnabled, App.MusicVolume, App.IsMuted);
+        }
+
+        // ================================================================
+        // 3.82.0-Snapshot-12：自动切歌时跳过无法播放的曲目
+        // ================================================================
+
+        private bool IsAutoAdvanceFailure(string path)
+        {
+            return !string.IsNullOrEmpty(_autoAdvancePath)
+                   && !string.IsNullOrEmpty(path)
+                   && string.Equals(_autoAdvancePath, path, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private void MarkBrokenTrack(string path)
+        {
+            string track = (path ?? "").Trim();
+            if (track.Length == 0) return;
+            if (_brokenMusicTracks.Add(track))
+                RuntimeLog.Warn("背景音乐无法播放，本次运行内跳过：" + track);
+        }
+
+        /// <summary>自动切歌遇到坏曲目：记录后继续找下一首可播放的；有下一首时用顶部吐司提示已跳过，全不可播时停止并提示。</summary>
+        private void SkipBrokenTrackAndContinue(string failedPath)
+        {
+            _autoAdvancePath = "";
+
+            string next = MusicLibrary.GetNextPlayable(App.ResourcesDir, failedPath, App.MusicPlayMode, _brokenMusicTracks);
+            if (string.IsNullOrEmpty(next)
+                || string.Equals(next, failedPath, StringComparison.OrdinalIgnoreCase))
+            {
+                HandleNoPlayableMusic();
+                return;
+            }
+
+            NotifySkippedTrack(failedPath);
+            RuntimeLog.Info("背景音乐跳过无法播放的曲目，继续播放：" + next);
+            App.LastMusicPath = next;
+            App.SaveSettings();
+
+            _musicPendingPath = next;
+            _autoAdvancePath = next;
+            ApplyBackgroundMusic(next, App.IsMusicEnabled, App.MusicVolume, App.IsMuted);
+        }
+
+        /// <summary>3.82.0-Snapshot-13：自动跳过无法播放的曲目时给出顶部吐司，不打断操作。</summary>
+        private void NotifySkippedTrack(string failedPath)
+        {
+            try
+            {
+                string name = MusicLibrary.GetDisplayName(App.ResourcesDir, failedPath);
+                if (string.IsNullOrWhiteSpace(name)) name = Path.GetFileName(failedPath ?? "");
+                if (string.IsNullOrWhiteSpace(name)) name = LocalizationService.Get("Main.Music.UnknownError");
+                ToastNotification.ShowWarning(this, LocalizationService.Format("Main.Music.SkippedFormat", name), 2800);
+            }
+            catch { }
+        }
+
+        /// <summary>列表内没有可播放曲目：停止播放、关闭背景音乐并给出不打断的顶部提示。</summary>
+        private void HandleNoPlayableMusic()
+        {
+            RuntimeLog.Warn("背景音乐：播放列表中没有可播放的曲目");
+
+            _autoAdvancePath = "";
+            _musicShouldPlay = false;
+            _musicPendingPath = "";
+            _musicPendingEnabled = false;
+            _musicPendingMuted = true;
+            _currentMusicPath = "";
+            _loadedMusicFullPath = "";
             try
             {
                 _musicPlayer.Stop();
-                _musicPlayer.Position = TimeSpan.Zero;
-                _musicPlayer.Play();
-                UpdateMusicMuteState();
+                _musicPlayer.Close();
+                _musicPlayer.IsMuted = true;
             }
             catch { }
+
+            App.ClearFailedMusic();
+            MessageBus.Publish(new AppMessages.CurrentMusicChanged(""));
+            MessageBus.Publish(new AppMessages.MusicSettingsChanged());
+
+            ToastNotification.ShowWarning(this, LocalizationService.Get("Main.Music.NoPlayableHint"), 3600);
         }
 
         private void ShowMusicError(string message)
         {
             if (_musicErrorShown) return;
             _musicErrorShown = true;
+            MarkBrokenTrack(_currentMusicPath);
             RuntimeLog.Error(message);
 
             try
             {
                 Dispatcher.BeginInvoke(new Action(() =>
                 {
+                    // 3.82.0-Snapshot-11：播放失败（文件缺失 / 系统不支持该格式）后不再保留这首「正在播放」。
+                    // ★ 先清理状态并广播，再弹提示：弹窗出现时选项页 / 播放列表已经不再显示这首实际播不出来的文件。
+                    App.ClearFailedMusic();
+
+                    _musicShouldPlay = false;
+                    _musicPendingEnabled = false;
+                    _musicPendingPath = "";
+                    _musicPendingMuted = true;
+                    _currentMusicPath = "";
+                    _loadedMusicFullPath = "";
+                    try
+                    {
+                        _musicPlayer.Stop();
+                        _musicPlayer.Close();
+                        _musicPlayer.IsMuted = true;
+                    }
+                    catch { }
+
+                    MessageBus.Publish(new AppMessages.CurrentMusicChanged(""));
+                    MessageBus.Publish(new AppMessages.MusicSettingsChanged());
+
                     CustomMessageBox.Show(this, message, LocalizationService.Get("Main.Music.ErrorTitle"), MessageBoxButton.OK, MessageBoxImage.Warning);
-                    App.IsMusicEnabled = false;
-                    try { _musicPlayer.Stop(); } catch { }
-                    App.SaveSettings();
                     MessageBus.Publish(new AppMessages.NavigateTo("Options"));
                 }), DispatcherPriority.Background);
             }

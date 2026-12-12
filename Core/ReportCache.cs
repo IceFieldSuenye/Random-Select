@@ -84,6 +84,9 @@ namespace RandomDrawer
                 if (!string.Equals(payload.Stamp, Stamp(ticks), StringComparison.Ordinal)) return false;
 
                 var cached = payload.Data;
+                // 3.82.0-Snapshot-1：报告数据结构新增按日统计，旧缓存不能复用
+                // （JSON 里没有字段时 DataVersion 反序列化为 0，这里必须拒绝，否则折线图永远是空的）
+                if (cached.DataVersion != GachaReportData.CurrentDataVersion) return false;
                 // 明细行缓存文件被清理过：聚合数据还能用，但滚动时会缺行，直接判失效重新统计
                 if (!cached.IsSimple)
                 {
@@ -98,9 +101,14 @@ namespace RandomDrawer
             catch { return false; }
         }
 
-        /// <summary>3.79.0：缓存签名包含语言代码，切换语言后旧缓存自动失效，避免报告串语言。</summary>
+        /// <summary>
+        /// 3.79.0：缓存签名包含语言代码，切换语言后旧缓存自动失效，避免报告串语言。
+        /// 3.82.0-Snapshot-1：追加数据版本，升级后旧缓存（没有按日统计）自动作废。
+        /// </summary>
         private static string Stamp(long ticks)
-            => (ticks > 0 ? ticks.ToString() : "0") + "|" + LocalizationService.CurrentKey;
+            => (ticks > 0 ? ticks.ToString() : "0")
+               + "|" + LocalizationService.CurrentKey
+               + "|v" + GachaReportData.CurrentDataVersion;
 
         private static CachePayload ReadPayload(string file)
         {
@@ -123,6 +131,9 @@ namespace RandomDrawer
 
                 long ticks = HistoryFiles.GetLastWriteTicks(poolDir);
                 if (ticks <= 0) return;
+
+                // 写盘前统一盖版本号：分析器已经写过一次，这里兜底防止旧数据被再次存档
+                data.DataVersion = GachaReportData.CurrentDataVersion;
 
                 var payload = new CachePayload { Stamp = Stamp(ticks), Data = data };
                 string json = JsonSerializer.Serialize(payload, JsonOptions);

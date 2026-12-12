@@ -82,6 +82,17 @@ namespace RandomDrawer.Messaging
         }
 
         public sealed class MusicSettingsChanged { }
+
+        /// <summary>
+        /// 3.82.0-Snapshot-9：当前播放的背景音乐已切换（自动切歌或用户在播放列表 / 更换音乐中选取）。
+        /// Path 为相对资源目录的路径，空串表示没有曲目。
+        /// </summary>
+        public sealed class CurrentMusicChanged
+        {
+            public string Path { get; }
+            public CurrentMusicChanged(string path) { Path = path ?? ""; }
+        }
+
         public sealed class HistorySettingsChanged { }
         public sealed class UiOptionsChanged { }
 

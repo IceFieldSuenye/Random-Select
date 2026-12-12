@@ -77,6 +77,13 @@ namespace RandomDrawer
         public static bool IsHistoryDisabled = false;
         public static bool IsAnimationDisabled = false;
 
+        /// <summary>
+        /// 3.82.0-Snapshot-5：常规卡池抽取报告的显示方式（报告页顶部两档切换）。
+        /// rank = 抽取次数统计（条纹条）、share = 抽取次数占比（圆环图）。
+        /// 只对未启用高级抽卡规则的卡池生效；高级报告始终显示明细，不显示该切换。
+        /// </summary>
+        public static string ReportChartMode = "rank";
+
         // ------------------------------------------------------------------
         // 3.81：卡池列表的排序 / 筛选（本机全局设置）
         // 注意：收藏 / 自定义顺序 / 最近使用是「卡池目录」级的列表状态，
@@ -220,6 +227,27 @@ namespace RandomDrawer
         public static bool IsMusicEnabled = false;
         public static double MusicVolume = 0.5;
         public static bool IsMuted = false;
+
+        /// <summary>3.82.0-Snapshot-9：背景音乐播放模式（单曲循环 / 列表循环 / 随机播放）。</summary>
+        public static MusicPlayMode MusicPlayMode = RandomDrawer.MusicPlayMode.SingleLoop;
+
+        /// <summary>
+        /// 3.82.0-Snapshot-11：本次运行内是否发生过背景音乐播放失败（文件缺失 / 系统不支持该格式）。
+        /// 失败后「正在播放」行隐藏，直到用户重新选择曲目或再次开启背景音乐；不写入配置。
+        /// </summary>
+        public static bool MusicPlaybackFailed = false;
+
+        /// <summary>
+        /// 播放失败后的状态清理：关闭背景音乐、清空当前曲目并标记本次运行已失败，然后保存配置。
+        /// 主窗口在媒体加载 / 播放失败时调用；界面据此隐藏「正在播放」。
+        /// </summary>
+        public static void ClearFailedMusic()
+        {
+            IsMusicEnabled = false;
+            LastMusicPath = "";
+            MusicPlaybackFailed = true;
+            SaveSettings();
+        }
 
         /// <summary>3.77.0-snapshot-4：命令行带 --mute 时静音启动。</summary>
         public static bool MuteOnStartup = false;
@@ -727,6 +755,7 @@ namespace RandomDrawer
                 LastMusicPath = IniHelper.ReadValue("Music", "MusicPath", "", SettingsFile);
                 IsMusicEnabled = IniHelper.ReadBool("Music", "EnableMusic", false, SettingsFile);
                 IsMuted = IniHelper.ReadBool("Music", "IsMuted", false, SettingsFile);
+                MusicPlayMode = MusicLibrary.ParseMode(IniHelper.ReadValue("Music", "PlayMode", "single", SettingsFile));
                 MuteWhenUnfocused = IniHelper.ReadBool("Music", "MuteWhenUnfocused", true, SettingsFile);
                 // ★ 解析失败时回落到默认 50，而不是静默变成 0（0 = 静音，用户会以为「没声音」）
                 if (!double.TryParse(IniHelper.ReadValue("Music", "Volume", "50", SettingsFile), out double vol))
@@ -828,6 +857,11 @@ namespace RandomDrawer
                     CustomOrderStarTip = IniHelper.ReadBool("UI", "CustomOrderStarTip", true, SettingsFile);
                 }
                 catch { }
+
+                // 3.82.0-Snapshot-5：常规报告的显示方式（rank / share；旧配置的 list 一律回落 rank）
+                string reportMode = IniHelper.ReadValue("UI", "ReportChartMode", "rank", SettingsFile) ?? "rank";
+                reportMode = reportMode.Trim().ToLowerInvariant();
+                ReportChartMode = reportMode == "share" ? "share" : "rank";
 
                 MainBackgroundBlur = IniHelper.ReadBool("UI", "MainBackgroundBlur", false, SettingsFile);
                 if (!double.TryParse(IniHelper.ReadValue("UI", "MainBackgroundBlurRadius", "45", SettingsFile), out MainBackgroundBlurRadius))
@@ -992,6 +1026,7 @@ namespace RandomDrawer
                 IniHelper.WriteBool("State", "IsHistoryDisabled", IsHistoryDisabled, SettingsFile);
                 IniHelper.WriteBool("State", "IsAnimationDisabled", IsAnimationDisabled, SettingsFile);
                 IniHelper.WriteValue("Music", "MusicPath", LastMusicPath ?? "", SettingsFile);
+                IniHelper.WriteValue("Music", "PlayMode", MusicLibrary.ModeToValue(MusicPlayMode), SettingsFile);
 
                 // 3.77.0-snapshot-4：--mute 只影响本次运行，写配置时把用户原来的开关还原回去
                 bool musicEnabledToSave = IsMusicEnabled;
@@ -1050,6 +1085,8 @@ namespace RandomDrawer
                     IniHelper.WriteBool("UI", "CustomOrderStarTip", CustomOrderStarTip, SettingsFile);
                 }
                 catch { }
+                // 3.82.0-Snapshot-5：常规报告显示方式（rank / share）
+                IniHelper.WriteValue("UI", "ReportChartMode", ReportChartMode == "share" ? "share" : "rank", SettingsFile);
                 IniHelper.WriteValue("UI", "Language", LanguageName ?? "简体中文", SettingsFile);
                 IniHelper.WriteValue("UI", "LanguageRegion", LanguageRegion ?? "中国大陆", SettingsFile);
                 IniHelper.WriteValue("UI", "FallbackLanguage", FallbackLanguageName ?? "简体中文", SettingsFile);

@@ -47,6 +47,85 @@ namespace RandomDrawer
                     UpdateStripeAnimations();
                 };
             }
+
+            // 3.82.0-Snapshot-3：窗口宽度变化会改变段宽，选中块要跟着重新定位（不播动画）
+            if (ViewModeTrack != null)
+            {
+                ViewModeTrack.SizeChanged += (s, e) =>
+                {
+                    if (ViewModeHost == null || ViewModeHost.Visibility != Visibility.Visible) return;
+                    // 正在播放滑动动画时不要强行定位，否则动画会被立即覆盖
+                    if (ModeIndicatorShift != null && ModeIndicatorShift.HasAnimatedProperties) return;
+                    ApplyModeIndicator(_currentMode, animate: false);
+                };
+            }
+
+            // 3.82.0-Snapshot-4：图例区域高度变化时重算列数（1 列 → 2 列）
+            if (ShareLegendScroll != null)
+            {
+                ShareLegendScroll.SizeChanged += (s, e) =>
+                {
+                    if (ShareViewHost == null || ShareViewHost.Visibility != Visibility.Visible) return;
+                    if (_exportMode) return;
+                    LayoutShareLegend();
+                };
+                // 3.82.0-Snapshot-10：图例滚动时同步贴边滚动条
+                ShareLegendScroll.ScrollChanged += OnShareLegendScrollChanged;
+            }
+
+            // 3.82.0-Snapshot-5：底部按钮区遮罩与正文底部留白按实际高度计算，减少按钮上方的空白
+            if (BottomBar != null)
+            {
+                BottomBar.SizeChanged += (s, e) => UpdateBottomBarMetrics();
+            }
+
+            // 3.82.0-Snapshot-7：圆环扇区悬浮 → 对应图例项高亮并滚动到可见
+            if (ShareChart != null)
+            {
+                ShareChart.SliceHovered -= OnShareSliceHovered;
+                ShareChart.SliceHovered += OnShareSliceHovered;
+            }
+        }
+
+        /// <summary>圆环悬浮扇区变化：给对应图例行加主题深色背景，并滚动到可见。</summary>
+        private void OnShareSliceHovered(int index)
+        {
+            try
+            {
+                for (int i = 0; i < _shareLegendRows.Count; i++)
+                {
+                    var row = _shareLegendRows[i];
+                    if (row == null) continue;
+
+                    if (i == index) row.SetResourceReference(Border.BackgroundProperty, "Bg_CCE8FF");
+                    else row.ClearValue(Border.BackgroundProperty);
+                }
+
+                if (index >= 0 && index < _shareLegendRows.Count)
+                    _shareLegendRows[index].BringIntoView();
+            }
+            catch { }
+        }
+
+        /// <summary>
+        /// 滚动区底部留出按钮区高度、正文底部只留 8px：
+        /// 内容可以一直滚到按钮正上方（不再有「滚不到的空带」），按钮区也不会被内容穿过。
+        /// </summary>
+        private void UpdateBottomBarMetrics()
+        {
+            try
+            {
+                if (BottomBar == null || ReportScroll == null || ReportContent == null) return;
+
+                double barHeight = BottomBar.ActualHeight;
+                if (barHeight <= 1) barHeight = 82;
+
+                double bottomSpace = Math.Ceiling(barHeight + 18);
+                ReportScroll.Margin = new Thickness(0, 0, 0, bottomSpace);
+                ReportContent.Margin = new Thickness(30, 24, 30, 8);
+                ShareViewHost.Margin = new Thickness(30, 108, 0, bottomSpace);
+            }
+            catch { }
         }
 
         /// <summary>把报告正文滚回顶部（进入页面 / 每次刷新报告时调用，不记忆上次位置）。</summary>
@@ -264,9 +343,83 @@ namespace RandomDrawer
                 if (Math.Abs(PageScrollBar.Value - ReportScroll.VerticalOffset) > 0.5)
                     PageScrollBar.Value = ReportScroll.VerticalOffset;
 
-                PageScrollBar.Visibility = (max > 1 && ReportPanel.Visibility == Visibility.Visible)
+                // 3.82.0-Snapshot-10：占比视图右侧显示图例滚动条，页面滚动条让位，避免两条重叠
+                bool shareMode = _currentMode == "share" && _reportData != null && _reportData.IsSimple
+                                 && ShareViewHost != null && ShareViewHost.Visibility == Visibility.Visible;
+                PageScrollBar.Visibility = (!shareMode && max > 1 && ReportPanel.Visibility == Visibility.Visible)
                     ? Visibility.Visible
                     : Visibility.Collapsed;
+            }
+            catch { }
+        }
+
+        // ================================================================
+        // 3.82.0-Snapshot-10：占比视图图例滚动条（独立贴靠窗口右边缘）
+        // ================================================================
+
+        private bool _syncingShareLegendBar;
+
+        private void ShareLegendBar_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+        {
+            try
+            {
+                if (_syncingShareLegendBar || ShareLegendScroll == null) return;
+                if (Math.Abs(ShareLegendScroll.VerticalOffset - ShareLegendBar.Value) > 0.5)
+                {
+                    _syncingShareLegendBar = true;
+                    try { ShareLegendScroll.ScrollToVerticalOffset(ShareLegendBar.Value); }
+                    finally { _syncingShareLegendBar = false; }
+                }
+            }
+            catch { }
+        }
+
+        private void OnShareLegendScrollChanged(object sender, ScrollChangedEventArgs e)
+        {
+            UpdateShareLegendBar();
+        }
+
+        /// <summary>
+        /// 把贴边滚动条与图例滚动区同步：范围 / 视口 / 当前值 / 高度。
+        /// 图例不需要滚动或不在占比视图时隐藏。
+        /// </summary>
+        private void UpdateShareLegendBar()
+        {
+            try
+            {
+                if (ShareLegendBar == null || ShareLegendScroll == null) return;
+
+                bool active = ShareViewHost != null
+                              && ShareViewHost.Visibility == Visibility.Visible
+                              && !_shareHostMoved
+                              && _currentMode == "share"
+                              && _reportData != null
+                              && _reportData.IsSimple
+                              && ReportPanel.Visibility == Visibility.Visible;
+                if (!active)
+                {
+                    ShareLegendBar.Visibility = Visibility.Collapsed;
+                    return;
+                }
+
+                double max = Math.Max(0, ShareLegendScroll.ScrollableHeight);
+                double viewport = Math.Max(1, ShareLegendScroll.ViewportHeight);
+                ShareLegendBar.Maximum = max;
+                ShareLegendBar.ViewportSize = viewport;
+                ShareLegendBar.LargeChange = viewport;
+                ShareLegendBar.SmallChange = 48;
+
+                if (Math.Abs(ShareLegendBar.Value - ShareLegendScroll.VerticalOffset) > 0.5)
+                {
+                    _syncingShareLegendBar = true;
+                    try { ShareLegendBar.Value = ShareLegendScroll.VerticalOffset; }
+                    finally { _syncingShareLegendBar = false; }
+                }
+
+                double height = ShareLegendScroll.ActualHeight;
+                if (height > 1) ShareLegendBar.Height = height;
+
+                ShareLegendBar.Visibility = max > 1 ? Visibility.Visible : Visibility.Collapsed;
             }
             catch { }
         }
@@ -551,6 +704,8 @@ namespace RandomDrawer
             {
                 if (VirtualHost != null) VirtualHost.Visibility = Visibility.Collapsed;
                 if (ExportHost != null) ExportHost.Visibility = Visibility.Visible;
+                // 3.82.0-Snapshot-1：图表一律按终态入图，避免截到动画中间帧
+                ForceChartComplete();
             }
             catch { }
         }
@@ -662,6 +817,9 @@ namespace RandomDrawer
             try
             {
                 if (EntriesHost != null) EntriesHost.Children.Clear();
+                // 3.82.0-Snapshot-2：清掉排行行与圆环数据，避免下次进来闪一帧旧内容
+                ClearShareChart();
+                try { if (RankRows != null) RankRows.Children.Clear(); } catch { }
                 // 3.79.1-Snapshot-3：离开报告页释放虚拟化行、分段缓存与头像位图，
                 // 避免几万行报告的图像/元素在页面缓存里常驻。
                 if (VirtualHost != null) VirtualHost.Children.Clear();
@@ -730,6 +888,7 @@ namespace RandomDrawer
             ReportPanel.Visibility = Visibility.Collapsed;
             ReportPanel.Opacity = 0;
             ReportTransform.Y = 40;
+            UpdateShareLegendBar();
 
             string poolDir = App.LastSelectedPoolDir ?? "";
             string poolName = string.IsNullOrEmpty(poolDir) ? "" : Path.GetFileName(poolDir);
@@ -1083,6 +1242,7 @@ namespace RandomDrawer
             _rowTops.Clear();
             _rowTopsWidth = -1;
             _lastStripeOffset = double.NaN;
+            _modeSwitched = false;   // 重新加载报告时第一次定位不播滑动动画
             TxtTitle.Text = string.IsNullOrEmpty(data.Title) ? LocalizationService.Get("GachaReport.Insufficient") : data.Title;
             TxtPoolLine.Text = string.IsNullOrEmpty(data.PoolName) ? "" : LocalizationService.Format("GachaReport.PoolFormat", data.PoolName);
 
@@ -1131,6 +1291,8 @@ namespace RandomDrawer
                 EntriesHost.Visibility = Visibility.Visible;
                 EntriesHost.HorizontalAlignment = HorizontalAlignment.Center;
                 EntriesHost.MaxWidth = 720;
+                // 外边距统一由 XAML 负责；高级报告分支给 EntriesHost 设过 12，这里必须复位
+                EntriesHost.Margin = new Thickness(0, 20, 0, 0);
             }
             else
             {
@@ -1161,6 +1323,9 @@ namespace RandomDrawer
                     EntriesHost.Margin = new Thickness(0, 12, 0, 0);
                 }
             }
+
+            // 3.82.0-Snapshot-2：常规报告按右上角切换决定显示列表 / 条纹排行 / 圆环占比
+            ApplyReportView(data);
 
             if (data.IsSimple)
             {
@@ -1205,6 +1370,696 @@ namespace RandomDrawer
             for (int i = data.Entries.Count - 1; i >= 0; i--)
                 rows.Add(BuildEntryRow(data, data.Entries[i], showBadge: data.HasUp));
             AddRowsBatched(rows);
+        }
+
+        // ================================================================
+        // 3.82.0-Snapshot-5：常规报告的显示方式（抽取次数统计 / 抽取次数占比）
+        // ================================================================
+        private static string NormalizeReportMode(string mode)
+        {
+            string m = (mode ?? "").Trim().ToLowerInvariant();
+            return m == "share" ? "share" : "rank";
+        }
+
+        private bool _modeSwitched;
+        private string _currentMode = "rank";
+
+        /// <summary>按报告类型与当前模式切换两块内容；高级报告显示原标题，不显示切换。</summary>
+        private void ApplyReportView(GachaReportData data)
+        {
+            try
+            {
+                if (ViewModeHost == null || EntriesHost == null || ChartHost == null || ShareViewHost == null) return;
+
+                bool simple = data != null && data.IsSimple;
+                if (!simple)
+                {
+                    // 高级报告：明细由原逻辑挂载；标题显示原标题，切换与图表内容收起
+                    ViewModeHost.Visibility = Visibility.Collapsed;
+                    TxtTitle.Visibility = Visibility.Visible;
+                    ChartHost.Visibility = Visibility.Collapsed;
+                    ShareViewHost.Visibility = Visibility.Collapsed;
+                    ResetRankState();
+                    UpdateShareLegendBar();
+                    return;
+                }
+
+                // 常规报告：切换控件取代标题
+                ViewModeHost.Visibility = Visibility.Visible;
+                TxtTitle.Visibility = Visibility.Collapsed;
+
+                // 3.82.0-Snapshot-5 修正：只有「重新加载报告后的第一次定位」不播动画；
+                // 之前漏了把标志置 true，导致每次切换都是 animate=false（滑块从不滑动）。
+                bool animateIndicator = _modeSwitched;
+                _modeSwitched = true;
+
+                string mode = NormalizeReportMode(App.ReportChartMode);
+                _currentMode = mode;
+                UpdateModeTitleText(mode);
+
+                bool isShare = mode == "share";
+
+                // 两块内容互斥（常规报告不再有列表视图；EntriesHost 只留给高级报告）
+                EntriesHost.Visibility = Visibility.Collapsed;
+                ChartHost.Visibility = isShare ? Visibility.Collapsed : Visibility.Visible;
+                ShareViewHost.Visibility = isShare ? Visibility.Visible : Visibility.Collapsed;
+
+                if (isShare)
+                {
+                    ResetRankState();
+                    BuildShareChart(data);
+                    FadeInReportContent(ShareViewHost);
+                }
+                else
+                {
+                    BuildRankRows(data);
+                    FadeInReportContent(ChartHost);
+                }
+
+                UpdateShareLegendBar();
+                UpdatePageScrollBar();
+
+                ApplyModeIndicator(mode, animate: animateIndicator);
+
+                // 布局尚未完成时（首次显示）才延迟校正；不能在每次切换后强制定位，否则会覆盖滑动动画
+                bool needsLayoutFix = ViewModeTrack != null && ViewModeTrack.ActualWidth <= 1;
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    if (needsLayoutFix && ViewModeTrack != null && ViewModeTrack.ActualWidth > 1)
+                        ApplyModeIndicator(_currentMode, animate: false);
+                    if (_currentMode == "share") LayoutShareLegend();
+                    UpdateStripeAnimations();
+                }), DispatcherPriority.Loaded);
+            }
+            catch { }
+        }
+
+        /// <summary>清掉排行行与它们的斜纹动画（避免隐藏后仍被坐标缓存引用）。</summary>
+        private void ResetRankState()
+        {
+            try
+            {
+                if (RankRows != null) RankRows.Children.Clear();
+                _stripeAnimations.Clear();
+                _runningStripes.Clear();
+                _rowTops.Clear();
+                _rowTopsWidth = -1;
+            }
+            catch { }
+        }
+
+        /// <summary>标题位置显示当前模式的文字（运行时隐藏，仅导出长图时显示）。</summary>
+        private void UpdateModeTitleText(string mode)
+        {
+            try { TxtTitle.Text = ReportModeTitle(mode); } catch { }
+        }
+
+        private static string ReportModeTitle(string mode)
+            => LocalizationService.Get(mode == "share" ? "GachaReport.ViewMode.Share" : "GachaReport.ViewMode.Rank");
+
+        /// <summary>
+        /// 选中块滑到目标段（200ms 匀加速-减速）；同时刷新两段文字颜色。
+        /// ★ 从「当前实际位置」出发：切回第一段时目标为 0，旧写法把起点也设成 0，等于没有滑动。
+        /// ★ 禁用动画时直接定位（与其它过渡一致）。
+        /// </summary>
+        private void ApplyModeIndicator(string mode, bool animate)
+        {
+            try
+            {
+                if (ViewModeTrack == null || ModeIndicator == null || ModeIndicatorShift == null) return;
+
+                int index = mode == "share" ? 1 : 0;
+                double segment = ViewModeTrack.ActualWidth / 2.0;
+                double target = segment * index;
+
+                // 动画进行中时 X 的 GetValue 返回当前动画值；先记下来，再从该值出发
+                double current = ModeIndicatorShift.X;
+                ModeIndicatorShift.BeginAnimation(TranslateTransform.XProperty, null);
+
+                if (segment <= 1 || !animate || App.IsAnimationDisabled)
+                {
+                    ModeIndicatorShift.X = target;
+                }
+                else
+                {
+                    ModeIndicatorShift.X = current;
+                    var anim = new DoubleAnimation(current, target, TimeSpan.FromMilliseconds(200))
+                    {
+                        EasingFunction = new CubicEase { EasingMode = EasingMode.EaseInOut }
+                    };
+                    ModeIndicatorShift.BeginAnimation(TranslateTransform.XProperty, anim);
+                }
+
+                var buttons = new[] { BtnModeRank, BtnModeShare };
+                var tags = new[] { "rank", "share" };
+                for (int i = 0; i < buttons.Length; i++)
+                {
+                    if (buttons[i] == null) continue;
+                    buttons[i].SetResourceReference(Control.ForegroundProperty,
+                        string.Equals(tags[i], mode, StringComparison.Ordinal) ? "Fg_FFFFFF" : "Fg_666666");
+                }
+            }
+            catch { }
+        }
+
+        /// <summary>内容切换的淡入（180ms）；禁用动画时直接终态。</summary>
+        private void FadeInReportContent(FrameworkElement target)
+        {
+            try
+            {
+                if (target == null) return;
+                target.BeginAnimation(OpacityProperty, null);
+                if (App.IsAnimationDisabled)
+                {
+                    target.Opacity = 1;
+                    return;
+                }
+                target.Opacity = 0;
+                var anim = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(180))
+                {
+                    EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+                };
+                target.BeginAnimation(OpacityProperty, anim);
+            }
+            catch { }
+        }
+
+        private void ModeButton_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                if (sender is not Button button || button.Tag is not string tag) return;
+
+                string mode = NormalizeReportMode(tag);
+                if (string.Equals(mode, NormalizeReportMode(App.ReportChartMode), StringComparison.Ordinal)) return;
+
+                App.ReportChartMode = mode;
+                App.SaveSettings();
+                if (_reportData != null) ApplyReportView(_reportData);
+            }
+            catch { }
+        }
+
+        private List<GachaReportEntry> _shareEntries = new List<GachaReportEntry>();
+        private readonly List<Border> _shareLegendRows = new List<Border>();
+
+        /// <summary>把全部对象填入圆环图与右侧图例（3.82.0-Snapshot-4 起不再合并「其它」）。</summary>
+        private void BuildShareChart(GachaReportData data)
+        {
+            var entries = data?.Entries ?? new List<GachaReportEntry>();
+            _shareEntries = entries;
+
+            var values = new List<double>(entries.Count);
+            foreach (var entry in entries) values.Add(Math.Max(0, entry.Pulls));
+
+            ShareChart.Values = values;
+            // 3.82.0-Snapshot-5：中心显示「总次数 / 抽取次数」，不再拼「共 N 次抽取」
+            ShareChart.CenterCaption = LocalizationService.Get("GachaReport.Chart.CountLabel");
+            LayoutShareLegend();
+            ShareChart.PlayEntrance();
+        }
+
+        /// <summary>
+        /// 右侧图例排布：优先 1 列；1 列放不下改 2 列（两列数量平均）；2 列仍放不下时由 ScrollViewer 出滚动条。
+        /// 3.82.0-Snapshot-7：每列是一个 Auto 宽度的 Grid（色块 / 名称 / 百分比各占一列），整体居中，不再强行铺满。
+        /// </summary>
+        private void LayoutShareLegend()
+        {
+            try
+            {
+                if (ShareLegendHost == null || ShareLegendScroll == null) return;
+                ShareLegendHost.Children.Clear();
+                ShareLegendHost.ColumnDefinitions.Clear();
+                ShareLegendHost.RowDefinitions.Clear();
+                _shareLegendRows.Clear();
+
+                var entries = _shareEntries ?? new List<GachaReportEntry>();
+                int n = entries.Count;
+                if (n == 0)
+                {
+                    ShareLegendHost.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    ShareLegendHost.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                    var tip = new TextBlock
+                    {
+                        Text = LocalizationService.Get("GachaReport.Chart.NotEnough"),
+                        FontSize = 12,
+                        Foreground = ThemeManager.GetBrush("Fg_999999"),
+                        Margin = new Thickness(0, 8, 0, 8)
+                    };
+                    ShareLegendHost.Children.Add(tip);
+                    UpdateShareLegendBar();
+                    return;
+                }
+
+                const double itemHeight = 30;
+                double total = 0;
+                foreach (var entry in entries) total += Math.Max(0, entry.Pulls);
+                if (total <= 0) total = 1;
+
+                // 可用高度：固定层正常显示时按窗口高度限制（内容多才滚动）；
+                // 导出长图时（固定层已并入正文）不限制高度，图例必须完整展开，否则长图只截到可见部分。
+                bool exporting = _shareHostMoved;
+                double available;
+                if (exporting)
+                {
+                    ShareLegendScroll.ClearValue(FrameworkElement.MaxHeightProperty);
+                    ShareLegendScroll.ClearValue(FrameworkElement.HeightProperty);
+                    available = double.PositiveInfinity;
+                }
+                else
+                {
+                    double hostHeight = ShareViewHost.ActualHeight;
+                    if (hostHeight > 1) ShareLegendScroll.MaxHeight = Math.Max(120, hostHeight - 8);
+
+                    available = ShareLegendScroll.MaxHeight;
+                    if (available <= 1 || double.IsInfinity(available)) available = ShareLegendScroll.ActualHeight;
+                    if (available <= 1) available = 420;
+                }
+
+                int cols = 1;
+                int rows = n;
+                if (exporting)
+                {
+                    // 导出：较长列表固定 2 列，宽度仍在 640 以内，长图高度更紧凑
+                    if (n > 12)
+                    {
+                        cols = 2;
+                        rows = (int)Math.Ceiling(n / 2.0);
+                    }
+                }
+                else if (n * itemHeight > available)
+                {
+                    cols = 2;
+                    rows = (int)Math.Ceiling(n / 2.0);
+                }
+
+                // 外层：每列一个 Auto 宽的 Grid，整体水平居中
+                for (int c = 0; c < cols; c++)
+                    ShareLegendHost.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                ShareLegendHost.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+                for (int c = 0; c < cols; c++)
+                {
+                    var columnGrid = new Grid { Margin = new Thickness(0, 0, cols > 1 && c == 0 ? 32 : 0, 0) };
+                    columnGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) });
+                    columnGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    columnGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
+                    columnGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(44) });
+                    for (int r = 0; r < rows; r++)
+                        columnGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(itemHeight) });
+
+                    for (int r = 0; r < rows; r++)
+                    {
+                        int i = c * rows + r;
+                        if (i >= n) break;
+                        AddLegendRow(columnGrid, r, i, entries[i], n, total);
+                    }
+
+                    Grid.SetColumn(columnGrid, c);
+                    ShareLegendHost.Children.Add(columnGrid);
+                }
+
+                // 图例尺寸 / 列数变化后同步贴边滚动条
+                UpdateShareLegendBar();
+            }
+            catch { }
+        }
+
+        /// <summary>图例单行：整行背景（悬浮高亮用）+ 色块 + 名称 + 百分比（百分比单独一列、右对齐）。</summary>
+        private void AddLegendRow(Grid columnGrid, int row, int index, GachaReportEntry entry, int count, double total)
+        {
+            var background = new Border
+            {
+                CornerRadius = new CornerRadius(6),
+                IsHitTestVisible = false
+            };
+            Grid.SetRow(background, row);
+            Grid.SetColumn(background, 0);
+            Grid.SetColumnSpan(background, 4);
+            columnGrid.Children.Add(background);
+            _shareLegendRows.Add(background);
+
+            var swatch = new Border
+            {
+                Width = 10,
+                Height = 10,
+                CornerRadius = new CornerRadius(3),
+                Background = new SolidColorBrush(ReportChart.GetSliceColor(index, count)),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetRow(swatch, row);
+            Grid.SetColumn(swatch, 0);
+            columnGrid.Children.Add(swatch);
+
+            var name = new TextBlock
+            {
+                Text = entry.Name ?? "",
+                FontSize = 13,
+                Foreground = NameBrushFor(entry),
+                VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                MaxWidth = 180,
+                Margin = new Thickness(8, 0, 0, 0)
+            };
+            Grid.SetRow(name, row);
+            Grid.SetColumn(name, 1);
+            columnGrid.Children.Add(name);
+
+            double pct = total > 0 ? Math.Max(0, entry.Pulls) * 100.0 / total : 0;
+            var percent = new TextBlock
+            {
+                Text = string.Format(CultureInfo.CurrentCulture, "{0:0.#}%", pct),
+                FontSize = 12,
+                Foreground = ThemeManager.GetBrush("Fg_888888"),
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetRow(percent, row);
+            Grid.SetColumn(percent, 3);
+            columnGrid.Children.Add(percent);
+        }
+
+        private void ClearShareChart()
+        {
+            try
+            {
+                ShareChart.Values = Array.Empty<double>();
+                _shareEntries = new List<GachaReportEntry>();
+                _shareLegendRows.Clear();
+                if (ShareLegendHost != null) ShareLegendHost.Children.Clear();
+                UpdateShareLegendBar();
+            }
+            catch { }
+        }
+
+        /// <summary>次数排行：全部对象，条纹条复用高级报告的斜纹进度条样式，但没有灰色底槽。</summary>
+        private void BuildRankRows(GachaReportData data)
+        {
+            try
+            {
+                RankRows.Children.Clear();
+                _stripeAnimations.Clear();
+                _runningStripes.Clear();
+                _rowTops.Clear();
+                _rowTopsWidth = -1;
+
+                RankRows.Visibility = Visibility.Visible;
+
+                var entries = data?.Entries ?? new List<GachaReportEntry>();
+                int count = entries.Count;
+                if (count == 0)
+                {
+                    RankRows.Children.Add(new TextBlock
+                    {
+                        Text = LocalizationService.Get("GachaReport.Chart.NotEnough"),
+                        FontSize = 12,
+                        Foreground = ThemeManager.GetBrush("Fg_999999"),
+                        Margin = new Thickness(0, 10, 0, 10),
+                        HorizontalAlignment = HorizontalAlignment.Center
+                    });
+                    return;
+                }
+
+                double max = Math.Max(1, entries[0].Pulls);
+                // 3.82.0-Snapshot-8：只要有一个对象有头像就统一留出头像列，保证名称对齐；
+                // 全部都没有头像时不占位。
+                bool showAvatar = entries.Any(e => e != null && e.HasAvatar);
+                for (int i = 0; i < count; i++)
+                    RankRows.Children.Add(BuildRankRow(i + 1, entries[i], max, showAvatar));
+            }
+            catch { }
+        }
+
+        /// <summary>
+        /// 排行单行：头像（有则显示）+ 序号 + 名称 + 条纹条；次数优先写在条纹条内部，
+        /// 条太短放不下时移到条外右侧（不为了放字而强行加长条）。
+        /// </summary>
+        private FrameworkElement BuildRankRow(int index, GachaReportEntry entry, double max, bool showAvatar)
+        {
+            var row = new Grid
+            {
+                Margin = new Thickness(0, 5, 0, 5),
+                MinHeight = showAvatar ? 42 : 34
+            };
+
+            int column = 0;
+
+            // 头像列：有头像时显示 32×32 圆角图，没有头像的行留空，保证名称列对齐
+            if (showAvatar)
+            {
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(44) });
+
+                if (entry != null && entry.HasAvatar)
+                {
+                    var avatar = new Border
+                    {
+                        Width = 32,
+                        Height = 32,
+                        CornerRadius = new CornerRadius(8),
+                        ClipToBounds = true,
+                        HorizontalAlignment = HorizontalAlignment.Left,
+                        VerticalAlignment = VerticalAlignment.Center
+                    };
+                    try { avatar.Background = CreateAvatarBrush(entry.AvatarPath, avatar); }
+                    catch { }
+                    Grid.SetColumn(avatar, 0);
+                    row.Children.Add(avatar);
+                }
+
+                column = 1;
+            }
+
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(176) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            // 序号 + 名称
+            var namePanel = new Grid { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
+            namePanel.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(22) });
+            namePanel.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            var rank = new TextBlock
+            {
+                Text = index.ToString(),
+                FontSize = 11,
+                Foreground = ThemeManager.GetBrush("Fg_999999"),
+                VerticalAlignment = VerticalAlignment.Center,
+                TextAlignment = TextAlignment.Right,
+                Margin = new Thickness(0, 0, 8, 0)
+            };
+            Grid.SetColumn(rank, 0);
+            namePanel.Children.Add(rank);
+
+            var name = new TextBlock
+            {
+                Text = entry.Name ?? "",
+                FontSize = 14,
+                VerticalAlignment = VerticalAlignment.Center,
+                TextWrapping = TextWrapping.NoWrap,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Foreground = NameBrushFor(entry)
+            };
+            Grid.SetColumn(name, 1);
+            namePanel.Children.Add(name);
+            Grid.SetColumn(namePanel, column);
+            row.Children.Add(namePanel);
+            column++;
+
+            // 条纹条（无灰色底槽）：条长 = 次数 / 第一名次数
+            double fraction = Math.Max(0.02, Math.Min(1.0, Math.Max(0, entry.Pulls) / max));
+            var barHost = new Grid { Height = 24, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
+            barHost.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(fraction, GridUnitType.Star) });
+            barHost.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0.0001, 1 - fraction), GridUnitType.Star) });
+
+            var fill = new Border
+            {
+                CornerRadius = new CornerRadius(4),
+                Height = 22,
+                VerticalAlignment = VerticalAlignment.Center,
+                ClipToBounds = true
+            };
+
+            Color stripeColor = (ThemeManager.GetBrush("Fl_0078D7") as SolidColorBrush)?.Color
+                                ?? Color.FromRgb(0x00, 0x78, 0xD7);
+            TranslateTransform stripeMove;
+            var stripeBrush = CreateStripeBrush(stripeColor, out stripeMove);
+            if (stripeBrush != null)
+            {
+                fill.Background = stripeBrush;
+                if (!App.IsAnimationDisabled && !_exportMode)
+                    _stripeAnimations.Add(new StripeAnim(row, stripeMove));
+            }
+            else
+            {
+                fill.Background = ThemeManager.GetBrush("Fl_0078D7");
+            }
+
+            Grid.SetColumn(fill, 0);
+            barHost.Children.Add(fill);
+
+            string countText = LocalizationService.Format("GachaReport.EntryPullsFormat", entry.Pulls);
+
+            // 条内文本（白字）
+            var insideText = new TextBlock
+            {
+                Text = countText,
+                FontSize = 13,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = Brushes.White,
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Margin = new Thickness(12, 0, 0, 0),
+                IsHitTestVisible = false
+            };
+            Grid.SetColumn(insideText, 0);
+            barHost.Children.Add(insideText);
+
+            // 条外文本（条右侧、深色字）：条太短时显示
+            var outsideText = new TextBlock
+            {
+                Text = countText,
+                FontSize = 13,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = ThemeManager.GetBrush("Fg_666666"),
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Margin = new Thickness(8, 0, 0, 0),
+                Visibility = Visibility.Collapsed,
+                IsHitTestVisible = false
+            };
+            Grid.SetColumn(outsideText, 1);
+            barHost.Children.Add(outsideText);
+
+            // 文字放不下时切换：条像素宽 < 文本宽 + 左右留白 → 移到条外
+            double textWidth = MeasureTextWidth(countText, 13, FontWeights.SemiBold);
+            barHost.SizeChanged += (s, e) =>
+            {
+                try
+                {
+                    double barPx = barHost.ActualWidth * fraction;
+                    bool fitsInside = barPx >= textWidth + 24;
+                    insideText.Visibility = fitsInside ? Visibility.Visible : Visibility.Collapsed;
+                    outsideText.Visibility = fitsInside ? Visibility.Collapsed : Visibility.Visible;
+                }
+                catch { }
+            };
+
+            Grid.SetColumn(barHost, column);
+            row.Children.Add(barHost);
+
+            return row;
+        }
+
+        /// <summary>测量单行文本宽度（用于判断条内是否放得下次数）。</summary>
+        private double MeasureTextWidth(string text, double fontSize, FontWeight weight)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(text)) return 0;
+                double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+                var typeface = new Typeface(
+                    new FontFamily("Microsoft YaHei UI, Microsoft YaHei, Segoe UI, SimSun"),
+                    FontStyles.Normal, weight, FontStretches.Normal);
+                var ft = new FormattedText(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
+                    typeface, fontSize, Brushes.Black, dpi);
+                return ft.WidthIncludingTrailingWhitespace;
+            }
+            catch { return 40; }
+        }
+
+        private void ForceChartComplete()
+        {
+            try { ShareChart?.ForceComplete(); } catch { }
+        }
+
+        // ================================================================
+        // 3.82.0-Snapshot-3：导出长图时隐藏切换控件，用当前模式的标题取代
+        // 3.82.0-Snapshot-4：占比视图把固定层临时并入正文，图例完整展开
+        // ================================================================
+        private bool _exportChromeApplied;
+        private string _exportTitleBackup = "";
+        private bool _shareHostMoved;
+        private Thickness _shareHostBackupMargin;
+        private HorizontalAlignment _shareHostBackupAlign = HorizontalAlignment.Stretch;
+        private int _shareHostBackupZ = 5;
+
+        private void BeginExportChrome()
+        {
+            if (_exportChromeApplied) return;
+            bool simple = _reportData != null && _reportData.IsSimple;
+            if (!simple) return;
+
+            _exportChromeApplied = true;
+            string mode = NormalizeReportMode(App.ReportChartMode);
+            _exportTitleBackup = TxtTitle.Text;
+            TxtTitle.Text = ReportModeTitle(mode);
+            TxtTitle.Visibility = Visibility.Visible;
+            ViewModeHost.Visibility = Visibility.Collapsed;
+
+            if (mode == "share" && ShareViewHost != null && ShareLegendScroll != null)
+            {
+                _shareHostBackupMargin = ShareViewHost.Margin;
+                _shareHostBackupAlign = ShareViewHost.HorizontalAlignment;
+                _shareHostBackupZ = Panel.GetZIndex(ShareViewHost);
+
+                ReportPanel.Children.Remove(ShareViewHost);
+                ShareViewHost.Margin = new Thickness(0, 16, 0, 0);
+                ShareViewHost.HorizontalAlignment = HorizontalAlignment.Stretch;
+                ShareLegendScroll.VerticalScrollBarVisibility = ScrollBarVisibility.Disabled;
+                ShareLegendScroll.ClearValue(FrameworkElement.HeightProperty);
+                ShareLegendScroll.ClearValue(FrameworkElement.MaxHeightProperty);
+
+                int index = ReportContent.Children.IndexOf(RowHostGrid);
+                if (index < 0) index = ReportContent.Children.Count;
+                ReportContent.Children.Insert(index, ShareViewHost);
+
+                _shareHostMoved = true;
+                LayoutShareLegend();
+            }
+        }
+
+        private void EndExportChrome()
+        {
+            if (!_exportChromeApplied) return;
+            _exportChromeApplied = false;
+
+            TxtTitle.Text = _exportTitleBackup;
+            bool simple = _reportData != null && _reportData.IsSimple;
+            TxtTitle.Visibility = simple ? Visibility.Collapsed : Visibility.Visible;
+            ViewModeHost.Visibility = simple ? Visibility.Visible : Visibility.Collapsed;
+            if (simple) ApplyModeIndicator(_currentMode, animate: false);
+
+            if (_shareHostMoved)
+            {
+                _shareHostMoved = false;
+                ReportContent.Children.Remove(ShareViewHost);
+                ShareLegendScroll.VerticalScrollBarVisibility = ScrollBarVisibility.Hidden;
+                ShareLegendScroll.ClearValue(FrameworkElement.HeightProperty);
+                ShareViewHost.Margin = _shareHostBackupMargin;
+                ShareViewHost.HorizontalAlignment = _shareHostBackupAlign;
+                Panel.SetZIndex(ShareViewHost, _shareHostBackupZ);
+                ReportPanel.Children.Add(ShareViewHost);
+
+                bool isShare = NormalizeReportMode(App.ReportChartMode) == "share";
+                ShareViewHost.Visibility = isShare ? Visibility.Visible : Visibility.Collapsed;
+                LayoutShareLegend();
+                UpdateBottomBarMetrics();
+            }
+        }
+
+        /// <summary>
+        /// 导出结束恢复标题 / 控件的安全入口：
+        /// 正常 App 里 finally 在 UI 线程；测试宿主没有 SynchronizationContext 时可能落到别的线程，
+        /// 这时改用 BeginInvoke 排队，避免跨线程访问 UI。
+        /// </summary>
+        private void RestoreExportChromeSafe()
+        {
+            if (!_exportChromeApplied) return;
+            try
+            {
+                if (Dispatcher.CheckAccess()) EndExportChrome();
+                else Dispatcher.BeginInvoke(new Action(EndExportChrome), DispatcherPriority.Loaded);
+            }
+            catch { }
         }
 
         // ================================================================
@@ -1736,6 +2591,8 @@ namespace RandomDrawer
             try
             {
                 string poolDir = App.LastSelectedPoolDir ?? "";
+                // 3.82.0-Snapshot-4：分享缓存按「当前显示方式」区分，切换后不再复用旧图
+                string shareMode = NormalizeReportMode(App.ReportChartMode);
                 long historyTicks = 0;
                 try
                 {
@@ -1751,7 +2608,7 @@ namespace RandomDrawer
 
                 // ★ 历史记录未变化且上次生成的图片仍存在时，直接复用，不再重复渲染/保存
                 if (historyTicks != 0 &&
-                    ReportShareCache.TryGet(poolDir, out long cachedTicks, out string cachedPath) &&
+                    ReportShareCache.TryGet(poolDir, shareMode, out long cachedTicks, out string cachedPath) &&
                     cachedTicks == historyTicks)
                 {
                     // 解码放后台：缓存图可能有几千万像素，UI 线程解码会顶住动画
@@ -1763,7 +2620,7 @@ namespace RandomDrawer
                 // ★ 拆分多张的缓存：同样内容不重复生成（加载慢时自动显示进度遮罩）
                 bool cachedMulti = false;
                 if (bmp == null && historyTicks != 0 &&
-                    ReportShareCache.TryGetMulti(poolDir, out long multiTicks, out List<string> cachedPages) &&
+                    ReportShareCache.TryGetMulti(poolDir, shareMode, out long multiTicks, out List<string> cachedPages) &&
                     multiTicks == historyTicks)
                 {
                     var cachedImages = await LoadCachedImagesAsync(cachedPages, LocalizationService.Get("GachaReport.LoadingShareImage"));
@@ -1787,7 +2644,7 @@ namespace RandomDrawer
                     if (projectedPx > ShareSingleMaxPixelHeight)
                     {
                         // ★ 已经有可用的 PDF 缓存：直接进 PDF 预览，不再弹「图片过大」打扰用户
-                        if (await TryShowCachedPdfAsync(poolDir, historyTicks)) return;
+                        if (await TryShowCachedPdfAsync(poolDir, shareMode, historyTicks)) return;
 
                         var choice = CustomMessageBox.ShowCustom(Window.GetWindow(this),
                             LongReportPrompt,
@@ -1817,7 +2674,7 @@ namespace RandomDrawer
                         else
                         {
                             if (historyTicks != 0 && !string.IsNullOrEmpty(saved))
-                                ReportShareCache.Save(poolDir, historyTicks, saved);
+                                ReportShareCache.Save(poolDir, shareMode, historyTicks, saved);
 
                             bool shared;
                             string copied;
@@ -1841,7 +2698,7 @@ namespace RandomDrawer
                         pagePaths = multi.Paths;
                         if (pageImages.Count == 0) return;
                         if (historyTicks != 0 && pagePaths.Count > 0)
-                            ReportShareCache.SaveMulti(poolDir, historyTicks, pagePaths);
+                            ReportShareCache.SaveMulti(poolDir, shareMode, historyTicks, pagePaths);
                     }
                 }
 
@@ -1869,7 +2726,7 @@ namespace RandomDrawer
                 var paths = retry.Paths;
                 if (pages.Count == 0) return;
                 if (historyTicks != 0 && paths.Count > 0)
-                    ReportShareCache.SaveMulti(poolDir, historyTicks, paths);
+                    ReportShareCache.SaveMulti(poolDir, shareMode, historyTicks, paths);
 
                 TryShowShareDialog(pages, paths, out bool shared2, out string copied2);
             }
@@ -2162,8 +3019,9 @@ namespace RandomDrawer
         private async System.Threading.Tasks.Task<List<BitmapSource>> RenderReportPagesAsync(int pagePixelHeight, Action<double> onProgress = null, bool pdfMode = false)
         {
             _exportMode = true;
+            BeginExportChrome();
             try { return await RenderReportPagesCoreAsync(pagePixelHeight, onProgress, pdfMode); }
-            finally { ExitExportRows(); }
+            finally { RestoreExportChromeSafe(); ExitExportRows(); }
         }
 
         private async System.Threading.Tasks.Task<List<BitmapSource>> RenderReportPagesCoreAsync(int pagePixelHeight, Action<double> onProgress = null, bool pdfMode = false)
@@ -2521,8 +3379,9 @@ namespace RandomDrawer
         private async System.Threading.Tasks.Task<BitmapSource> RenderReportBitmapAsync(Action<double> onProgress = null)
         {
             _exportMode = true;
+            BeginExportChrome();
             try { return await RenderReportBitmapCoreAsync(onProgress); }
-            finally { ExitExportRows(); }
+            finally { RestoreExportChromeSafe(); ExitExportRows(); }
         }
 
         private async System.Threading.Tasks.Task<BitmapSource> RenderReportBitmapCoreAsync(Action<double> onProgress = null)
@@ -2743,6 +3602,7 @@ namespace RandomDrawer
         {
             EnsureUiSyncContext();
             string poolDir = App.LastSelectedPoolDir ?? "";
+            string shareMode = NormalizeReportMode(App.ReportChartMode);
             long historyTicks = 0;
             try
             {
@@ -2752,7 +3612,7 @@ namespace RandomDrawer
             catch { }
 
             // ① 缓存命中且文件完好 → 直接加载预览页，不重新生成
-            if (await TryShowCachedPdfAsync(poolDir, historyTicks)) return;
+            if (await TryShowCachedPdfAsync(poolDir, shareMode, historyTicks)) return;
 
             // ② 没有缓存或缓存损坏 → 重新生成（渲染 + 打包同一次遮罩会话，进度条不会中途消失）
             List<BitmapSource> pages = null;
@@ -2800,7 +3660,7 @@ namespace RandomDrawer
             RuntimeLog.Info($"报告已导出为 PDF：{path}（{pages.Count} 页）");
 
             if (historyTicks != 0 && pageCachePaths.Count == pages.Count)
-                ReportShareCache.SavePdf(poolDir, historyTicks, path, pageCachePaths);
+                ReportShareCache.SavePdf(poolDir, shareMode, historyTicks, path, pageCachePaths);
 
             // 页面 JPEG 都已经落盘时，把路径交给弹窗按需解码，别让几十页位图常驻。
             if (pageCachePaths.Count == pages.Count && pageCachePaths.All(p => !string.IsNullOrEmpty(p) && File.Exists(p)))
@@ -2813,12 +3673,12 @@ namespace RandomDrawer
         /// 有可用的 PDF 缓存（时间戳一致 + PDF 完好 + 预览页都在）时直接打开 PDF 预览并返回 true。
         /// 分享按钮和「生成PDF」都走这里，避免重复生成、也避免已有缓存时还弹「图片过大」。
         /// </summary>
-        private async System.Threading.Tasks.Task<bool> TryShowCachedPdfAsync(string poolDir, long historyTicks)
+        private async System.Threading.Tasks.Task<bool> TryShowCachedPdfAsync(string poolDir, string shareMode, long historyTicks)
         {
             try
             {
                 if (historyTicks == 0) return false;
-                if (!ReportShareCache.TryGetPdf(poolDir, out long cachedTicks, out string cachedPdf, out List<string> cachedPages))
+                if (!ReportShareCache.TryGetPdf(poolDir, shareMode, out long cachedTicks, out string cachedPdf, out List<string> cachedPages))
                     return false;
                 if (cachedTicks != historyTicks) return false;
                 if (!ReportShareCache.IsValidPdf(cachedPdf)) return false;
