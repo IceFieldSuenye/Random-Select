@@ -809,6 +809,14 @@
                                       LoadedBehavior="Manual" UnloadedBehavior="Manual" IsMuted="True"
                                       MediaOpened="DisplayVideo_MediaOpened" MediaEnded="DisplayVideo_MediaEnded"/>
 
+                        <!-- 3.82.1-Snapshot-3（阶段 D / B2）：GPU 合成承载层。
+                             封面视频用 MediaPlayer + VideoDrawing 渲染到这里，背景直接复用同一个 MediaPlayer；
+                             低配 / 远程桌面 / 显卡等级不足时仍用上面的 MediaElement 兜底。 -->
+                        <Image Name="DisplayVideoAGpu" Stretch="Uniform" Visibility="Collapsed" Opacity="0"
+                               IsHitTestVisible="False"/>
+                        <Image Name="DisplayVideoBGpu" Stretch="Uniform" Visibility="Collapsed" Opacity="0"
+                               IsHitTestVisible="False"/>
+
                         <!-- 透明批注层：叠在封面（图片 / GIF / 视频）之上，跟着同一个 Uniform 缩放 -->
                         <Image Name="CoverOverlayImage" Stretch="Uniform" IsHitTestVisible="False" Visibility="Collapsed"/>
                     </Grid>

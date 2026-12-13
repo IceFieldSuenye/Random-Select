@@ -50,6 +50,13 @@ namespace RandomDrawer
         private int _currentPoolIndex = -1;
         private bool _showReportButton;
         private bool _initialized = false;
+        /// <summary>3.82.1-Snapshot-2：切池保存防抖（连续切换只写一次配置文件）。</summary>
+        private DispatcherTimer _saveSettingsTimer;
+
+        // ---- 3.82.1-Snapshot-4：启动遮罩就绪信号（主界面聚合后通知 MainWindow）----
+        private bool _startupScanApplied;
+        private bool _startupCoverReady;
+        private bool _startupReadyNotified;
 
         private DispatcherTimer _gifTimer;
         private GifBitmapDecoder _gifDecoder;
@@ -64,8 +71,12 @@ namespace RandomDrawer
         private static readonly TimeSpan VideoLoadTimeout = TimeSpan.FromSeconds(8);
 
         private bool _firstVideoLoaded = false;
-        private MediaElement _activeVideo;
-        private MediaElement _bufferVideo;
+        // 3.82.1-Snapshot-3（阶段 D / B2）：封面视频层抽象。
+        // GPU 模式用 MediaPlayer + VideoDrawing（背景复用同一个 Player，画面绝对同步）；兜底模式仍是 MediaElement。
+        private CoverVideoLayer _layerA;
+        private CoverVideoLayer _layerB;
+        private CoverVideoLayer _activeVideo;
+        private CoverVideoLayer _bufferVideo;
         private MediaPlayer _videoPreloader;
 
         /// <summary>3.59：当前封面视频是否带声音（只在状态变化时通知主窗口）。</summary>
@@ -95,6 +106,25 @@ namespace RandomDrawer
         private bool _bgBlurRenderingHooked;
         /// <summary>当前实时模糊背景的封面路径：同一封面只改模糊强度时不要重启播放器。</summary>
         private string _bgBlurSourcePath = "";
+
+        // ---- 3.82.1：视频背景从「每帧抓帧」改为 GPU 合成（VideoDrawing + DrawingImage）----
+        /// <summary>背景 DrawingImage：内部 VideoDrawing 指向背景 MediaPlayer，逐帧由 GPU 合成。</summary>
+        private DrawingImage _bgBlurDrawingImage;
+        private VideoDrawing _bgBlurVideoDrawing;
+        /// <summary>当前背景是否走 GPU 合成；false 表示 30fps 抓帧兜底（低配 / 远程桌面 / 回退开关）。</summary>
+        private bool _bgBlurGpuComposite;
+        private DispatcherTimer _bgBlurSyncTimer;
+        private DateTime _lastBlurSyncUtc = DateTime.MinValue;
+        private DateTime _lastCpuBlurFrameUtc = DateTime.MinValue;
+        private const double BlurSyncToleranceMs = 120;
+        private const double BlurSyncIntervalMs = 2000;
+
+        /// <summary>3.82.1：视频封面还没出画面时先挂起背景，等画面就绪再启动（错峰，避免两条解码管线同时初始化）。</summary>
+        private string _pendingRealtimeBlurCover = "";
+        private DispatcherTimer _pendingBlurFallbackTimer;
+
+        /// <summary>3.82.1：当前封面视频已经出过画面的文件路径（用于判断「视频已经在播」）。</summary>
+        private string _videoOpenedPath = "";
 
         private bool _isAnimating = false;
         private bool _uiHidden = false;
@@ -128,6 +158,21 @@ namespace RandomDrawer
         private bool _subscribed = false;
         private bool _themeHooked;
 
+        /// <summary>3.82.1-Snapshot-6：高级池（蔚蓝档案）历史统计缓存。历史分片可达上百 MB，
+        /// 每次切池全量扫描要近 1 秒，表现为「点一下卡住」。</summary>
+        private sealed class DrawStatsCache
+        {
+            public string Sig;
+            public int Total;
+            public int Three;
+            public int Up;
+        }
+
+        private readonly Dictionary<string, DrawStatsCache> _drawStatsCache =
+            new Dictionary<string, DrawStatsCache>(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _drawStatsScanning =
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
         /// <summary>3.61：主题切换后底部底衬颜色要立刻跟着变（浅色半透明白 / 深色灰）。</summary>
         private void HookThemeChanged()
         {
@@ -150,11 +195,170 @@ namespace RandomDrawer
 
         private PersonalizationSettings _currentPersonalization = new PersonalizationSettings();
 
+        /// <summary>
+        /// 3.82.1-Snapshot-3（阶段 D / B2）：封面视频层。
+        /// GPU 模式：MediaPlayer + VideoDrawing + DrawingImage 渲染到 Image，背景直接复用同一个 Player（画面绝对同步）；
+        /// 兜底模式：原来的 MediaElement（低配 / 远程桌面 / 显卡等级不足）。
+        /// </summary>
+        private sealed class CoverVideoLayer
+        {
+            private readonly MainPage_UC _owner;
+            private readonly MediaElement _legacy;
+            private readonly Image _host;
+            private Uri _currentUri;
+
+            public CoverVideoLayer(MainPage_UC owner, MediaElement legacy, Image host, bool useGpu)
+            {
+                _owner = owner;
+                _legacy = legacy;
+                _host = host;
+                IsGpu = useGpu && legacy != null && host != null;
+
+                if (!IsGpu) return;
+
+                Player = new MediaPlayer { Volume = 1, IsMuted = true };
+                Player.MediaOpened += (s, e) =>
+                {
+                    try { ApplyNaturalSize(); _owner.OnCoverVideoOpened(this); } catch { }
+                };
+                Player.MediaEnded += (s, e) => { try { _owner.OnCoverVideoEnded(this); } catch { } };
+                Player.MediaFailed += (s, e) => { try { _owner.OnCoverVideoFailed(this); } catch { } };
+
+                Drawing = new VideoDrawing { Player = Player, Rect = new Rect(0, 0, 1, 1) };
+                var group = new DrawingGroup();
+                group.Children.Add(Drawing);
+                DrawingImage = new DrawingImage(group);
+                // 不要 Freeze：DrawingImage / VideoDrawing 必须保持可变，MediaPlayer 才能逐帧刷新
+                _host.Source = DrawingImage;
+            }
+
+            public bool IsGpu { get; }
+            public MediaPlayer Player { get; }
+            public VideoDrawing Drawing { get; }
+            public DrawingImage DrawingImage { get; }
+
+            /// <summary>圆角裁剪 / 诊断日志用的承载元素。</summary>
+            public FrameworkElement ContentElement => IsGpu ? (FrameworkElement)_host : _legacy;
+
+            public Uri Source
+            {
+                get => IsGpu ? _currentUri : _legacy?.Source;
+                set => SetSource(value);
+            }
+
+            public Visibility Visibility
+            {
+                get => IsGpu ? _host.Visibility : (_legacy?.Visibility ?? Visibility.Collapsed);
+                set
+                {
+                    if (IsGpu) _host.Visibility = value;
+                    else if (_legacy != null) _legacy.Visibility = value;
+                }
+            }
+
+            public double Opacity
+            {
+                get => IsGpu ? _host.Opacity : (_legacy?.Opacity ?? 0);
+                set
+                {
+                    if (IsGpu) _host.Opacity = value;
+                    else if (_legacy != null) _legacy.Opacity = value;
+                }
+            }
+
+            public Geometry Clip
+            {
+                get => IsGpu ? _host.Clip : _legacy?.Clip;
+                set
+                {
+                    if (IsGpu) _host.Clip = value;
+                    else if (_legacy != null) _legacy.Clip = value;
+                }
+            }
+
+            public TimeSpan Position
+            {
+                get => IsGpu ? (Player?.Position ?? TimeSpan.Zero) : (_legacy?.Position ?? TimeSpan.Zero);
+                set
+                {
+                    if (IsGpu) { try { if (Player != null) Player.Position = value; } catch { } }
+                    else if (_legacy != null) _legacy.Position = value;
+                }
+            }
+
+            public bool IsMuted
+            {
+                get => IsGpu ? (Player?.IsMuted ?? true) : (_legacy?.IsMuted ?? true);
+                set
+                {
+                    if (IsGpu) { if (Player != null) Player.IsMuted = value; }
+                    else if (_legacy != null) _legacy.IsMuted = value;
+                }
+            }
+
+            public int NaturalVideoWidth => IsGpu ? (Player?.NaturalVideoWidth ?? 0) : (_legacy?.NaturalVideoWidth ?? 0);
+            public int NaturalVideoHeight => IsGpu ? (Player?.NaturalVideoHeight ?? 0) : (_legacy?.NaturalVideoHeight ?? 0);
+            public bool HasAudio => IsGpu ? (Player?.HasAudio ?? false) : (_legacy?.HasAudio ?? false);
+
+            public void Play()
+            {
+                if (IsGpu) { try { Player?.Play(); } catch { } }
+                else { try { _legacy?.Play(); } catch { } }
+            }
+
+            public void Pause()
+            {
+                if (IsGpu) { try { Player?.Pause(); } catch { } }
+                else { try { _legacy?.Pause(); } catch { } }
+            }
+
+            public void Stop()
+            {
+                if (IsGpu) { try { Player?.Stop(); } catch { } }
+                else { try { _legacy?.Stop(); } catch { } }
+            }
+
+            private void SetSource(Uri uri)
+            {
+                _currentUri = uri;
+
+                if (!IsGpu)
+                {
+                    if (_legacy != null) _legacy.Source = uri;
+                    return;
+                }
+
+                try { Player.Stop(); } catch { }
+
+                if (uri == null)
+                {
+                    try { Player.Close(); } catch { }
+                    Drawing.Rect = new Rect(0, 0, 1, 1);
+                    return;
+                }
+
+                Drawing.Rect = new Rect(0, 0, 1, 1);
+                try { Player.Open(uri); }
+                catch { try { _owner.OnCoverVideoFailed(this); } catch { } }
+            }
+
+            private void ApplyNaturalSize()
+            {
+                int w = Player.NaturalVideoWidth, h = Player.NaturalVideoHeight;
+                if (w > 0 && h > 0)
+                    Drawing.Rect = new Rect(0, 0, w, h);
+            }
+        }
+
         public MainPage_UC()
         {
             InitializeComponent();
-            _activeVideo = DisplayVideoA;
-            _bufferVideo = DisplayVideoB;
+            // 3.82.1-Snapshot-3：GPU 可用时封面也改用 MediaPlayer + VideoDrawing（背景可直接复用同一 Player）
+            bool gpuCover = CanUseGpuBlurComposite();
+            _layerA = new CoverVideoLayer(this, DisplayVideoA, DisplayVideoAGpu, gpuCover);
+            _layerB = new CoverVideoLayer(this, DisplayVideoB, DisplayVideoBGpu, gpuCover);
+            _activeVideo = _layerA;
+            _bufferVideo = _layerB;
 
             _onPageActivated = OnPageActivated;
             _onPoolListChanged = OnPoolListChanged;
@@ -754,6 +958,44 @@ namespace RandomDrawer
             //   （回到主界面时 Loaded 会重新 Subscribe，MessageBus 内部按 handler 去重。）
         }
 
+        // ================================================================
+        // 3.82.1-Snapshot-4：启动遮罩 —— 主界面就绪 = 扫描套用 + 封面首帧
+        //   MainWindow 收到通知后按「最短停留 / 超时」规则淡出遮罩。
+        // ================================================================
+
+        /// <summary>扫描结果套用完成（选中恢复、列表重排都已完成）。</summary>
+        private void MarkStartupScanApplied()
+        {
+            if (_startupScanApplied) return;
+            _startupScanApplied = true;
+            if (App.EnableStartupProbe)
+                RuntimeLog.Info($"[Startup] ScanApplied={RuntimeLog.Elapsed.TotalMilliseconds:0}ms");
+            TryNotifyStartupReady();
+        }
+
+        /// <summary>封面首帧已出（视频 MediaOpened / 静态图 / GIF 首帧 / 默认封面兜底）。</summary>
+        private void MarkStartupCoverReady()
+        {
+            if (_startupCoverReady) return;
+            _startupCoverReady = true;
+            if (App.EnableStartupProbe)
+                RuntimeLog.Info($"[Startup] CoverReady={RuntimeLog.Elapsed.TotalMilliseconds:0}ms");
+            TryNotifyStartupReady();
+        }
+
+        /// <summary>两项都完成后通知一次主窗口；重复调用无副作用。</summary>
+        private void TryNotifyStartupReady()
+        {
+            if (_startupReadyNotified) return;
+            if (!_startupScanApplied || !_startupCoverReady) return;
+            if (Window.GetWindow(this) is not MainWindow host) return;
+
+            _startupReadyNotified = true;
+            if (App.EnableStartupProbe)
+                RuntimeLog.Info($"[Startup] MainReady={RuntimeLog.Elapsed.TotalMilliseconds:0}ms（扫描 + 封面首帧）");
+            try { host.NotifyStartupMainReady(); } catch { }
+        }
+
         private async void MainPage_UC_Loaded(object sender, RoutedEventArgs e)
         {
             Subscribe();
@@ -791,7 +1033,7 @@ namespace RandomDrawer
                             {
                                 if (audioPos > TimeSpan.Zero) _activeVideo.Position = audioPos;
                                 _activeVideo.Play();
-                                try { SyncRealtimeBlurToCover(_activeVideo); } catch { }
+                                try { SyncRealtimeBlurToCover(); } catch { }
                                 ScheduleBlurResync();
                             }
                             else if (_currentPoolIndex >= 0 && _currentPoolIndex < _allPools.Count)
@@ -823,6 +1065,10 @@ namespace RandomDrawer
             // 3.64：先按「主页布局」摆好底部（简洁 / 详细）
             ApplyLayoutMode();
 
+            // 3.82.1-Snapshot-4：先把首帧让出来 —— 启动遮罩要先渲染，再做快速加载与扫描。
+            // 否则窗口 Show 后 UI 线程被这里的同步加载占满，首帧要等近 1 秒，用户先看到的是白底空白窗口。
+            await Dispatcher.Yield(DispatcherPriority.Background);
+
             bool quickLoaded = false;
             try { quickLoaded = TryQuickLoadLastPool(); }
             catch { quickLoaded = false; }
@@ -837,6 +1083,7 @@ namespace RandomDrawer
 
             if (scan != null && scan.Pools != null && scan.Pools.Count > 0)
             {
+                var applyWatch = System.Diagnostics.Stopwatch.StartNew();
                 ApplyPoolMeta(scan.Meta);
                 _allPools = scan.Pools;
                 UpdateUIState();
@@ -846,10 +1093,17 @@ namespace RandomDrawer
                     for (int k = 0; k < order.Count; k++)
                         if (_allPools[order[k]].ItemCount > 0) { SelectPool(order[k]); break; }
                 }
+                applyWatch.Stop();
+                if (App.EnableStartupProbe)
+                    RuntimeLog.Info($"[Startup] ApplyScan={applyWatch.ElapsedMilliseconds}ms");
             }
             else if (!quickLoaded) { _allPools.Clear(); UpdateUIState(); }
 
             ShowSyncingIndicator(false);
+            // 3.82.1-Snapshot-4：扫描与套用结束即为「主界面就绪」的第一项；
+            // 空列表没有任何封面可等，直接视为封面已就绪，避免遮罩一直挂到超时。
+            MarkStartupScanApplied();
+            if (_allPools.Count == 0) MarkStartupCoverReady();
             if (!string.IsNullOrEmpty(scanError)) scanErrors.Insert(0, LocalizationService.Format("Main.Pool.ScanFailedBody", scanError));
             foreach (var err in scanErrors) RuntimeLog.Error(err);
             if (scanErrors.Count > 0)
@@ -881,6 +1135,8 @@ namespace RandomDrawer
             try { if (DrawStatsPopup != null) DrawStatsPopup.IsOpen = false; } catch { }
 
             StopPoolWatcher();
+            // 3.82.1：离开主页时撤掉「等封面出画面再启动背景」的挂起，避免兜底定时器在不可见时启动背景
+            try { CancelPendingRealtimeBlur(); } catch { }
             // 3.34：离开主界面时保留最后一帧模糊画面（视频 / GIF 也保持糊的），
             // 返回时不会先闪出一张放大的原始帧。
             if (UseCoverAudioRelay)
@@ -924,6 +1180,7 @@ namespace RandomDrawer
 
         private void StopAllVideos()
         {
+            _videoOpenedPath = "";
             try
             {
                 if (_activeVideo != null) { _activeVideo.Stop(); _activeVideo.Source = null; _activeVideo.Visibility = Visibility.Collapsed; _activeVideo.Opacity = 0; }
@@ -1673,16 +1930,26 @@ namespace RandomDrawer
 
         private bool TryQuickLoadLastPool()
         {
-            string dir = App.LastSelectedPoolDir;
-            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return false;
-            var pool = LoadSinglePoolFromDirStatic(dir, new HashSet<string>(StringComparer.OrdinalIgnoreCase), null);
-            if (pool == null) return false;
-            _allPools.Clear();
-            _allPools.Add(pool);
-            try { ApplyPoolMeta(PoolListMeta.BuildAll(_allPools)); } catch { }
-            UpdateUIState();
-            SelectPool(0);
-            return true;
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            try
+            {
+                string dir = App.LastSelectedPoolDir;
+                if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return false;
+                var pool = LoadSinglePoolFromDirStatic(dir, new HashSet<string>(StringComparer.OrdinalIgnoreCase), null);
+                if (pool == null) return false;
+                _allPools.Clear();
+                _allPools.Add(pool);
+                try { ApplyPoolMeta(PoolListMeta.BuildAll(_allPools)); } catch { }
+                UpdateUIState();
+                SelectPool(0);
+                return true;
+            }
+            finally
+            {
+                watch.Stop();
+                if (App.EnableStartupProbe)
+                    RuntimeLog.Info($"[Startup] QuickLoadPool={watch.ElapsedMilliseconds}ms");
+            }
         }
 
         private bool RestoreLastSelection()
@@ -2254,6 +2521,10 @@ namespace RandomDrawer
 
                 string key = PoolListMeta.KeyOf(pool.Dir);
                 _poolButtons[key] = btn;
+
+                // 3.82.1-Snapshot-4：建卡即写入选中态。卡片重建（扫描套用 / 搜索 / 筛选 / 语言切换）后
+                // 不必等下一次重排，目标卡片立刻是「选中粗蓝框」而不是悬浮细框。
+                SetIsSelected(btn, i == _currentPoolIndex);
 
                 // 3.81：星标不放进卡片（会被卡片圆角裁掉，也会让缩略图卡与文字卡错位），
                 // 由 ArrangePoolButtons 放到卡片左侧的 18px 空白里
@@ -3361,7 +3632,23 @@ namespace RandomDrawer
             try
             {
                 Border? card = ThumbCardOf(btn);
-                if (card == null) return;
+                if (card == null)
+                {
+                    // 3.82.1-Snapshot-4：纯文字卡片的选中框改由代码直接写入。
+                    // 样式触发器（PoolButtonStyle / AcrylicPoolButtonStyle）在卡片重建后不一定立即重新计算，
+                    // 曾出现「切换卡池后目标卡片仍是悬浮细框」的现象；本地值会立即生效，取消选中时清掉即可回到样式默认。
+                    if (selected)
+                    {
+                        btn.BorderThickness = new Thickness(2);
+                        if (ThemeManager.GetBrush("Bd_0078D7") is Brush accentBrush) btn.BorderBrush = accentBrush;
+                    }
+                    else
+                    {
+                        btn.ClearValue(Control.BorderThicknessProperty);
+                        btn.ClearValue(Control.BorderBrushProperty);
+                    }
+                    return;
+                }
                 if (GetCardBorderBrush(btn) is not SolidColorBrush brush) return;
                 Border? outline = card.Tag as Border;
 
@@ -4126,6 +4413,40 @@ namespace RandomDrawer
         {
             try { _lastPoolSignature = PoolWatcher.BuildSignature(); } catch { }
         }
+        private PoolInfo _pendingCoverPool;
+
+        /// <summary>
+        /// 3.82.1-Snapshot-6：把「换封面 + 换背景」延后到 Background 优先级。
+        /// 视频封面要重新打开解码器（实测会让 UI 线程停顿 0.7~1.4 秒），如果和选中态一起同步做，
+        /// 点击后连选中框都迟迟不出现，看起来就是卡住。先让改动渲染出来，再加载封面。
+        /// </summary>
+        private void ScheduleCoverLoad(PoolInfo pool)
+        {
+            if (pool == null) return;
+            _pendingCoverPool = pool;
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                // 连点多个卡池时只处理最后一次，避免旧请求把封面又换回去
+                if (!ReferenceEquals(_pendingCoverPool, pool)) return;
+                _pendingCoverPool = null;
+                try { LoadCoverForPool(pool); } catch { }
+                try { UpdatePoolBackground(pool); } catch { }
+            }), DispatcherPriority.Background);
+        }
+
+        /// <summary>3.82.1-Snapshot-4：按卡池下标立即应用选中态（找不到卡片时跳过，由 UpdatePoolUI 兜底）。</summary>
+        private void SetCardSelectedByIndex(int index, bool selected)
+        {
+            try
+            {
+                if (index < 0 || index >= _allPools.Count) return;
+                string key = PoolListMeta.KeyOf(_allPools[index].Dir);
+                if (_poolButtons.TryGetValue(key, out Button? btn) && btn != null)
+                    SetIsSelected(btn, selected);
+            }
+            catch { }
+        }
+
         private void UpdatePoolUI()
         {
             ApplyPoolUiState();
@@ -4163,7 +4484,15 @@ namespace RandomDrawer
             if (DrawSession.Current != null) DrawSession.Current.Pool = pool;
             ReleaseOtherPoolItems(index);
 
+            int oldIndex = _currentPoolIndex;
             _currentPoolIndex = index;
+            // 3.82.1-Snapshot-4：切池时只更新「旧选中 / 新选中」两张卡，
+            // 目标卡片立刻显示选中粗蓝框，不必等下一次重排。
+            if (oldIndex != index)
+            {
+                SetCardSelectedByIndex(oldIndex, false);
+                SetCardSelectedByIndex(index, true);
+            }
             Engine.ResetDrawnIndices();
             MarkPoolUsed(pool);
 
@@ -4205,18 +4534,42 @@ namespace RandomDrawer
             // 3.37：封面先同步更新，背景随后跟上。
             // 以前封面包在 Dispatcher.BeginInvoke(Background) 里，点选卡池时背景已经变了、
             // 封面还停在上一张，看起来像「封面延迟更新」。
-            try { LoadCoverForPool(pool); } catch { }
-
-            // ★ 点选卡池时也要刷新「模糊背景」，否则只有从别的页面回来才生效
-            UpdatePoolBackground(pool);
+            // 3.82.1-Snapshot-6：封面加载（视频要重新打开解码器，实测可占用 UI 线程近 1 秒）
+            // 改到 Background 优先级执行 —— 先把选中框与列表反馈渲染出来，再换封面，避免点一下卡住。
+            ScheduleCoverLoad(pool);
 
             App.LastSelectedPoolName = pool.UniqueName;
             App.LastSelectedPoolDir = pool.Dir;
-            App.SaveSettings();
+            // 3.82.1-Snapshot-2：切池落盘改为 500ms 防抖，启动期连续两次 SelectPool 只写一次文件
+            ScheduleSaveSettings();
 
             MessageBus.Publish(new AppMessages.CurrentPoolChanged(pool.Dir));
 
             UpdateDrawCountDisplay();
+        }
+
+        /// <summary>3.82.1-Snapshot-2：切池后延迟落盘，连续切换只写一次；关窗口时由 MainWindow 兜底保存。</summary>
+        private void ScheduleSaveSettings()
+        {
+            try
+            {
+                if (_saveSettingsTimer == null)
+                {
+                    _saveSettingsTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+                    _saveSettingsTimer.Tick += (s, e) =>
+                    {
+                        try
+                        {
+                            _saveSettingsTimer.Stop();
+                            App.SaveSettings();
+                        }
+                        catch { }
+                    };
+                }
+                _saveSettingsTimer.Stop();
+                _saveSettingsTimer.Start();
+            }
+            catch { }
         }
 
         private static void EnsurePoolItemsLoaded(PoolInfo pool)
@@ -4322,6 +4675,9 @@ namespace RandomDrawer
 
                 if (PoolBgImage == null) return;
 
+                // 3.82.1：每次重新判定背景都要先撤掉上一次的「等待封面出画面」挂起
+                CancelPendingRealtimeBlur();
+
                 bool use = pool != null && App.MainBackgroundBlur;
                 string cover = use ? PoolCover.GetOriginalCoverPath(pool.Dir) : "";
 
@@ -4345,10 +4701,20 @@ namespace RandomDrawer
                 bool isGif = ext == ".gif";
                 bool isVideo = VideoExts.Contains(ext);
 
-                // GIF / 视频：每帧取当前画面，背景与封面同步
-                if (isGif || isVideo)
+                // 3.82.1：视频背景错峰启动 —— 封面视频还没出画面时先挂起，等 MediaOpened / 换层后再启动，
+                // 避免启动阶段两条 1440×1080 解码管线同时初始化。GIF 仍即时启动（与封面共用解码器）。
+                if (isVideo)
                 {
-                    StartRealtimeBlur(cover, isVideo);
+                    if (IsCoverVideoShowing(cover))
+                        StartRealtimeBlur(cover, isVideo: true);
+                    else
+                        SchedulePendingRealtimeBlur(cover);
+                    return;
+                }
+
+                if (isGif)
+                {
+                    StartRealtimeBlur(cover, isVideo: false);
                     return;
                 }
 
@@ -4675,6 +5041,7 @@ namespace RandomDrawer
         }
 
         /// <summary>把当前模糊强度应用到背景图（GPU BlurEffect；改动强度立刻生效）。</summary>
+        /// <remarks>3.82.1：缓存已应用的半径 —— 视频背景每帧不再重复建效果层 / 重建资源引用。</remarks>
         private void ApplyPoolBgBlur()
         {
             try
@@ -4694,13 +5061,17 @@ namespace RandomDrawer
                 // 3.75.1：0 表示完全不模糊，去掉效果层，直接用原图（否则 Radius 强制成 1 会有
                 // 「缩小的图再放大」的像素块，看起来像马赛克）
                 double radius = Math.Max(0.0, App.MainBackgroundBlurRadius * 0.9);
+                if (Math.Abs(radius - _bgBlurAppliedRadius) < 0.01 && PoolBgImage.Effect != null) return;
+
+                _bgBlurAppliedRadius = radius;
                 _bgBlurEffect.Radius = radius;
                 PoolBgImage.Effect = radius > 0.5 ? _bgBlurEffect : null;
-
-                UpdateStatusTextContrast();
             }
             catch { }
         }
+
+        /// <summary>3.82.1：ApplyPoolBgBlur 上一次真正写进 Effect 的半径。</summary>
+        private double _bgBlurAppliedRadius = double.NaN;
 
         /// <summary>
         /// GIF / 视频封面背景：
@@ -4710,16 +5081,20 @@ namespace RandomDrawer
         /// </summary>
         private void StartRealtimeBlur(string coverPath, bool isVideo)
         {
+            // 3.82.1：视频背景优先走 GPU 合成；低配 / 远程桌面 / 抓帧回退开关时保持原抓帧路径。
+            bool wantGpu = isVideo && !UseCoverAudioRelay && CanUseGpuBlurComposite();
+
             // 同一个封面只是调模糊强度（选项页拖动滑块）：不重启 MediaPlayer / GIF，避免画面从头开始
             if (string.Equals(_bgBlurSourcePath, coverPath, StringComparison.OrdinalIgnoreCase)
-                && (_bgBlurPlayer != null || _bgBlurGif != null))
+                && (_bgBlurPlayer != null || _bgBlurGif != null || _bgBlurDrawingImage != null)
+                && _bgBlurGpuComposite == wantGpu)
             {
                 ApplyPoolBgBlur();
 
                 // 3.76.10：实验性模式下离开主页只是暂停，回来重新对齐继续
                 if (UseCoverAudioRelay && _bgBlurPlayer != null)
                 {
-                    try { SyncRealtimeBlurToCover(_activeVideo); } catch { }
+                    try { SyncRealtimeBlurToCover(); } catch { }
                     try { _bgBlurPlayer.Play(); } catch { }
                     if (!_bgBlurRenderingHooked)
                     {
@@ -4727,6 +5102,7 @@ namespace RandomDrawer
                     }
                     SafeUpdateRealtimeBlurFrame();
                     ScheduleBlurResync();
+                    StartBlurSyncTimer();
                 }
                 return;
             }
@@ -4744,6 +5120,7 @@ namespace RandomDrawer
                 }
                 _bgBlurSourcePath = coverPath;
                 _bgBlurApplied = false;
+                _bgBlurGpuComposite = false;
                 ApplyPoolBgBlur();
                 SafeUpdateRealtimeBlurFrame();
                 if (!_bgBlurRenderingHooked)
@@ -4757,12 +5134,38 @@ namespace RandomDrawer
             StopRealtimeBlur(keepVisual: true);
             _bgBlurSourcePath = coverPath;
             _bgBlurApplied = false;
+            _bgBlurGpuComposite = wantGpu;
+            if (isVideo && App.EnableStartupProbe)
+                RuntimeLog.Info($"[BlurBg] mode={(wantGpu ? "gpu" : "cpu30")} cover={Path.GetFileName(coverPath)}");
             ApplyPoolBgBlur();
 
             try
             {
                 if (isVideo)
                 {
+                    // 3.82.1-Snapshot-3（B2）：封面视频已经是 MediaPlayer + VideoDrawing，
+                    // 背景直接复用同一个 Player —— 同一帧、无需校准、少一条解码管线。
+                    if (wantGpu && _activeVideo != null && _activeVideo.IsGpu && _activeVideo.Player != null)
+                    {
+                        double vw = Math.Max(1, _activeVideo.NaturalVideoWidth);
+                        double vh = Math.Max(1, _activeVideo.NaturalVideoHeight);
+                        _bgBlurVideoDrawing = new VideoDrawing
+                        {
+                            Player = _activeVideo.Player,
+                            Rect = new Rect(0, 0, vw, vh)
+                        };
+                        var bgGroup = new DrawingGroup();
+                        bgGroup.Children.Add(_bgBlurVideoDrawing);
+                        _bgBlurDrawingImage = new DrawingImage(bgGroup);
+                        // 不要 Freeze：DrawingImage / VideoDrawing 必须保持可变，MediaPlayer 才能逐帧刷新
+                        _bgBlurApplied = true;
+                        ApplyPoolBgBlur();
+                        PoolBgImage.Source = _bgBlurDrawingImage;
+                        FadePoolBackground(1);
+                        UpdateStatusTextContrast();
+                        return;
+                    }
+
                     _bgBlurPlayer = new MediaPlayer { Volume = 0 };
                     _bgBlurPlayer.IsMuted = true;
                     // 3.33：主界面封面视频会循环播放；背景播放器也必须循环，
@@ -4771,12 +5174,25 @@ namespace RandomDrawer
                     // 3.76.4：从别的页面回到主页时，封面视频已经在中途；
                     // 背景播放器刚打开（从 0 开始），必须在 MediaOpened 后对齐到视频进度，否则背景会从头播、和封面错开
                     _bgBlurPlayer.MediaOpened += BgBlurPlayer_MediaOpened;
+
+                    if (wantGpu)
+                    {
+                        // 3.82.1：GPU 合成 —— 背景画面由 VideoDrawing 逐帧交给合成器，
+                        // 不再每帧 RenderTargetBitmap 抓帧 + 两次 CopyPixels 判断。
+                        _bgBlurVideoDrawing = new VideoDrawing { Player = _bgBlurPlayer, Rect = new Rect(0, 0, 1, 1) };
+                        var group = new DrawingGroup();
+                        group.Children.Add(_bgBlurVideoDrawing);
+                        _bgBlurDrawingImage = new DrawingImage(group);
+                        // 不要 Freeze：DrawingImage / VideoDrawing 必须保持可变，MediaPlayer 才能逐帧刷新
+                    }
+
                     _bgBlurPlayer.Open(new Uri(coverPath, UriKind.Absolute));
                     _bgBlurPlayerOpenedUtc = DateTime.UtcNow;
                     _bgBlurPlayer.Play();
 
                     // 封面视频已经在播时（封面没有被重载），直接把背景对齐到它的进度
-                    SyncRealtimeBlurToCover(_activeVideo);
+                    SyncRealtimeBlurToCover();
+                    StartBlurSyncTimer();
                 }
                 else
                 {
@@ -4815,7 +5231,9 @@ namespace RandomDrawer
             // 「禁用动画」只关闭界面动画，不能停掉这里的逐帧刷新。
             if (isVideo)
             {
-                if (!_bgBlurRenderingHooked)
+                // 3.82.1：GPU 合成路径由合成器逐帧刷新，不订阅 Rendering；
+                // 只有实验模式（常驻播放器取帧）和抓帧兜底需要每帧回调。
+                if (!wantGpu && !_bgBlurRenderingHooked)
                 {
                     CompositionTarget.Rendering += OnBgBlurRendering;
                     _bgBlurRenderingHooked = true;
@@ -4832,6 +5250,169 @@ namespace RandomDrawer
                     _bgBlurTimer.Start();
                 }
             }
+        }
+
+        // ================================================================
+        // 3.82.1：GPU 合成 / 抓帧兜底 / 错峰启动 / 同步校准
+        // ================================================================
+
+        /// <summary>
+        /// 视频封面背景是否走 GPU 合成（VideoDrawing + DrawingImage）。
+        /// 低性能模式、「加载速度优先」、远程桌面、显卡等级不足或内部回退开关时返回 false。
+        /// </summary>
+        private static bool CanUseGpuBlurComposite()
+        {
+            try
+            {
+                if (App.BlurRenderMode == App.BlurRenderModeKind.Cpu30) return false;
+                if (App.LowEndMode) return false;
+                if (App.RenderPreference == App.RenderPreferenceKind.Fast) return false;
+                if (App.IsRemoteSession) return false;
+                // Tier 低于 2（无硬件加速）时 VideoDrawing 可能不出画面
+                if ((RenderCapability.Tier >> 16) < 2) return false;
+            }
+            catch { return false; }
+            return true;
+        }
+
+        /// <summary>3.82.1：B1 周期校准定时器（2 秒一次，非强制，偏差小于阈值不 seek）。</summary>
+        private void StartBlurSyncTimer()
+        {
+            try
+            {
+                if (_bgBlurSyncTimer == null)
+                {
+                    _bgBlurSyncTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(BlurSyncIntervalMs) };
+                    _bgBlurSyncTimer.Tick += (s, e) => SyncBlurToCover(force: false);
+                }
+                _bgBlurSyncTimer.Stop();
+                _bgBlurSyncTimer.Start();
+            }
+            catch { }
+        }
+
+        /// <summary>
+        /// B1 同步：把背景播放器对齐到封面视频的进度。
+        /// force = 事件驱动（打开 / 换层 / 回页面），忽略阈值与间隔；
+        /// 非强制 = 周期检查，偏差 ≤ 120ms 不 seek，避免画面跳变与解码器抖动。
+        /// </summary>
+        private void SyncBlurToCover(bool force)
+        {
+            try
+            {
+                if (_bgBlurPlayer == null) return;
+                var cover = _activeVideo;
+                if (cover?.Source is not Uri coverUri) return;
+                if (!string.Equals(coverUri.LocalPath, _bgBlurSourcePath, StringComparison.OrdinalIgnoreCase)) return;
+                if (!force && (DateTime.UtcNow - _lastBlurSyncUtc).TotalMilliseconds < BlurSyncIntervalMs) return;
+
+                TimeSpan coverPos;
+                try { coverPos = cover.Position; } catch { return; }
+
+                // 3.76.10：实验性模式下以常驻播放器的音频进度为基准
+                if (UseCoverAudioRelay)
+                {
+                    try
+                    {
+                        var audioPos = CoverAudioRelay.Position;
+                        if (audioPos > TimeSpan.Zero) coverPos = audioPos;
+                    }
+                    catch { }
+                }
+
+                double driftMs;
+                try { driftMs = Math.Abs((coverPos - _bgBlurPlayer.Position).TotalMilliseconds); }
+                catch { driftMs = double.MaxValue; }
+
+                _lastBlurSyncUtc = DateTime.UtcNow;
+
+                // 偏差在容忍范围内就不 seek：即使是事件驱动的强制校准，
+                // 已对齐时再 seek 会让画面白跳一下（实测 MediaOpened 复核时常见 30~100ms）
+                if (driftMs <= BlurSyncToleranceMs) return;
+
+                try { _bgBlurPlayer.Position = coverPos; } catch { return; }
+                try { _bgBlurPlayer.Play(); } catch { }
+                LogBlurSyncProbe(driftMs, coverPos);
+            }
+            catch { }
+        }
+
+        /// <summary>3.82.1：同步探针（默认关闭，RS_BLUR_SYNC_PROBE=1 时输出，供冒烟与排障断言）。</summary>
+        private static void LogBlurSyncProbe(double driftMs, TimeSpan coverPos)
+        {
+            if (!App.LogBlurSyncProbe) return;
+            string drift = (double.IsNaN(driftMs) || driftMs > 1e9) ? "n/a" : driftMs.ToString("0");
+            RuntimeLog.Info($"[BlurSync] drift={drift}ms pos={coverPos.TotalMilliseconds:0}ms");
+        }
+
+        /// <summary>3.82.1：封面视频是否已经出过画面并且就是当前封面。</summary>
+        private bool IsCoverVideoShowing(string coverPath)
+        {
+            try
+            {
+                if (_activeVideo == null || _activeVideo.Visibility != Visibility.Visible) return false;
+                if (!string.Equals(_videoOpenedPath, coverPath, StringComparison.OrdinalIgnoreCase)) return false;
+                return _activeVideo.Source is Uri u
+                       && string.Equals(u.LocalPath, coverPath, StringComparison.OrdinalIgnoreCase);
+            }
+            catch { return false; }
+        }
+
+        /// <summary>3.82.1：视频封面还没出画面 —— 先挂起背景，1.5 秒兜底防 MediaOpened 不来。</summary>
+        private void SchedulePendingRealtimeBlur(string coverPath)
+        {
+            try
+            {
+                _pendingRealtimeBlurCover = coverPath;
+                if (_pendingBlurFallbackTimer == null)
+                {
+                    _pendingBlurFallbackTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) };
+                    _pendingBlurFallbackTimer.Tick += (s, e) =>
+                    {
+                        try
+                        {
+                            if (_pendingBlurFallbackTimer != null) _pendingBlurFallbackTimer.Stop();
+                            TryStartPendingRealtimeBlur(fromFallback: true);
+                        }
+                        catch { }
+                    };
+                }
+                _pendingBlurFallbackTimer.Stop();
+                _pendingBlurFallbackTimer.Start();
+            }
+            catch { }
+        }
+
+        private void CancelPendingRealtimeBlur()
+        {
+            try
+            {
+                _pendingRealtimeBlurCover = "";
+                if (_pendingBlurFallbackTimer != null) _pendingBlurFallbackTimer.Stop();
+            }
+            catch { }
+        }
+
+        /// <summary>3.82.1：封面视频出画面（MediaOpened / 换层）后启动挂起的背景。</summary>
+        private void TryStartPendingRealtimeBlur(bool fromFallback = false)
+        {
+            try
+            {
+                string cover = _pendingRealtimeBlurCover;
+                if (string.IsNullOrEmpty(cover)) return;
+                if (!App.MainBackgroundBlur) { CancelPendingRealtimeBlur(); return; }
+                if (_currentPoolIndex < 0 || _currentPoolIndex >= _allPools.Count) return;
+
+                string now = PoolCover.GetOriginalCoverPath(_allPools[_currentPoolIndex].Dir);
+                if (!string.Equals(now, cover, StringComparison.OrdinalIgnoreCase)) { CancelPendingRealtimeBlur(); return; }
+
+                // 正常路径只等封面真的出画面；兜底定时器才允许自行打开（防 MediaOpened 不来）
+                if (!fromFallback && !IsCoverVideoShowing(cover)) return;
+
+                CancelPendingRealtimeBlur();
+                StartRealtimeBlur(cover, isVideo: true);
+            }
+            catch { }
         }
 
         private void BgBlurGifTimer_Tick(object sender, EventArgs e)
@@ -4888,6 +5469,15 @@ namespace RandomDrawer
         private void OnBgBlurRendering(object sender, EventArgs e)
         {
             if (_bgBlurPlayer == null) return;
+            if (PoolBgImage == null || PoolBgImage.Opacity <= 0.01) return;
+
+            // 3.82.1：抓帧兜底路径限制 30fps（33ms），避免每帧抓帧拖慢界面；
+            // 实验模式沿用常驻播放器取帧，保持逐帧，不改动其行为。
+            if (!UseCoverAudioRelay
+                && (DateTime.UtcNow - _lastCpuBlurFrameUtc).TotalMilliseconds < 33)
+                return;
+            _lastCpuBlurFrameUtc = DateTime.UtcNow;
+
             SafeUpdateRealtimeBlurFrame();
         }
 
@@ -4899,6 +5489,8 @@ namespace RandomDrawer
                 if (_bgBlurPlayer == null) return;
                 _bgBlurPlayer.Position = TimeSpan.Zero;
                 _bgBlurPlayer.Play();
+                // 背景自己先循环时不要马上被周期校准拉回结尾：等封面也循环（DisplayVideo_MediaEnded）
+                _lastBlurSyncUtc = DateTime.UtcNow;
             }
             catch { }
         }
@@ -4914,9 +5506,34 @@ namespace RandomDrawer
             {
                 if (sender is not MediaPlayer mp) return;
                 if (!ReferenceEquals(mp, _bgBlurPlayer)) return;
+                if (App.EnableStartupProbe)
+                    RuntimeLog.Info($"[Startup] MediaOpened:blur={RuntimeLog.Elapsed.TotalMilliseconds:0}ms");
 
-                SyncRealtimeBlurToCover(_activeVideo);
-                SafeUpdateRealtimeBlurFrame();
+                if (_bgBlurGpuComposite)
+                {
+                    // 3.82.1：GPU 合成 —— 按自然尺寸设置绘制区域，拉伸交给 Image 的 UniformToFill
+                    int vw = mp.NaturalVideoWidth, vh = mp.NaturalVideoHeight;
+                    if (vw > 0 && vh > 0 && _bgBlurVideoDrawing != null
+                        && _bgBlurDrawingImage != null && PoolBgImage != null)
+                    {
+                        _bgBlurVideoDrawing.Rect = new Rect(0, 0, vw, vh);
+                        ApplyPoolBgBlur();
+                        PoolBgImage.Source = _bgBlurDrawingImage;
+                        if (!_bgBlurApplied) { FadePoolBackground(1); _bgBlurApplied = true; }
+                        UpdateStatusTextContrast();
+                        // 淡入刚开始时 Opacity 还是 0，底衬判断会落空；下一帧再补一次
+                        Dispatcher.BeginInvoke(new Action(() =>
+                        {
+                            try { if (ReferenceEquals(mp, _bgBlurPlayer)) UpdateStatusTextContrast(); } catch { }
+                        }), DispatcherPriority.Background);
+                    }
+                }
+                else
+                {
+                    SafeUpdateRealtimeBlurFrame();
+                }
+
+                SyncRealtimeBlurToCover();
 
                 var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(160) };
                 timer.Tick += (s2, e2) =>
@@ -4926,8 +5543,8 @@ namespace RandomDrawer
                     {
                         if (ReferenceEquals(mp, _bgBlurPlayer))
                         {
-                            SyncRealtimeBlurToCover(_activeVideo);
-                            SafeUpdateRealtimeBlurFrame();
+                            SyncRealtimeBlurToCover();
+                            if (!_bgBlurGpuComposite) SafeUpdateRealtimeBlurFrame();
                         }
                     }
                     catch { }
@@ -4941,31 +5558,14 @@ namespace RandomDrawer
         /// 3.36：背景播放器是独立的一套 MediaPlayer（为了逐帧抓画面），它往往比封面更早开始。
         /// 封面真正出画面后，把背景对齐到封面的播放位置，两者就不会一直错位。
         /// </summary>
-        private void SyncRealtimeBlurToCover(MediaElement? cover)
+        private void SyncRealtimeBlurToCover()
         {
             try
             {
-                if (_bgBlurPlayer == null || cover == null) return;
-
-                if (cover.Source is not Uri coverUri) return;
-                if (!string.Equals(coverUri.LocalPath, _bgBlurSourcePath, StringComparison.OrdinalIgnoreCase)) return;
-
-                TimeSpan pos = TimeSpan.Zero;
-                try { pos = cover.Position; } catch { }
-
-                // 3.76.10：实验性模式下以常驻播放器的音频进度为基准
-                if (UseCoverAudioRelay)
-                {
-                    try
-                    {
-                        var audioPos = CoverAudioRelay.Position;
-                        if (audioPos > TimeSpan.Zero) pos = audioPos;
-                    }
-                    catch { }
-                }
-
-                try { _bgBlurPlayer.Position = pos; } catch { }
-                _bgBlurPlayer.Play();
+                if (_bgBlurPlayer == null || _activeVideo == null) return;
+                // 3.82.1-Snapshot-3（B2）：背景与封面共用同一个 Player，不需要校准
+                if (_bgBlurGpuComposite && _activeVideo.IsGpu) return;
+                SyncBlurToCover(force: true);
             }
             catch { }
         }
@@ -4981,7 +5581,7 @@ namespace RandomDrawer
                     t1.Stop();
                     try
                     {
-                        SyncRealtimeBlurToCover(_activeVideo);
+                        SyncRealtimeBlurToCover();
                         SafeUpdateRealtimeBlurFrame();
                     }
                     catch { }
@@ -4994,7 +5594,7 @@ namespace RandomDrawer
                     t2.Stop();
                     try
                     {
-                        SyncRealtimeBlurToCover(_activeVideo);
+                        SyncRealtimeBlurToCover();
                         SafeUpdateRealtimeBlurFrame();
                     }
                     catch { }
@@ -5032,8 +5632,20 @@ namespace RandomDrawer
             }
             catch { }
 
+            try
+            {
+                if (_bgBlurSyncTimer != null) _bgBlurSyncTimer.Stop();
+            }
+            catch { }
+
             _bgBlurGif = null;
             _bgBlurGifIndex = 0;
+
+            // 3.82.1：GPU 合成路径先把当前画面抓成一张静态占位帧，再关播放器；
+            // 否则切池 / 离开主页时会黑一下，或留下一个引用已关闭 MediaPlayer 的 DrawingImage。
+            bool wasGpu = _bgBlurGpuComposite;
+            if (keepVisual && wasGpu) KeepLastBlurFrame();
+
             if (_bgBlurPlayer != null)
             {
                 try { _bgBlurPlayer.MediaEnded -= OnBgBlurMediaEnded; } catch { }
@@ -5042,14 +5654,63 @@ namespace RandomDrawer
                 try { _bgBlurPlayer.Close(); } catch { }
                 _bgBlurPlayer = null;
             }
+            if (_bgBlurVideoDrawing != null)
+            {
+                try { _bgBlurVideoDrawing.Player = null; } catch { }
+                _bgBlurVideoDrawing = null;
+            }
+            _bgBlurDrawingImage = null;
             _bgBlurApplied = false;
+            _bgBlurGpuComposite = false;
             _bgBlurSourcePath = "";
             _bgBlurSharesCoverGif = false;
 
             if (!keepVisual)
             {
-                try { if (PoolBgImage != null) PoolBgImage.Effect = null; } catch { }
+                try
+                {
+                    if (PoolBgImage != null)
+                    {
+                        PoolBgImage.Effect = null;
+                        if (wasGpu) PoolBgImage.Source = null;
+                    }
+                }
+                catch { }
             }
+
+            // 3.82.1：背景画面变化后重算一次底衬（不再挂在每帧路径里）
+            UpdateStatusTextContrast();
+        }
+
+        /// <summary>
+        /// 3.82.1：GPU 合成路径的「保留末帧」—— 关闭播放器前把当前画面抓成 320px 位图铺上，
+        /// 切池 / 离开主页瞬间不会黑屏；背景本身有强模糊，320px 足够。
+        /// </summary>
+        private void KeepLastBlurFrame()
+        {
+            try
+            {
+                if (PoolBgImage == null) return;
+                // 3.82.1-Snapshot-3（B2）：没有独立背景播放器时，从背景 DrawingImage 引用的封面 Player 取帧
+                var player = _bgBlurVideoDrawing?.Player ?? _bgBlurPlayer;
+                if (player == null) return;
+                int vw = player.NaturalVideoWidth, vh = player.NaturalVideoHeight;
+                if (vw <= 0 || vh <= 0) return;
+
+                int w = 320, h = Math.Max(1, (int)Math.Round(w * (double)vh / vw));
+                var visual = new DrawingVisual();
+                using (var dc = visual.RenderOpen())
+                    dc.DrawVideo(player, new Rect(0, 0, w, h));
+
+                var rtb = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
+                rtb.Render(visual);
+                rtb.Freeze();
+                if (!HasVisiblePixels(rtb) || IsNearlyBlack(rtb)) return;
+
+                ApplyPoolBgBlur();
+                PoolBgImage.Source = rtb;
+            }
+            catch { }
         }
 
         /// <summary>3.76.10：实验性模式下离开主页只暂停背景抓帧，保留播放器与最后一帧。</summary>
@@ -5077,6 +5738,7 @@ namespace RandomDrawer
             catch { }
 
             try { if (_bgBlurPlayer != null) _bgBlurPlayer.Pause(); } catch { }
+            try { if (_bgBlurSyncTimer != null) _bgBlurSyncTimer.Stop(); } catch { }
         }
 
         private void SafeUpdateRealtimeBlurFrame()
@@ -5089,9 +5751,10 @@ namespace RandomDrawer
 
                 BitmapSource frame = null;
 
-                MediaPlayer videoSource = UseCoverAudioRelay
+                // 3.82.1：GPU 合成路径不再抓帧；只有 GIF、实验模式、抓帧兜底需要取画面
+                MediaPlayer videoSource = (UseCoverAudioRelay || !_bgBlurGpuComposite)
                     ? (CoverAudioRelay.FrameSource ?? _bgBlurPlayer)
-                    : _bgBlurPlayer;
+                    : null;
                 if (videoSource != null)
                 {
                     int vw = videoSource.NaturalVideoWidth;
@@ -5126,6 +5789,8 @@ namespace RandomDrawer
                 {
                     FadePoolBackground(1);
                     _bgBlurApplied = true;
+                    // 3.82.1：底衬改在背景首次出现时刷新一次（原先每帧都遍历两棵子树重挂资源引用）
+                    UpdateStatusTextContrast();
                 }
             }
             catch { }
@@ -5194,6 +5859,7 @@ namespace RandomDrawer
                 if (App.IsAnimationDisabled)
                 {
                     PoolBgImage.Opacity = target;
+                    UpdateStatusTextContrast();
                     return;
                 }
 
@@ -5201,6 +5867,19 @@ namespace RandomDrawer
                 {
                     EasingFunction = new System.Windows.Media.Animation.CubicEase
                     { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut }
+                };
+                // 3.82.1-Snapshot-14：淡入结束后刷新底部底衬。
+                // 动画期间 PoolBgImage.Opacity 还是 0，UpdateStatusTextContrast 会判成「背景未就绪」
+                // 而把底部半透明底衬设成透明；动画结束后又没有任何人再刷，底衬就一直缺失。
+                anim.Completed += (s, e) =>
+                {
+                    try
+                    {
+                        PoolBgImage.BeginAnimation(UIElement.OpacityProperty, null);
+                        PoolBgImage.Opacity = target;
+                        UpdateStatusTextContrast();
+                    }
+                    catch { }
                 };
                 PoolBgImage.BeginAnimation(UIElement.OpacityProperty, anim);
             }
@@ -5358,6 +6037,9 @@ namespace RandomDrawer
             {
                 if (!waitVideoFrame) UpdateCoverOverlay(pool.Dir);
             }
+            // 3.82.1-Snapshot-4：图片 / GIF / 默认封面是同步贴上的，这里就是封面首帧；
+            // 视频要等异步帧（OnCoverVideoOpened）再算。
+            if (!waitVideoFrame) MarkStartupCoverReady();
         }
 
         /// <summary>先把批注层藏起来（不清缓存，稍后 UpdateCoverOverlay 直接显示即可）。</summary>
@@ -5422,11 +6104,22 @@ namespace RandomDrawer
                 {
                     ShowVideoLoading(true);
                     StopGifPlayback();
-                    DisplayImage.Visibility = Visibility.Collapsed;
-                    DisplayImage.Source = null;
+                    // 3.82.1-Snapshot-13：视频出画面之前不要显示视频层 —— MediaElement / GPU 层在打开时是黑底，
+                    // 冷启动会看到「转圈 + 黑色矩形」。先留一张占位封面，等首帧到了再切到视频。
+                    if (DisplayImage.Source == null)
+                    {
+                        var placeholder = LoadEmbeddedImage("Assets/default_cover.jpg");
+                        if (placeholder != null)
+                        {
+                            DisplayImage.Source = placeholder;
+                            DisplayImage.Visibility = Visibility.Visible;
+                            _coverContentSize = new Size(placeholder.PixelWidth, placeholder.PixelHeight);
+                            ApplyCoverRounding();
+                        }
+                    }
                     try
                     {
-                        _activeVideo.Visibility = Visibility.Visible;
+                        _activeVideo.Visibility = Visibility.Collapsed;
                         _activeVideo.Opacity = 1;
                         _activeVideo.Source = new Uri(coverPath);
                     }
@@ -5465,6 +6158,7 @@ namespace RandomDrawer
             try { _bufferVideo.Source = null; } catch { }
             try { _bufferVideo.Visibility = Visibility.Collapsed; } catch { }
             try { _bufferVideo.Opacity = 0; } catch { }
+            _videoOpenedPath = "";
 
             if (isGif)
             {
@@ -5581,8 +6275,8 @@ namespace RandomDrawer
                 // 容器与子元素都按同一块「封面显示矩形」裁：任何一层尺寸/时序出问题时另一层仍能兜底
                 RoundCorner.SetEnabledForContent(CoverVisualHost, _coverRoundEnabled, size);
                 if (DisplayImage != null) RoundCorner.SetEnabledForContent(DisplayImage, _coverRoundEnabled, size);
-                if (_activeVideo != null) RoundCorner.SetEnabledForContent(_activeVideo, _coverRoundEnabled, size);
-                if (_bufferVideo != null) RoundCorner.SetEnabledForContent(_bufferVideo, _coverRoundEnabled, size);
+                if (_activeVideo != null) RoundCorner.SetEnabledForContent(_activeVideo.ContentElement, _coverRoundEnabled, size);
+                if (_bufferVideo != null) RoundCorner.SetEnabledForContent(_bufferVideo.ContentElement, _coverRoundEnabled, size);
                 if (CoverOverlayImage != null) RoundCorner.SetEnabledForContent(CoverOverlayImage, _coverRoundEnabled, size);
 
                 try
@@ -5729,17 +6423,36 @@ namespace RandomDrawer
 
         private void DisplayVideo_MediaOpened(object sender, RoutedEventArgs e)
         {
-            var me = sender as MediaElement;
-            if (me == null) return;
-            if (me == _bufferVideo) { SwapVideoLayers(); return; }
+            // 3.82.1-Snapshot-3：兜底模式（MediaElement）的事件入口；GPU 模式由 CoverVideoLayer 自己转发
+            if (ReferenceEquals(sender, DisplayVideoA)) OnCoverVideoOpened(_layerA);
+            else if (ReferenceEquals(sender, DisplayVideoB)) OnCoverVideoOpened(_layerB);
+        }
+
+        /// <summary>3.82.1-Snapshot-3：封面视频出画面（GPU / 兜底共用）。</summary>
+        private void OnCoverVideoOpened(CoverVideoLayer layer)
+        {
+            if (layer == null) return;
+            if (ReferenceEquals(layer, _bufferVideo)) { SwapVideoLayers(layer); return; }
 
             ShowVideoLoading(false);
             _firstVideoLoaded = true;
+            _videoOpenedPath = layer.Source?.LocalPath ?? "";
+            if (App.EnableStartupProbe)
+                RuntimeLog.Info($"[Startup] MediaOpened:cover={RuntimeLog.Elapsed.TotalMilliseconds:0}ms");
+            // 3.82.1-Snapshot-13：视频首帧到了才显示视频层（打开期间先显示占位封面，避免黑底）
             try
             {
-                if (me.NaturalVideoWidth > 0 && me.NaturalVideoHeight > 0)
+                layer.Visibility = Visibility.Visible;
+                layer.Opacity = 1;
+            }
+            catch { }
+            // 3.82.1-Snapshot-4：视频封面首帧已出画面 → 主界面就绪的封面项完成
+            MarkStartupCoverReady();
+            try
+            {
+                if (layer.NaturalVideoWidth > 0 && layer.NaturalVideoHeight > 0)
                 {
-                    _coverContentSize = new Size(me.NaturalVideoWidth, me.NaturalVideoHeight);
+                    _coverContentSize = new Size(layer.NaturalVideoWidth, layer.NaturalVideoHeight);
                     ApplyCoverRounding();
                 }
                 DisplayImage.Visibility = Visibility.Collapsed;
@@ -5755,49 +6468,91 @@ namespace RandomDrawer
                 try
                 {
                     var audioPos = CoverAudioRelay.PlayForPool(CurrentCoverAudioPool());
-                    if (audioPos > TimeSpan.Zero) me.Position = audioPos;
+                    if (audioPos > TimeSpan.Zero) layer.Position = audioPos;
                 }
                 catch { }
             }
-            try { if (me.Visibility == Visibility.Visible) me.Play(); } catch { }
+            try { if (layer.Visibility == Visibility.Visible) layer.Play(); } catch { }
 
-            // 3.59：直接读 MediaElement 的音轨信息，判断这个封面视频有没有声音
-            PublishCoverAudioState(App.CoverVideoAudio && me.HasAudio);
+            // 3.59：直接读音轨信息，判断这个封面视频有没有声音
+            PublishCoverAudioState(App.CoverVideoAudio && layer.HasAudio);
 
-            // 3.36：封面真的出画面了，把背景播放器对齐到同一时间点
-            SyncRealtimeBlurToCover(me);
+            // 3.36：封面真的出画面了，把背景播放器对齐到同一时间点（B2 同源，无需校准）
+            SyncRealtimeBlurToCover();
+
+            // 3.82.1：视频背景错峰 —— 封面首帧出来后再启动挂起的背景
+            TryStartPendingRealtimeBlur();
 
             // 3.52：视频第一帧到了，再把批注层叠上去（避免批注比画面先出现）
             try { UpdateCoverOverlay(_allPools[_currentPoolIndex].Dir); } catch { }
         }
 
-        private void SwapVideoLayers()
+        /// <summary>3.82.1-Snapshot-3：GPU 模式的封面视频循环（兜底模式走 DisplayVideo_MediaEnded）。</summary>
+        private void OnCoverVideoEnded(CoverVideoLayer layer)
         {
             try
             {
+                if (layer == null || !ReferenceEquals(layer, _activeVideo)) return;
+                layer.Position = TimeSpan.Zero;
+                layer.Play();
+                _lastBlurSyncUtc = DateTime.UtcNow;
+            }
+            catch { }
+        }
+
+        /// <summary>3.82.1-Snapshot-3：GPU 模式打开失败时回退默认封面，避免黑屏。</summary>
+        private void OnCoverVideoFailed(CoverVideoLayer layer)
+        {
+            try
+            {
+                if (!ReferenceEquals(layer, _activeVideo)) return;
+                RuntimeLog.Warn("封面视频打开失败：" + (layer.Source?.LocalPath ?? ""));
+                ShowVideoLoading(false);
+                if (_currentPoolIndex >= 0 && _currentPoolIndex < _allPools.Count)
+                    ShowDefaultCover(_allPools[_currentPoolIndex].Name);
+                // 视频打开失败：默认封面即最终画面，遮罩可以放行（3.82.1-Snapshot-13）
+                MarkStartupCoverReady();
+            }
+            catch { }
+        }
+
+        private void SwapVideoLayers(CoverVideoLayer newLayer)
+        {
+            try
+            {
+                if (newLayer == null || !ReferenceEquals(newLayer, _bufferVideo)) return;
+                var oldLayer = _activeVideo;
+
                 if (UseCoverAudioRelay)
                 {
                     // 实验性：先按常驻播放器的进度把新层 seek 到位，再播放 / 显示
                     try
                     {
                         var audioPos = CoverAudioRelay.PlayForPool(CurrentCoverAudioPool());
-                        if (audioPos > TimeSpan.Zero) _bufferVideo.Position = audioPos;
+                        if (audioPos > TimeSpan.Zero) newLayer.Position = audioPos;
                     }
                     catch { }
                 }
 
-                _bufferVideo.Visibility = Visibility.Visible;
-                _bufferVideo.Opacity = 1;
-                _bufferVideo.Play();
+                newLayer.Visibility = Visibility.Visible;
+                newLayer.Opacity = 1;
+                newLayer.Play();
 
-                _activeVideo.Opacity = 0;
-                try { _activeVideo.Stop(); } catch { }
-                _activeVideo.Source = null;
-                _activeVideo.Visibility = Visibility.Collapsed;
+                // 3.82.1-Snapshot-3（B2）：先把背景切到新一层的 Player，再清理旧层（旧层 Close 后就没有画面了）
+                _activeVideo = newLayer;
+                _bufferVideo = oldLayer;
+                if (_bgBlurVideoDrawing != null && _bgBlurGpuComposite && _activeVideo.IsGpu && _activeVideo.Player != null)
+                {
+                    _bgBlurVideoDrawing.Player = _activeVideo.Player;
+                    double vw = Math.Max(1, _activeVideo.NaturalVideoWidth);
+                    double vh = Math.Max(1, _activeVideo.NaturalVideoHeight);
+                    _bgBlurVideoDrawing.Rect = new Rect(0, 0, vw, vh);
+                }
 
-                var tmp = _activeVideo;
-                _activeVideo = _bufferVideo;
-                _bufferVideo = tmp;
+                oldLayer.Opacity = 0;
+                try { oldLayer.Stop(); } catch { }
+                oldLayer.Source = null;
+                oldLayer.Visibility = Visibility.Collapsed;
 
                 DisplayImage.Visibility = Visibility.Collapsed;
                 DisplayImage.Source = null;
@@ -5805,9 +6560,13 @@ namespace RandomDrawer
 
                 _firstVideoLoaded = true;
                 ShowVideoLoading(false);
+                _videoOpenedPath = _activeVideo.Source?.LocalPath ?? "";
 
-                // 3.36：换层播放的新视频从第 0 秒开始，背景也拉回同一个时间点
-                SyncRealtimeBlurToCover(_activeVideo);
+                // 3.36：换层播放的新视频从第 0 秒开始，背景也拉回同一个时间点（B2 同源，无需校准）
+                SyncRealtimeBlurToCover();
+
+                // 3.82.1：视频背景错峰 —— 新一层画面就绪后再启动挂起的背景
+                TryStartPendingRealtimeBlur();
 
                 // 3.59：新一层成为当前封面，音频状态跟着它
                 PublishCoverAudioState(App.CoverVideoAudio && _activeVideo.HasAudio);
@@ -5826,16 +6585,27 @@ namespace RandomDrawer
 
         private void DisplayVideo_MediaEnded(object sender, RoutedEventArgs e)
         {
-            var me = sender as MediaElement;
-            if (me == null) return;
-            var src = me.Source;
+            // 3.82.1-Snapshot-3：兜底模式（MediaElement）的循环；GPU 模式由 OnCoverVideoEnded 处理
+            var layer = ReferenceEquals(sender, DisplayVideoA) ? _layerA
+                      : ReferenceEquals(sender, DisplayVideoB) ? _layerB : null;
+            if (layer == null || layer.IsGpu) return;
+
+            var src = layer.Source;
             if (src == null) return;
             try
             {
-                me.Stop();
-                me.Source = null;
-                me.Source = src;
-                if (me.Visibility == Visibility.Visible) me.Play();
+                layer.Stop();
+                layer.Source = null;
+                layer.Source = src;
+                if (layer.Visibility == Visibility.Visible) layer.Play();
+
+                // 3.82.1：封面视频循环回开头，背景同步回开头。
+                if (ReferenceEquals(layer, _activeVideo) && _bgBlurPlayer != null)
+                {
+                    try { _bgBlurPlayer.Position = TimeSpan.Zero; } catch { }
+                    try { _bgBlurPlayer.Play(); } catch { }
+                    _lastBlurSyncUtc = DateTime.UtcNow;
+                }
             }
             catch { }
         }
@@ -5929,6 +6699,73 @@ namespace RandomDrawer
             return TimeSpan.FromMilliseconds(100);
         }
 
+        /// <summary>3.82.1-Snapshot-6：历史统计的失效签名（历史最后写入 + 抽取设置）。</summary>
+        private static string BuildDrawStatsSignature(string poolDir, string gachaFile)
+        {
+            long hist = 0, cfg = 0;
+            try { hist = HistoryFiles.GetLastWriteTicks(poolDir); } catch { }
+            try
+            {
+                if (!string.IsNullOrEmpty(gachaFile) && File.Exists(gachaFile))
+                    cfg = File.GetLastWriteTimeUtc(gachaFile).Ticks;
+            }
+            catch { }
+            return hist + "|" + cfg;
+        }
+
+        /// <summary>3.82.1-Snapshot-6：后台统计历史（累计抽取 / 三星 / UP），完成后回 UI 刷新一次。</summary>
+        private void StartHistoryStatsScan(string poolDir, string sig, GachaSettings gs, HashSet<string> upSet)
+        {
+            if (string.IsNullOrEmpty(poolDir) || !_drawStatsScanning.Add(poolDir)) return;
+
+            string cat3 = gs?.BA3StarCategory ?? "";
+            var upList = (upSet != null && upSet.Count > 0) ? new List<string>(upSet) : new List<string>();
+            try
+            {
+                Task.Run(() =>
+                {
+                    int total = 0, three = 0, up = 0;
+                    try
+                    {
+                        foreach (var line in HistoryFiles.EnumerateLines(poolDir))
+                        {
+                            if (string.IsNullOrWhiteSpace(line)) continue;
+                            var parts = line.Split('|');
+                            if (parts.Length < 3) continue;
+                            var fields = parts[2].Split('\t');
+                            if (fields.Length < 2) continue;
+
+                            total++;
+                            string name = (fields[0] ?? "").Trim();
+                            string cat = (fields[1] ?? "").Trim();
+                            if (CategoryEquals(cat, cat3))
+                            {
+                                three++;
+                                if (upList.Count > 0 && upList.Contains(name)) up++;
+                            }
+                        }
+                    }
+                    catch { }
+                    return (total, three, up);
+                }).ContinueWith(t =>
+                {
+                    Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        _drawStatsScanning.Remove(poolDir);
+                        if (!t.IsCompletedSuccessfully) return;
+                        var r = t.Result;
+                        _drawStatsCache[poolDir] = new DrawStatsCache { Sig = sig, Total = r.Item1, Three = r.Item2, Up = r.Item3 };
+                        if (_currentPoolIndex >= 0 && _currentPoolIndex < _allPools.Count
+                            && string.Equals(_allPools[_currentPoolIndex].Dir, poolDir, StringComparison.OrdinalIgnoreCase))
+                        {
+                            try { UpdateDrawCountDisplay(); } catch { }
+                        }
+                    }));
+                });
+            }
+            catch { _drawStatsScanning.Remove(poolDir); }
+        }
+
         private void UpdateDrawCountDisplay()
         {
             if (PanelStatsNormal == null) return;
@@ -5972,30 +6809,22 @@ namespace RandomDrawer
                         if (upSet.Count == 0 && !string.IsNullOrEmpty(gs.BAUp3Star)) upSet.Add(gs.BAUp3Star.Trim());
                     }
 
-                    // 3.77.0-snapshot-19：历史可能拆成多个分片，用流式枚举逐个分片统计（读完即释放）
+                    // 3.82.1-Snapshot-6：历史统计改为「缓存 + 后台扫描」。
+                    // 历史分片可达上百 MB（实测某池 200 个分片、约 100MB），同步全量扫描要 700ms，
+                    // 切到该池时会明显卡住 —— 先在后台算，算完再刷新文字。
                     if (HistoryFiles.AnyExists(pool.Dir))
                     {
-                        try
+                        string statsSig = BuildDrawStatsSignature(pool.Dir, gachaFile);
+                        if (_drawStatsCache.TryGetValue(pool.Dir, out var cached) && cached != null && cached.Sig == statsSig)
                         {
-                            foreach (var line in HistoryFiles.EnumerateLines(pool.Dir))
-                            {
-                                if (string.IsNullOrWhiteSpace(line)) continue;
-                                var parts = line.Split('|');
-                                if (parts.Length < 3) continue;
-                                var fields = parts[2].Split('\t');
-                                if (fields.Length < 2) continue;
-
-                                totalDraws++;
-                                string name = (fields[0] ?? "").Trim();
-                                string cat = (fields[1] ?? "").Trim();
-                                if (CategoryEquals(cat, gs.BA3StarCategory))
-                                {
-                                    threeStarCount++;
-                                    if (upSet.Count > 0 && upSet.Contains(name)) upThreeStarCount++;
-                                }
-                            }
+                            totalDraws = cached.Total;
+                            threeStarCount = cached.Three;
+                            upThreeStarCount = cached.Up;
                         }
-                        catch { }
+                        else
+                        {
+                            StartHistoryStatsScan(pool.Dir, statsSig, gs, upSet);
+                        }
                     }
 
                     if (!isBAOld)
@@ -6142,7 +6971,12 @@ namespace RandomDrawer
                 PanelStatsAdvanced.Visibility = Visibility.Collapsed;
                 TxtDrawCountNormal.Foreground = ThemeManager.GetBrush("Fg_000000");
 
-                if (ChkNoRepeat.IsChecked == true) TxtDrawCountNormal.Text = LocalizationService.Format("Main.Stats.DrawCountFormat", Engine.DrawnCount);
+                if (ChkNoRepeat.IsChecked == true)
+                {
+                    TxtDrawCountNormal.Text = LocalizationService.Format("Main.Stats.DrawCountFormat", Engine.DrawnCount);
+                    // 3.82.1：把同一份数字留给「抽取详情」面板，避免「累计抽取次数」与「已抽取对象数」用两个来源
+                    TxtDrawCountNormal.Tag = Engine.DrawnCount;
+                }
                 else
                 {
                     int count = 0;
@@ -6152,6 +6986,7 @@ namespace RandomDrawer
                         try { if (HistoryFiles.AnyExists(_allPools[_currentPoolIndex].Dir)) count = (int)Math.Min(int.MaxValue, HistoryFiles.CountTotalLines(_allPools[_currentPoolIndex].Dir)); } catch { count = 0; }
                     }
                     TxtDrawCountNormal.Text = LocalizationService.Format("Main.Stats.TotalCountFormat", count);
+                    TxtDrawCountNormal.Tag = count;
                 }
             }
 
@@ -6214,8 +7049,15 @@ namespace RandomDrawer
                 }
 
                 // 3.75：详情行补上「已抽取 X 个对象」，和「本次抽取详情」对话框里的已抽列表同源
+                // 3.82.1：普通池「不重复抽取」关闭时，累计抽取次数取的是历史总数；
+                //        详情行必须跟着用同一个数，否则会出现「累计 1234 / 已抽取 0 个对象」。
                 if (TxtPopupDetailCount != null)
-                    TxtPopupDetailCount.Text = LocalizationService.Format("Main.Popup.DetailCountFormat", Engine.DrawnCount);
+                {
+                    int detail = Engine.DrawnCount;
+                    if (!_statsAdvancedActive && TxtDrawCountNormal?.Tag is int normalCount)
+                        detail = normalCount;
+                    TxtPopupDetailCount.Text = LocalizationService.Format("Main.Popup.DetailCountFormat", detail);
+                }
             }
             catch { }
         }

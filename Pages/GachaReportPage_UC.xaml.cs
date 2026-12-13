@@ -33,6 +33,8 @@ namespace RandomDrawer
         {
             InitializeComponent();
             IsVisibleChanged += (s, e) => { if (IsVisible) ResetToIntro(); };
+            // 兜底：没走退出动画（例如语言切换重建页面 / 程序关闭）时也要把宿主背景恢复成白色
+            Unloaded += (s, e) => SetHostBackground(false);
 
             if (ReportScroll != null)
             {
@@ -121,11 +123,26 @@ namespace RandomDrawer
                 if (barHeight <= 1) barHeight = 82;
 
                 double bottomSpace = Math.Ceiling(barHeight + 18);
-                ReportScroll.Margin = new Thickness(0, 0, 0, bottomSpace);
+                // 顶部让出「历史记录已禁用」状态栏的高度；这里必须一起算，
+                // 否则本方法（尺寸变化 / 刷新时都会调用）会把顶部的留白清成 0，状态栏就会压住正文。
+                double topSpace = IsHistoryBannerVisible() ? 38 : 0;
+                ReportScroll.Margin = new Thickness(0, topSpace, 0, bottomSpace);
+                if (PageScrollBar != null) PageScrollBar.Margin = new Thickness(0, topSpace, 0, 0);
                 ReportContent.Margin = new Thickness(30, 24, 30, 8);
-                ShareViewHost.Margin = new Thickness(30, 108, 0, bottomSpace);
+                // 3.82.1-Snapshot-9：占比视图的固定层要给标题行（切换控件 + 卡池名 + 汇总）让位，
+                // 否则图例 / 圆环会压到标题文字上（窗口较窄时尤其明显）。
+                double shareTop = topSpace + 122;
+                ShareViewHost.Margin = new Thickness(30, shareTop, 0, bottomSpace);
             }
             catch { }
+        }
+
+        /// <summary>历史记录禁用状态栏当前是否可见（决定滚动区顶部是否需要让位）。</summary>
+        private bool IsHistoryBannerVisible()
+        {
+            return App.IsHistoryDisabled
+                   && DisabledReportBanner != null
+                   && DisabledReportBanner.Visibility == Visibility.Visible;
         }
 
         /// <summary>把报告正文滚回顶部（进入页面 / 每次刷新报告时调用，不记忆上次位置）。</summary>
@@ -734,6 +751,10 @@ namespace RandomDrawer
             try
             {
                 _enterAnimating = true;
+                // 3.82.1-Snapshot-15：报告页是灰底，页面进出时会位移 / 淡出，
+                // 如果宿主 PageHost 是白底，顶部（提示状态栏一带）会露出白条 —— 进入期间把宿主切成灰。
+                // 其它白色页面不受影响（退出时恢复白）。
+                SetHostBackground(true);
                 UpdateHistoryDisabledNotice();
 
                 // 状态栏与页面同一时刻开始、同一时长：页面 36→0，
@@ -857,7 +878,24 @@ namespace RandomDrawer
                 bt.BeginAnimation(TranslateTransform.YProperty, bannerSlide);
             }
 
-            SlideInAnimationHelper.PlaySlideOut(Root, 0, 60, onComplete);
+            SlideInAnimationHelper.PlaySlideOut(Root, 0, 60, () =>
+            {
+                SetHostBackground(false);
+                onComplete?.Invoke();
+            });
+        }
+
+        /// <summary>报告页进出时把宿主背景切成灰色，避免页面位移 / 淡出时露出白色底层。</summary>
+        private void SetHostBackground(bool gray)
+        {
+            try
+            {
+                var host = Window.GetWindow(this)?.FindName("PageHost") as Panel;
+                if (host == null) return;
+                if (gray) host.Background = ThemeManager.GetBrush("Bg_F0F0F0");
+                else host.SetResourceReference(Panel.BackgroundProperty, "Bg_FFFFFF");
+            }
+            catch { }
         }
 
         private TranslateTransform EnsureReportBannerTransform()
@@ -921,16 +959,6 @@ namespace RandomDrawer
         {
             bool disabled = App.IsHistoryDisabled;
 
-            if (ReportScroll != null)
-                ReportScroll.Margin = disabled
-                    ? new Thickness(0, 38, 0, 96)
-                    : new Thickness(0, 0, 0, 96);
-
-            if (PageScrollBar != null)
-                PageScrollBar.Margin = disabled
-                    ? new Thickness(0, 38, 0, 0)
-                    : new Thickness(0);
-
             if (DisabledReportBanner != null)
                 DisabledReportBanner.Visibility = disabled ? Visibility.Visible : Visibility.Collapsed;
 
@@ -947,6 +975,10 @@ namespace RandomDrawer
                 TxtReportDisabledWithRecords.Visibility = hasRecords ? Visibility.Visible : Visibility.Collapsed;
             if (TxtReportDisabledNoRecords != null)
                 TxtReportDisabledNoRecords.Visibility = hasRecords ? Visibility.Collapsed : Visibility.Visible;
+
+            // 边距统一由 UpdateBottomBarMetrics 计算（顶部让出状态栏、底部让出按钮区），
+            // 两个方法各写一半会出现「某个时机被另一个覆盖」的错位。
+            UpdateBottomBarMetrics();
         }
 
         private void ShowReportBannerFromTop()
@@ -1449,6 +1481,8 @@ namespace RandomDrawer
                         ApplyModeIndicator(_currentMode, animate: false);
                     if (_currentMode == "share") LayoutShareLegend();
                     UpdateStripeAnimations();
+                    // 模式切换后标题行高度可能变化（标题 / 切换控件互斥），占比固定层要重新让位
+                    UpdateBottomBarMetrics();
                 }), DispatcherPriority.Loaded);
             }
             catch { }

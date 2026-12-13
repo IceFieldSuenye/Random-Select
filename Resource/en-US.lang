@@ -565,7 +565,7 @@ Help.Section.Body.25=[Pool data]\n· Stored in each pool folder: content, cover,
 Help.AiNotice=The text on this page was generated with AI assistance.
 
 ; ---- About ----
-About.Disclaimer=Developed with AI assistance; some features may not work as intended. If you find a defect or want a new feature, contact the author via the details below.
+About.Disclaimer=This software was built with DeepSeek V4.1 Flash wish-driven programming, so some features may not work exactly as expected. If you find a bug or would like a new feature, please contact the author via the details below.
 About.AppName=Random Select
 About.VersionPrefix=Version
 About.ChangeLog=Changelog
@@ -1352,6 +1352,7 @@ ColorPicker.Red=Red
 ColorPicker.Green=Green
 ColorPicker.Blue=Blue
 ColorPicker.Common=Common colors
+ColorPicker.Clear=Clear
 ColorPicker.Hue=Hue
 ColorPicker.Saturation=Saturation
 ColorPicker.Value=Brightness

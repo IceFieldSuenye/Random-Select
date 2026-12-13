@@ -565,7 +565,7 @@ Help.Section.Body.25=【卡池数据】\n· 保存在各自的卡池文件夹中
 Help.AiNotice=本页文字由 AI 辅助生成。
 
 ; ---- About ----
-About.Disclaimer=本软件部分功能由 AI 辅助开发，部分功能可能无法完全按预期运行。如在使用过程中发现缺陷或希望新增功能，请通过下方联系方式与作者反馈。
+About.Disclaimer=本软件基于 DeepSeek V4.1 Flash 许愿式编程制作，部分功能不一定按预期正常运行。如果您在使用过程中发现了漏洞或者有新功能希望加入，请通过下方联系方式与作者反馈。
 About.AppName=随机抽取器
 About.VersionPrefix=版本
 About.ChangeLog=更新日志
@@ -1352,6 +1352,7 @@ ColorPicker.Red=红色
 ColorPicker.Green=绿色
 ColorPicker.Blue=蓝色
 ColorPicker.Common=常用颜色
+ColorPicker.Clear=清除
 ColorPicker.Hue=色相
 ColorPicker.Saturation=饱和度
 ColorPicker.Value=明度

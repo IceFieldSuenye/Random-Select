@@ -297,6 +297,41 @@ namespace RandomDrawer
         /// <summary>主界面背景模糊强度（0~100，对应 ImageBlurUtil.MaxRadius）。</summary>
         public static double MainBackgroundBlurRadius = 45;
 
+        /// <summary>3.82.1：视频封面背景的渲染方式（内部回退开关，不暴露到界面）。</summary>
+        public enum BlurRenderModeKind { Gpu = 0, Cpu30 = 1 }
+
+        /// <summary>
+        /// 3.82.1：GPU 合成（默认）/ 30fps 抓帧兜底。
+        /// 写入 settings.ini [UI] BlurRenderMode；用户反馈异常时可通过配置文件切回 cpu30。
+        /// </summary>
+        public static BlurRenderModeKind BlurRenderMode = BlurRenderModeKind.Gpu;
+
+        /// <summary>3.82.1：背景与封面的同步探针（默认关闭，RS_BLUR_SYNC_PROBE=1 开启）。</summary>
+        public static readonly bool LogBlurSyncProbe =
+            Environment.GetEnvironmentVariable("RS_BLUR_SYNC_PROBE") == "1";
+
+        /// <summary>3.82.1：启动埋点（[Startup] 前缀日志）。正式版默认关闭，排查时设 RS_STARTUP_PROBE=1 开启。</summary>
+        public static readonly bool EnableStartupProbe =
+            Environment.GetEnvironmentVariable("RS_STARTUP_PROBE") == "1";
+
+        /// <summary>3.82.1-Snapshot-4：启动遮罩（settings.ini [UI] StartupOverlay，默认开启；置 false 完全不显示）。</summary>
+        public static bool StartupOverlayEnabled = true;
+
+        /// <summary>3.82.1：是否处于远程桌面会话 —— 该环境下 VideoDrawing 可能不出画面，背景走抓帧兜底。</summary>
+        public static bool IsRemoteSession
+        {
+            get
+            {
+                try { return GetSystemMetrics(SmRemoteSession) != 0; }
+                catch { return false; }
+            }
+        }
+
+        private const int SmRemoteSession = 0x1000;
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern int GetSystemMetrics(int nIndex);
+
         /// <summary>从哪个页面进入抽取报告（确定后返回该页面）。</summary>
         public static string GachaReportReturnPage = "Main";
 
@@ -319,6 +354,11 @@ namespace RandomDrawer
 
         /// <summary>设备评估信息只在日志里写一次。</summary>
         private static bool _deviceInfoLogged;
+
+        // 3.82.1：配置文件缓存戳 —— 内容没变化时 LoadSettings 直接返回（启动期省下 2 次整文件读）
+        private static DateTime _settingsFileWriteUtc = DateTime.MinValue;
+        private static long _settingsFileLength = -1;
+        private static bool _settingsLoadedOnce;
 
         /// <summary>
         /// 是否为冒烟测试进程（tests\SmokeTest 会设置 RS_SMOKE_TEST=1）。
@@ -709,6 +749,18 @@ namespace RandomDrawer
 
         public static void LoadSettings()
         {
+            var startupWatch = System.Diagnostics.Stopwatch.StartNew();
+            // 3.82.1：启动期 LoadSettings 会被调用 3 次；配置文件没变化就不再重复读 58 次
+            try
+            {
+                var probe = new FileInfo(SettingsFile);
+                if (_settingsLoadedOnce && probe.Exists
+                    && probe.LastWriteTimeUtc == _settingsFileWriteUtc
+                    && probe.Length == _settingsFileLength)
+                    return;
+            }
+            catch { }
+
             try
             {
                 if (!Directory.Exists(AppDataDir)) Directory.CreateDirectory(AppDataDir);
@@ -781,6 +833,8 @@ namespace RandomDrawer
                 LolChallenge.ApplySettingsFromIni(SpecialChallenge);
                 CoverAudioNoticeDismissed = IniHelper.ReadBool("UI", "CoverAudioNoticeDismissed", false, SettingsFile);
                 ThumbOverlayNoticeDismissed = IniHelper.ReadBool("UI", "ThumbOverlayNoticeDismissed", false, SettingsFile);
+                // 3.82.1-Snapshot-4：启动遮罩回退开关（默认开启，异常时可在配置文件里关掉）
+                StartupOverlayEnabled = IniHelper.ReadBool("UI", "StartupOverlay", true, SettingsFile);
                 CoverVideoAudio = ExperimentalCoverAudio
                     && IniHelper.ReadBool("Music", "CoverVideoAudio", false, SettingsFile);
 
@@ -869,6 +923,13 @@ namespace RandomDrawer
                 if (double.IsNaN(MainBackgroundBlurRadius) || double.IsInfinity(MainBackgroundBlurRadius)) MainBackgroundBlurRadius = 45;
                 // 3.75.1：0 = 不模糊，允许存 0
                 MainBackgroundBlurRadius = Math.Max(0, Math.Min(100, MainBackgroundBlurRadius));
+
+                // 3.82.1：背景渲染方式（内部回退开关，默认 GPU 合成）
+                BlurRenderMode = string.Equals(
+                    (IniHelper.ReadValue("UI", "BlurRenderMode", "gpu", SettingsFile) ?? "").Trim(),
+                    "cpu30", StringComparison.OrdinalIgnoreCase)
+                    ? BlurRenderModeKind.Cpu30
+                    : BlurRenderModeKind.Gpu;
                 WindowTitleFormat = IniHelper.ReadValue("UI", "WindowTitle", "", SettingsFile) ?? "";
                 // 3.79.0-Snapshot-7：界面语言（语言自称 + 地区，唯一标识 = Language + Region）
                 LanguageName = IniHelper.ReadValue("UI", "Language", "简体中文", SettingsFile) ?? "简体中文";
@@ -926,6 +987,19 @@ namespace RandomDrawer
                     catch { }
                 }
                 CollectStartupErrors();
+
+                try
+                {
+                    var probe = new FileInfo(SettingsFile);
+                    _settingsFileWriteUtc = probe.Exists ? probe.LastWriteTimeUtc : DateTime.MinValue;
+                    _settingsFileLength = probe.Exists ? probe.Length : -1;
+                    _settingsLoadedOnce = true;
+                }
+                catch { }
+
+                startupWatch.Stop();
+                if (EnableStartupProbe)
+                    RuntimeLog.Info($"[Startup] LoadSettings={startupWatch.ElapsedMilliseconds}ms");
             }
             catch (Exception ex)
             {
@@ -994,6 +1068,9 @@ namespace RandomDrawer
 
         public static void SaveSettings()
         {
+            var saveWatch = System.Diagnostics.Stopwatch.StartNew();
+            // 3.82.1：整段保存合并为一次读 + 一次写（原先每个键都整文件读改写 + File.Replace）
+            IniHelper.BeginBatch(SettingsFile);
             try
             {
                 RuntimeLog.Info("保存设置");
@@ -1108,6 +1185,8 @@ namespace RandomDrawer
                 IniHelper.WriteBool("UI", "MainBackgroundBlur", MainBackgroundBlur, SettingsFile);
                 IniHelper.WriteValue("UI", "MainBackgroundBlurRadius",
                     ((int)Math.Round(Math.Max(0, Math.Min(100, MainBackgroundBlurRadius)))).ToString(), SettingsFile);
+                IniHelper.WriteValue("UI", "BlurRenderMode",
+                    BlurRenderMode == BlurRenderModeKind.Cpu30 ? "cpu30" : "gpu", SettingsFile);
                 IniHelper.WriteValue("UI", "WindowTitle", WindowTitleFormat ?? "", SettingsFile);
                 // 3.74.1：欢迎页只有第一次（或手动写 ShowWelcome=true）才出现；用户点「开始使用」后
                 // 这里会把 false 落盘，避免下次启动又被弹出
@@ -1118,6 +1197,14 @@ namespace RandomDrawer
                 ConfigInitError = ex.Message;
                 RuntimeLog.Error(ex, "SaveSettings 失败");
                 System.Diagnostics.Debug.WriteLine("SaveSettings Error: " + ex.Message);
+            }
+            finally
+            {
+                // 3.82.1：批次结束才真正写盘，耗时口径包含写盘
+                IniHelper.EndBatch();
+                saveWatch.Stop();
+                if (EnableStartupProbe)
+                    RuntimeLog.Info($"[Startup] SaveSettings={saveWatch.ElapsedMilliseconds}ms");
             }
         }
     }

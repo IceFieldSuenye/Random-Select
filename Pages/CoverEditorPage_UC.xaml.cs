@@ -260,7 +260,7 @@ namespace RandomDrawer
             InitializeComponent();
 
             BuildFontSizeItems();
-            BuildFontFamilyItems();
+            // 3.82.1-Snapshot-2：系统字体枚举较慢，推迟到页面第一次显示时再做（懒加载后不再影响启动）
             ComboPenSize.SelectedIndex = 2;   // 默认粗细 6
             UpdatePaintColorSwatch();
 
@@ -294,6 +294,7 @@ namespace RandomDrawer
             Loaded += (s, e) =>
             {
                 try { UpdateTabIndicator(false); NormalizeRibbonHeight(); UpdateTabStripPosition(); } catch { }
+                try { EnsureFontFamilyItems(); } catch { }
                 LocalizationService.LanguageChanged -= OnLanguageChangedForTabStrip;
                 LocalizationService.LanguageChanged += OnLanguageChangedForTabStrip;
             };
@@ -4115,8 +4116,22 @@ namespace RandomDrawer
             return family.Source ?? "";
         }
 
+        private bool _fontFamiliesBuilt;
+
+        /// <summary>3.82.1-Snapshot-2：系统字体枚举较慢（约 100ms），推迟到页面第一次显示时。</summary>
+        private void EnsureFontFamilyItems()
+        {
+            if (_fontFamiliesBuilt) return;
+            _fontFamiliesBuilt = true;
+            BuildFontFamilyItems();
+        }
+
         private void BuildFontFamilyItems()
         {
+            // 3.82.1-Snapshot-2：构建期间会设置 SelectedItem，不能让它触发「应用到选区」——
+            // 字体列表改到首次 Loaded 构建后，页面里已经有内容，误应用会把手稿标成未保存。
+            bool oldBuilding = _buildingFontFamilies;
+            _buildingFontFamilies = true;
             try
             {
                 var choices = Fonts.SystemFontFamilies
@@ -4144,10 +4159,18 @@ namespace RandomDrawer
             {
                 RuntimeLog.Error(ex, "封面编辑页：枚举系统字体失败");
             }
+            finally
+            {
+                _buildingFontFamilies = oldBuilding;
+            }
         }
+
+        /// <summary>3.82.1-Snapshot-2：字体列表构建期间抑制「应用到选区」。</summary>
+        private bool _buildingFontFamilies;
 
         private void ComboFontFamily_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
+            if (_buildingFontFamilies) return;
             if (ComboFontFamily.SelectedItem is not FontChoice choice) return;
             string name = choice.Family.Source;
             if (string.IsNullOrEmpty(name) || string.Equals(name, _fontFamily, StringComparison.Ordinal)) return;

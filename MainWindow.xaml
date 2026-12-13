@@ -280,6 +280,22 @@
                 </StackPanel>
             </Border>
         </Grid>
+        <!-- ============================================================ -->
+        <!-- ★ 启动遮罩（3.82.1-Snapshot-7）：全部加载完成前完全遮挡窗口  -->
+        <!--   · 灰色底：浅色主题 Bg_F3F4F6，深色主题由主题映射为深灰      -->
+        <!--   · 内容 = 程序图标（96px），不放转圈、不再显示文字            -->
+        <!--   · 显示 / 最短停留 / 淡出 / 超时由 MainWindow 状态机控制      -->
+        <!-- ============================================================ -->
+        <Border x:Name="StartupOverlay" Grid.RowSpan="2"
+                Background="{DynamicResource Bg_F3F4F6}" Visibility="Collapsed" Opacity="0"
+                Panel.ZIndex="8500" Cursor="Wait">
+            <Image x:Name="StartupIcon"
+                   Source="pack://application:,,,/随机抽取器;component/Assets/ico.png"
+                   Width="96" Height="96" Stretch="Uniform"
+                   HorizontalAlignment="Center" VerticalAlignment="Center"
+                   RenderOptions.BitmapScalingMode="HighQuality"/>
+        </Border>
+
     <!-- 3.79.0-Snapshot-10：切换语言时覆盖灰色遮罩（渐入 → 加载 → 渐出） -->
         <Border x:Name="LanguageSwitchOverlay" Grid.RowSpan="2"
                 Background="#33000000" Visibility="Collapsed" Opacity="0"

@@ -80,145 +80,182 @@ namespace RandomDrawer
             WriteValue(section, key, value ? "true" : "false", filePath);
         }
 
+        /// <summary>写入单个键：整文件读 → 改 → 写。批量修改请用 <see cref="BeginBatch"/> / <see cref="WriteMany"/>。</summary>
         public static void WriteValue(string section, string key, string value, string filePath)
+        {
+            // 3.82.1：批次模式期间只改内存，由 EndBatch 统一落盘
+            if (_batchLines != null && string.Equals(_batchPath, filePath, StringComparison.OrdinalIgnoreCase))
+            {
+                try { ApplyValue(_batchLines, section, key, value ?? ""); }
+                catch (Exception ex) { LastError = ex.Message; }
+                return;
+            }
+
+            WriteMany(filePath, new[] { (section, key, value ?? "") });
+        }
+
+        /// <summary>
+        /// 3.82.1：批量写入 —— 一次读文件、逐条修改、一次写盘。
+        /// 原先每个键都整文件读 + 临时文件 + File.Replace，启动期 50 多个键要写 100 多次。
+        /// </summary>
+        public static void WriteMany(string filePath, IEnumerable<(string Section, string Key, string Value)> values)
         {
             try
             {
-                string dir = Path.GetDirectoryName(filePath);
-                if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
-                    Directory.CreateDirectory(dir);
+                EnsureDirectory(filePath);
 
-                List<string> lines = new List<string>();
+                var lines = new List<string>();
                 if (File.Exists(filePath))
                 {
                     try { lines.AddRange(File.ReadAllLines(filePath, Encoding.UTF8)); }
                     catch { }
                 }
 
-                string currentSection = "";
-                bool sectionFound = false;
-                bool keyUpdated = false;
-
-                for (int i = 0; i < lines.Count; i++)
+                foreach (var item in values)
                 {
-                    string line = lines[i].Trim();
-                    if (string.IsNullOrEmpty(line)) continue;
-
-                    if (line.StartsWith("[") && line.EndsWith("]"))
-                    {
-                        // 即将离开目标 section
-                        if (sectionFound && !keyUpdated)
-                        {
-                            lines.Insert(i, $"{key}={value}");
-                            keyUpdated = true;
-                            break;
-                        }
-                        currentSection = line.Substring(1, line.Length - 2).Trim();
-                        if (currentSection.Equals(section, StringComparison.OrdinalIgnoreCase))
-                            sectionFound = true;
-                        continue;
-                    }
-
-                    if (currentSection.Equals(section, StringComparison.OrdinalIgnoreCase))
-                    {
-                        int eqIndex = line.IndexOf('=');
-                        if (eqIndex >= 0)
-                        {
-                            string k = line.Substring(0, eqIndex).Trim();
-                            if (k.Equals(key, StringComparison.OrdinalIgnoreCase))
-                            {
-                                lines[i] = $"{key}={value}";
-                                keyUpdated = true;
-                                break;
-                            }
-                        }
-                    }
+                    if (item.Section == null || item.Key == null) continue;
+                    ApplyValue(lines, item.Section, item.Key, item.Value ?? "");
                 }
 
-                if (!keyUpdated)
-                {
-                    if (!sectionFound)
-                    {
-                        if (lines.Count > 0 && !string.IsNullOrEmpty(lines[lines.Count - 1].Trim()))
-                            lines.Add("");
-                        lines.Add($"[{section}]");
-                    }
-                    lines.Add($"{key}={value}");
-                }
-
-                // ★ 先清掉只读属性，避免写入被静默拒绝
-
-
-                try
-
-
-                {
-
-
-                    if (File.Exists(filePath))
-
-
-                    {
-
-
-                        var attr = File.GetAttributes(filePath);
-
-
-                        if ((attr & FileAttributes.ReadOnly) != 0)
-
-
-                            File.SetAttributes(filePath, attr & ~FileAttributes.ReadOnly);
-
-
-                    }
-
-
-                }
-
-
-                catch { }
-
-
-
-                // ★ 先写临时文件再替换：避免写到一半中断导致配置损坏
-
-
-                string tmpPath = filePath + ".tmp";
-
-
-                try
-
-
-                {
-
-
-                    File.WriteAllLines(tmpPath, lines, new UTF8Encoding(false));
-
-
-                    if (File.Exists(filePath)) File.Replace(tmpPath, filePath, null);
-
-
-                    else File.Move(tmpPath, filePath);
-
-
-                }
-
-
-                catch
-
-
-                {
-
-
-                    try { File.WriteAllLines(filePath, lines, new UTF8Encoding(false)); } catch { }
-
-
-                    try { if (File.Exists(tmpPath)) File.Delete(tmpPath); } catch { }
-
-
-                }
+                WriteLinesAtomic(filePath, lines);
             }
             catch (Exception ex) { LastError = ex.Message; }
+        }
+
+        /// <summary>3.82.1：开始批次 —— 之后的 WriteValue 只改内存，直到 EndBatch 一次落盘。</summary>
+        public static void BeginBatch(string filePath)
+        {
+            if (_batchLines != null && string.Equals(_batchPath, filePath, StringComparison.OrdinalIgnoreCase)) return;
+
+            EndBatch();
+            try
+            {
+                EnsureDirectory(filePath);
+
+                var lines = new List<string>();
+                if (File.Exists(filePath))
+                {
+                    try { lines.AddRange(File.ReadAllLines(filePath, Encoding.UTF8)); }
+                    catch { }
+                }
+
+                _batchLines = lines;
+                _batchPath = filePath;
+            }
+            catch (Exception ex)
+            {
+                _batchLines = null;
+                _batchPath = null;
+                LastError = ex.Message;
+            }
+        }
+
+        /// <summary>3.82.1：结束批次并一次落盘。</summary>
+        public static void EndBatch()
+        {
+            var lines = _batchLines;
+            var path = _batchPath;
+            _batchLines = null;
+            _batchPath = null;
+
+            if (lines == null || string.IsNullOrEmpty(path)) return;
+            WriteLinesAtomic(path, lines);
+        }
+
+        private static List<string> _batchLines;
+        private static string _batchPath;
+
+        private static void EnsureDirectory(string filePath)
+        {
+            string dir = Path.GetDirectoryName(filePath);
+            if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
+                Directory.CreateDirectory(dir);
+        }
+
+        /// <summary>把一条键值写进内存里的行集合：有则替换，没有则插在所属段的末尾；段不存在就新建。</summary>
+        private static void ApplyValue(List<string> lines, string section, string key, string value)
+        {
+            string currentSection = "";
+            bool sectionFound = false;
+            int keyLine = -1;
+            int insertAt = -1;
+
+            for (int i = 0; i < lines.Count; i++)
+            {
+                string line = lines[i].Trim();
+                if (string.IsNullOrEmpty(line)) continue;
+
+                if (line.StartsWith("[") && line.EndsWith("]"))
+                {
+                    // 已经离开目标 section，且段内没找到这个键 → 插在段内最后一条之后
+                    if (sectionFound && keyLine < 0) break;
+                    currentSection = line.Substring(1, line.Length - 2).Trim();
+                    if (currentSection.Equals(section, StringComparison.OrdinalIgnoreCase))
+                    {
+                        sectionFound = true;
+                        insertAt = i + 1;
+                    }
+                    continue;
+                }
+
+                if (currentSection.Equals(section, StringComparison.OrdinalIgnoreCase))
+                {
+                    int eqIndex = line.IndexOf('=');
+                    if (eqIndex >= 0
+                        && line.Substring(0, eqIndex).Trim().Equals(key, StringComparison.OrdinalIgnoreCase))
+                    {
+                        keyLine = i;
+                        break;
+                    }
+                    insertAt = i + 1;
+                }
+            }
+
+            if (keyLine >= 0)
+            {
+                lines[keyLine] = $"{key}={value}";
+                return;
+            }
+
+            if (sectionFound)
+            {
+                int at = insertAt >= 0 && insertAt <= lines.Count ? insertAt : lines.Count;
+                lines.Insert(at, $"{key}={value}");
+                return;
+            }
+
+            if (lines.Count > 0 && !string.IsNullOrEmpty(lines[lines.Count - 1].Trim()))
+                lines.Add("");
+            lines.Add($"[{section}]");
+            lines.Add($"{key}={value}");
+        }
+
+        private static void WriteLinesAtomic(string filePath, List<string> lines)
+        {
+            try
+            {
+                if (File.Exists(filePath))
+                {
+                    var attr = File.GetAttributes(filePath);
+                    if ((attr & FileAttributes.ReadOnly) != 0)
+                        File.SetAttributes(filePath, attr & ~FileAttributes.ReadOnly);
+                }
+            }
+            catch { }
+
+            // ★ 先写临时文件再替换：避免写到一半中断导致配置损坏
+            string tmpPath = filePath + ".tmp";
+            try
+            {
+                File.WriteAllLines(tmpPath, lines, new UTF8Encoding(false));
+                if (File.Exists(filePath)) File.Replace(tmpPath, filePath, null);
+                else File.Move(tmpPath, filePath);
+            }
+            catch
+            {
+                try { File.WriteAllLines(filePath, lines, new UTF8Encoding(false)); } catch { }
+                try { if (File.Exists(tmpPath)) File.Delete(tmpPath); } catch { }
+            }
         }
     }
 }

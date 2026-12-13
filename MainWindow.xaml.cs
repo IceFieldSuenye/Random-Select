@@ -36,6 +36,17 @@ namespace RandomDrawer
         private bool _pendingIsBack = false;
 
         private string _currentPageKey = "Main";
+        /// <summary>3.82.1-Snapshot-2：封面编辑页未创建时暂存的打开请求，页面创建后补发。</summary>
+        private AppMessages.OpenCoverEditor _pendingCoverEditor;
+        /// <summary>3.82.1-Snapshot-10：抽取动画 / 结果页首次打开时页面还没创建（懒加载），
+        /// 数据消息会先于页面订阅到达而丢失 —— 暂存起来，页面创建后补发。</summary>
+        private AppMessages.OpenDrawAnimation _pendingDrawAnimation;
+        private AppMessages.OpenDrawResultPage _pendingDrawResult;
+        /// <summary>3.82.1-Snapshot-13：编辑卡池 / 高级规则 / 个性化这三类页面也是懒加载，
+        /// 打开参数先于页面创建到达会丢失 —— 同样缓存到页面创建后补发。</summary>
+        private AppMessages.OpenPoolEditor _pendingPoolEditor;
+        private AppMessages.OpenAdvancedGacha _pendingAdvancedGacha;
+        private AppMessages.OpenPersonalization _pendingPersonalization;
         private UserControl _currentPage = null;
 
         private static readonly TimeSpan TopBarDuration = TimeSpan.FromMilliseconds(240);
@@ -119,6 +130,14 @@ namespace RandomDrawer
             MessageBus.Subscribe<AppMessages.PoolListChanged>(OnPoolListChangedForTitle);
             MessageBus.Subscribe<AppMessages.UiOptionsChanged>(OnUiOptionsChangedForTitle);
             MessageBus.Subscribe<AppMessages.LolChanged>(OnLolChangedForTitle);
+            // 3.82.1-Snapshot-2：封面编辑页是懒加载的，页面还没创建时先把打开请求记下来
+            MessageBus.Subscribe<AppMessages.OpenCoverEditor>(OnOpenCoverEditorRequested);
+            // 3.82.1-Snapshot-10：抽取动画 / 结果页同样是懒加载，先记下数据、页面创建后补发
+            MessageBus.Subscribe<AppMessages.OpenDrawAnimation>(OnOpenDrawAnimationRequested);
+            MessageBus.Subscribe<AppMessages.OpenDrawResultPage>(OnOpenDrawResultPageRequested);
+            MessageBus.Subscribe<AppMessages.OpenPoolEditor>(OnOpenPoolEditorRequested);
+            MessageBus.Subscribe<AppMessages.OpenAdvancedGacha>(OnOpenAdvancedGachaRequested);
+            MessageBus.Subscribe<AppMessages.OpenPersonalization>(OnOpenPersonalizationRequested);
 
             _musicPlayer.MediaEnded += MusicPlayer_MediaEnded;
             _musicPlayer.MediaFailed += MusicPlayer_MediaFailed;
@@ -152,23 +171,415 @@ namespace RandomDrawer
 
             Loaded += MainWindow_Loaded;
             Closed += MainWindow_Closed;
+            // 3.82.1-Snapshot-4：首帧之前先挂遮罩（WPF 首帧可能比 ContentRendered 早很多）
+            PrepareStartupOverlay();
+            // 窗口首帧之后才开始计时判定（首帧前的构建过程用户看不到）
+            ContentRendered += MainWindow_ContentRendered;
         }
 
-        /// <summary>3.79.0：创建全部页面（启动时创建一次；切换语言后重建一次）。</summary>
+        /// <summary>
+        /// 3.82.1-Snapshot-4：窗口创建时就先挂上启动遮罩。
+        /// 只等 ContentRendered 再显示会先露出 1 秒左右的白底空白窗口 —— 那正是「启动白屏」的来源。
+        /// </summary>
+        private void PrepareStartupOverlay()
+        {
+            try
+            {
+                if (!App.StartupOverlayEnabled || App.IsSmokeTest) return;
+                if (App.ShowWelcome) return;          // 欢迎页是首屏，不挂遮罩
+                if (StartupOverlay == null) return;
+
+                StartupOverlay.BeginAnimation(UIElement.OpacityProperty, null);
+                StartupOverlay.Opacity = 1;
+                StartupOverlay.Visibility = Visibility.Visible;
+                _startupOverlayVisible = true;
+                _startupOverlayShownUtc = DateTime.UtcNow;
+
+                // 窗口先透明：首帧完成前不显示白底空白，等 ContentRendered 再显示窗口
+                this.Opacity = 0;
+                _startupWindowTransparent = true;
+
+                // 兜底：ContentRendered 万一没触发，2 秒后强制显示窗口，避免一直看不见
+                StopStartupTimer(ref _startupWindowFallbackTimer);
+                _startupWindowFallbackTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(2000) };
+                _startupWindowFallbackTimer.Tick += (s, e) => ShowStartupWindow();
+                _startupWindowFallbackTimer.Start();
+            }
+            catch (Exception ex) { RuntimeLog.Error(ex, "预显示启动遮罩失败"); }
+        }
+
+        /// <summary>3.79.0：创建页面缓存。3.82.1-Snapshot-2：除主界面外改为懒加载（首次导航时创建）。</summary>
         private void BuildPageCache()
         {
+            var totalWatch = System.Diagnostics.Stopwatch.StartNew();
             _pageCache.Clear();
-            _pageCache["Main"] = new MainPage_UC();
-            _pageCache["Pool"] = new NewPoolPage_UC();
-            _pageCache["History"] = new HistoryPage_UC();
-            _pageCache["GachaReport"] = new GachaReportPage_UC();
-            _pageCache["Options"] = new OptionsPage_UC();
-            _pageCache["AdvancedGacha"] = new AdvancedGachaPage_UC();
-            _pageCache["Personalization"] = new PersonalizationPage_UC();
-            _pageCache["DrawResultPage"] = new DrawResultPage_UC();
-            _pageCache["DrawAnimation"] = new DrawAnimationPage_UC();
-            _pageCache["CoverEditor"] = new CoverEditorPage_UC();
-            _pageCache["Welcome"] = new WelcomePage_UC();
+            // 主界面在启动时就要存在：启动路径、无封面兜底、跨页面返回都直接引用它
+            _pageCache["Main"] = CreateCachedPage("Main", () => new MainPage_UC());
+            totalWatch.Stop();
+            if (App.EnableStartupProbe)
+                RuntimeLog.Info($"[Startup] BuildPageCache={totalWatch.ElapsedMilliseconds}ms（懒加载，仅 Main）");
+        }
+
+        /// <summary>3.82.1-Snapshot-2：按 key 创建页面（懒加载与语言切换重建共用）。</summary>
+        private UserControl CreatePageByKey(string key)
+        {
+            switch (key)
+            {
+                case "Main": return new MainPage_UC();
+                case "Pool": return new NewPoolPage_UC();
+                case "History": return new HistoryPage_UC();
+                case "GachaReport": return new GachaReportPage_UC();
+                case "Options": return new OptionsPage_UC();
+                case "AdvancedGacha": return new AdvancedGachaPage_UC();
+                case "Personalization": return new PersonalizationPage_UC();
+                case "DrawResultPage": return new DrawResultPage_UC();
+                case "DrawAnimation": return new DrawAnimationPage_UC();
+                case "CoverEditor": return new CoverEditorPage_UC();
+                case "Welcome": return new WelcomePage_UC();
+                default: return null;
+            }
+        }
+
+        /// <summary>3.82.1-Snapshot-2：编辑页还没创建时先记下打开请求，页面创建后补发（懒加载）。</summary>
+        private void OnOpenCoverEditorRequested(AppMessages.OpenCoverEditor msg)
+        {
+            if (msg == null) return;
+            if (!_pageCache.ContainsKey("CoverEditor")) _pendingCoverEditor = msg;
+        }
+
+        /// <summary>3.82.1-Snapshot-10：抽取动画页还没创建时先记下数据，页面创建后补发（懒加载）。</summary>
+        private void OnOpenDrawAnimationRequested(AppMessages.OpenDrawAnimation msg)
+        {
+            if (msg == null) return;
+            if (!_pageCache.ContainsKey("DrawAnimation")) _pendingDrawAnimation = msg;
+        }
+
+        /// <summary>3.82.1-Snapshot-10：抽取结果页还没创建时先记下数据，页面创建后补发（懒加载）。</summary>
+        private void OnOpenDrawResultPageRequested(AppMessages.OpenDrawResultPage msg)
+        {
+            if (msg == null) return;
+            if (!_pageCache.ContainsKey("DrawResultPage")) _pendingDrawResult = msg;
+        }
+
+        /// <summary>3.82.1-Snapshot-13：编辑卡池页还没创建时先记下打开参数，页面创建后补发。
+        /// 3.82.1-Snapshot-15：这条消息的导航原本由 <c>NewPoolPage</c> 自己处理 —— 页面还没创建时
+        /// 没人导航，消息会被吞掉（表现为点「修改 / 新建卡池」完全没反应）。改为由主窗口主动跳转。</summary>
+        private void OnOpenPoolEditorRequested(AppMessages.OpenPoolEditor msg)
+        {
+            if (msg == null) return;
+            if (_pageCache.ContainsKey("Pool")) return;
+
+            _pendingPoolEditor = msg;
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                try { Navigate("Pool"); } catch { }
+            }), DispatcherPriority.Background);
+        }
+
+        /// <summary>3.82.1-Snapshot-13：高级规则页还没创建时先记下打开参数，页面创建后补发。</summary>
+        private void OnOpenAdvancedGachaRequested(AppMessages.OpenAdvancedGacha msg)
+        {
+            if (msg == null) return;
+            if (!_pageCache.ContainsKey("AdvancedGacha")) _pendingAdvancedGacha = msg;
+        }
+
+        /// <summary>3.82.1-Snapshot-13：个性化页每次进入都重建，先记下参数、页面创建后补发。</summary>
+        private void OnOpenPersonalizationRequested(AppMessages.OpenPersonalization msg)
+        {
+            if (msg == null) return;
+            if (!_pageCache.ContainsKey("Personalization")) _pendingPersonalization = msg;
+        }
+
+        /// <summary>3.82.1-Snapshot-2：懒加载入口 —— 首次访问某个页面时才构造它。</summary>
+        private UserControl GetOrCreatePage(string key)
+        {
+            if (_pageCache.TryGetValue(key, out var page) && page != null) return page;
+
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            page = CreatePageByKey(key);
+            watch.Stop();
+            if (page == null) return null;
+            _pageCache[key] = page;
+            if (App.EnableStartupProbe && watch.ElapsedMilliseconds >= 30)
+                RuntimeLog.Info($"[Startup] Page:{key}={watch.ElapsedMilliseconds}ms（懒加载）");
+
+            // 编辑页刚创建时补发缓存的打开请求，否则会停在空状态（主界面「调整封面」先发消息、后导航）
+            if (key == "CoverEditor" && _pendingCoverEditor != null)
+            {
+                var pending = _pendingCoverEditor;
+                _pendingCoverEditor = null;
+                try { MessageBus.Publish(pending); } catch { }
+            }
+            // 抽取动画 / 结果页刚创建时补发数据（两者都是先发数据、后导航）
+            if (key == "DrawAnimation" && _pendingDrawAnimation != null)
+            {
+                var pending = _pendingDrawAnimation;
+                _pendingDrawAnimation = null;
+                try { MessageBus.Publish(pending); } catch { }
+            }
+            if (key == "DrawResultPage" && _pendingDrawResult != null)
+            {
+                var pending = _pendingDrawResult;
+                _pendingDrawResult = null;
+                try { MessageBus.Publish(pending); } catch { }
+            }
+            if (key == "Pool" && _pendingPoolEditor != null)
+            {
+                var pending = _pendingPoolEditor;
+                _pendingPoolEditor = null;
+                try { MessageBus.Publish(pending); } catch { }
+            }
+            if (key == "AdvancedGacha" && _pendingAdvancedGacha != null)
+            {
+                var pending = _pendingAdvancedGacha;
+                _pendingAdvancedGacha = null;
+                try { MessageBus.Publish(pending); } catch { }
+            }
+            if (key == "Personalization" && _pendingPersonalization != null)
+            {
+                var pending = _pendingPersonalization;
+                _pendingPersonalization = null;
+                try { MessageBus.Publish(pending); } catch { }
+            }
+
+            return page;
+        }
+
+        /// <summary>3.82.1：单页构造耗时埋点（只有超过 30ms 才记录，避免日志被小页面刷满）。</summary>
+        private static T CreateCachedPage<T>(string key, Func<T> factory) where T : class
+        {
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            T page = factory();
+            watch.Stop();
+            if (App.EnableStartupProbe && watch.ElapsedMilliseconds >= 30)
+                RuntimeLog.Info($"[Startup] Page:{key}={watch.ElapsedMilliseconds}ms");
+            return page;
+        }
+
+        // ================================================================
+        // ★ 启动遮罩（3.82.1-Snapshot-4）
+        //   完全遮挡窗口，等「主界面就绪 + 背景音乐就绪」后移除。
+        //   ★ 首帧立即遮挡，不用「延迟显示」：启动期 UI 线程被同步加载占满，
+        //     DispatcherTimer 会被推迟到数秒后（实测 2.9 秒）才触发，
+        //     延迟显示等于把遮罩拖到就绪之后 —— 结果用户看到的是没有遮罩的白屏。
+        // ================================================================
+        /// <summary>最短停留：遮罩一旦显示，至少停留这么久再淡出（从窗口真正显示算起）。</summary>
+        private const double StartupOverlayMinVisibleMs = 500;
+        private const double StartupOverlayFadeOutMs = 180;
+        /// <summary>兜底：超时强制淡出并记 WARN，避免异常情况下界面被锁死。</summary>
+        private const double StartupOverlayTimeoutMs = 8000;
+
+        private DispatcherTimer _startupOverlayMinTimer;
+        private DispatcherTimer _startupOverlayTimeoutTimer;
+        private DispatcherTimer _startupWindowFallbackTimer;
+        private DateTime _startupOverlayShownUtc = DateTime.MinValue;
+        private bool _startupOverlayVisible;
+        private bool _startupOverlayHiding;
+        private bool _startupWindowTransparent;
+        private bool _startupMainReady;
+        private bool _startupMusicReady;
+
+        /// <summary>3.82.1-Snapshot-4：窗口首帧后开始计时；预显示模式下遮罩已经挂着，只补计时与兜底。</summary>
+        private void MainWindow_ContentRendered(object sender, EventArgs e)
+        {
+            ContentRendered -= MainWindow_ContentRendered;
+            try
+            {
+                // 欢迎页是首屏，不挂遮罩（主界面此时还没导航，按配置判断）
+                if (App.ShowWelcome && !App.IsSmokeTest) return;
+                if (!App.StartupOverlayEnabled || App.IsSmokeTest) return;
+                if (_startupOverlayVisible)
+                {
+                    if (App.EnableStartupProbe)
+                        RuntimeLog.Info($"[Startup] OverlayPreShown={RuntimeLog.Elapsed.TotalMilliseconds:0}ms");
+                    ShowStartupWindow();
+                    StartStartupOverlayTimeout();
+                    TryFinishStartupOverlay();
+                    return;
+                }
+                BeginStartupOverlay();
+            }
+            catch (Exception ex) { RuntimeLog.Error(ex, "启动遮罩初始化失败"); }
+        }
+
+        /// <summary>
+        /// 3.82.1-Snapshot-4：首帧渲染完成后再显示窗口。
+        /// WPF 首帧完成前窗口只能显示背景色（白底空白），这段「白屏」无法用遮罩遮盖 ——
+        /// 所以窗口先以 Opacity=0 存在，首帧出来（此时遮罩已可见）再显示。
+        /// </summary>
+        private void ShowStartupWindow()
+        {
+            if (!_startupWindowTransparent) return;
+            _startupWindowTransparent = false;
+            StopStartupTimer(ref _startupWindowFallbackTimer);
+            try { this.Opacity = 1; } catch { }
+            // 3.82.1-Snapshot-12：最小显示时长从「窗口真正可见」开始算，
+            // 否则首帧渲染耗时（约 0.5 秒）会被算进遮罩可见时间，用户实际只看到很短一瞬。
+            _startupOverlayShownUtc = DateTime.UtcNow;
+        }
+
+        /// <summary>3.82.1-Snapshot-4：开始启动遮罩（内部入口，冒烟用例直接调用）。</summary>
+        internal void BeginStartupOverlay()
+        {
+            if (StartupOverlay == null) return;
+            ResetStartupOverlayState();
+
+            // 已经全部就绪（无音乐、无卡池等极快启动）：不显示，避免无意义的一闪
+            if (IsStartupReady()) { MarkStartupOverlaySkipped(); return; }
+
+            ShowStartupOverlay();
+            StartStartupOverlayTimeout();
+        }
+
+        /// <summary>3.82.1-Snapshot-4：8 秒兜底 —— 超时强制淡出并记 WARN，避免界面被锁死。</summary>
+        private void StartStartupOverlayTimeout()
+        {
+            StopStartupTimer(ref _startupOverlayTimeoutTimer);
+            _startupOverlayTimeoutTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(StartupOverlayTimeoutMs) };
+            _startupOverlayTimeoutTimer.Tick += (s, e) =>
+            {
+                StopStartupTimer(ref _startupOverlayTimeoutTimer);
+                if (!_startupOverlayVisible) return;
+                RuntimeLog.Warn($"[Startup] OverlayTimeout=1 main={(_startupMainReady ? 1 : 0)} music={(_startupMusicReady ? 1 : 0)}");
+                FadeOutStartupOverlay();
+            };
+            _startupOverlayTimeoutTimer.Start();
+        }
+
+        /// <summary>3.82.1-Snapshot-4：主界面就绪（扫描套用 + 封面首帧，由主界面聚合后通知）。</summary>
+        public void NotifyStartupMainReady()
+        {
+            if (_startupMainReady) return;
+            _startupMainReady = true;
+            TryFinishStartupOverlay();
+        }
+
+        /// <summary>3.82.1-Snapshot-4：背景音乐就绪（含「无需播放音乐」与失败兜底）。</summary>
+        public void NotifyStartupMusicReady()
+        {
+            if (_startupMusicReady) return;
+            _startupMusicReady = true;
+            if (App.EnableStartupProbe)
+                RuntimeLog.Info($"[Startup] MusicReady={RuntimeLog.Elapsed.TotalMilliseconds:0}ms");
+            TryFinishStartupOverlay();
+        }
+
+        private bool IsStartupReady() => _startupMainReady && _startupMusicReady;
+
+        /// <summary>3.82.1-Snapshot-4：复位显示状态（就绪信号不重置 —— 它们可能早于开始判定到达）。</summary>
+        private void ResetStartupOverlayState()
+        {
+            StopStartupTimer(ref _startupOverlayMinTimer);
+            StopStartupTimer(ref _startupOverlayTimeoutTimer);
+            StopStartupTimer(ref _startupWindowFallbackTimer);
+            _startupOverlayShownUtc = DateTime.MinValue;
+            _startupOverlayVisible = false;
+            _startupOverlayHiding = false;
+            // 复位时窗口必须恢复可见，避免透明窗口留在屏幕上
+            if (_startupWindowTransparent) ShowStartupWindow();
+            try
+            {
+                if (StartupOverlay != null)
+                {
+                    StartupOverlay.BeginAnimation(UIElement.OpacityProperty, null);
+                    StartupOverlay.Opacity = 0;
+                    StartupOverlay.Visibility = Visibility.Collapsed;
+                }
+            }
+            catch { }
+        }
+
+        private static void StopStartupTimer(ref DispatcherTimer timer)
+        {
+            try { timer?.Stop(); } catch { }
+            timer = null;
+        }
+
+        /// <summary>3.82.1-Snapshot-4：开始判定时就已全部就绪 —— 遮罩全程不显示。</summary>
+        private void MarkStartupOverlaySkipped()
+        {
+            StopStartupTimer(ref _startupOverlayTimeoutTimer);
+            if (App.EnableStartupProbe)
+                RuntimeLog.Info($"[Startup] OverlaySkipped=1 main={(_startupMainReady ? 1 : 0)} music={(_startupMusicReady ? 1 : 0)}");
+        }
+
+        private void ShowStartupOverlay()
+        {
+            if (StartupOverlay == null) return;
+            _startupOverlayVisible = true;
+            _startupOverlayHiding = false;
+            _startupOverlayShownUtc = DateTime.UtcNow;
+
+            try
+            {
+                // 首帧立即不透明遮挡（不做淡入）：此时界面还是构建中的空白，先遮住再说
+                StartupOverlay.BeginAnimation(UIElement.OpacityProperty, null);
+                StartupOverlay.Opacity = 1;
+                StartupOverlay.Visibility = Visibility.Visible;
+                if (App.EnableStartupProbe)
+                    RuntimeLog.Info($"[Startup] OverlayShown={RuntimeLog.Elapsed.TotalMilliseconds:0}ms");
+            }
+            catch (Exception ex) { RuntimeLog.Error(ex, "显示启动遮罩失败"); }
+        }
+
+        /// <summary>3.82.1-Snapshot-4：两项都就绪后，按「最短停留」再淡出。</summary>
+        private void TryFinishStartupOverlay()
+        {
+            if (!IsStartupReady()) return;
+            if (!_startupOverlayVisible || _startupOverlayHiding) return;
+
+            double visibleMs = (DateTime.UtcNow - _startupOverlayShownUtc).TotalMilliseconds;
+            double wait = StartupOverlayMinVisibleMs - visibleMs;
+            if (wait <= 0) { FadeOutStartupOverlay(); return; }
+
+            StopStartupTimer(ref _startupOverlayMinTimer);
+            _startupOverlayMinTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(wait) };
+            _startupOverlayMinTimer.Tick += (s, e) =>
+            {
+                StopStartupTimer(ref _startupOverlayMinTimer);
+                FadeOutStartupOverlay();
+            };
+            _startupOverlayMinTimer.Start();
+        }
+
+        /// <summary>3.82.1-Snapshot-4：淡出并隐藏。超时也走这里，只是提前记 WARN。</summary>
+        private void FadeOutStartupOverlay()
+        {
+            if (!_startupOverlayVisible || _startupOverlayHiding) return;
+            _startupOverlayHiding = true;
+
+            StopStartupTimer(ref _startupOverlayMinTimer);
+            StopStartupTimer(ref _startupOverlayTimeoutTimer);
+
+            double shownMs = (DateTime.UtcNow - _startupOverlayShownUtc).TotalMilliseconds;
+            bool minVisibleHit = shownMs >= StartupOverlayMinVisibleMs;
+            if (App.EnableStartupProbe)
+                RuntimeLog.Info($"[Startup] OverlayHidden={shownMs:0}ms minVisible={(minVisibleHit ? 1 : 0)}");
+
+            void Finish()
+            {
+                _startupOverlayVisible = false;
+                _startupOverlayHiding = false;
+                try
+                {
+                    if (StartupOverlay != null)
+                    {
+                        StartupOverlay.BeginAnimation(UIElement.OpacityProperty, null);
+                        StartupOverlay.Opacity = 0;
+                        StartupOverlay.Visibility = Visibility.Collapsed;
+                    }
+                }
+                catch { }
+            }
+
+            try
+            {
+                if (App.IsAnimationDisabled || StartupOverlay == null) { Finish(); return; }
+                var fadeOut = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(StartupOverlayFadeOutMs));
+                fadeOut.Completed += (s, e) => Finish();
+                StartupOverlay.BeginAnimation(UIElement.OpacityProperty, fadeOut);
+            }
+            catch { Finish(); }
         }
 
         /// <summary>3.79.0-Snapshot-10：切换语言时显示灰色遮罩（渐入 → 应用语言 → 渐出）。</summary>
@@ -222,9 +633,12 @@ namespace RandomDrawer
                 try
                 {
                     string key = string.IsNullOrEmpty(_currentPageKey) ? "Main" : _currentPageKey;
+                    // 3.82.1-Snapshot-2：只重建「已经创建过」的页面；没打开过的页面仍按需创建
+                    var existing = _pageCache.Keys.Where(k => k != "Main").ToList();
                     PageHost.Children.Clear();
                     _currentPage = null;
                     BuildPageCache();
+                    foreach (var k in existing) GetOrCreatePage(k);
                     Navigate(key, force: true);
                     UpdateWindowTitle();
                 }
@@ -305,9 +719,18 @@ namespace RandomDrawer
 
             // 首次运行 → 先进欢迎页（无顶栏、无导航）；之后启动直接进主界面
             // 冒烟测试进程直接进主界面，避免所有用例都从欢迎页开始
+            // 3.82.1-Snapshot-4：主界面在首帧之后再加载 —— 启动遮罩要先渲染出来，
+            // 否则窗口 Show 后 UI 线程被主界面构建占满，首帧拖到近 1 秒，用户先看到白底空白窗口。
             bool showWelcome = App.ShowWelcome && !App.IsSmokeTest;
-            Navigate(showWelcome ? "Welcome" : "Main", force: true);
-            UpdateMusicMuteState();
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                try
+                {
+                    Navigate(showWelcome ? "Welcome" : "Main", force: true);
+                    UpdateMusicMuteState();
+                }
+                catch (Exception ex) { RuntimeLog.Error(ex, "主界面加载失败"); }
+            }), DispatcherPriority.Background);
 
             try { UpdateBackgroundMusic(App.LastMusicPath, App.IsMusicEnabled, App.MusicVolume, App.IsMuted); } catch { }
 
@@ -376,6 +799,12 @@ namespace RandomDrawer
             MessageBus.Unsubscribe<AppMessages.NavigateBack>(OnNavigateBackRequested);
             MessageBus.Unsubscribe<AppMessages.MusicSettingsChanged>(OnMusicSettingsChanged);
             MessageBus.Unsubscribe<AppMessages.DrawResultPageContinueDraw>(OnDrawResultPageContinueDraw);
+            MessageBus.Unsubscribe<AppMessages.OpenCoverEditor>(OnOpenCoverEditorRequested);
+            MessageBus.Unsubscribe<AppMessages.OpenDrawAnimation>(OnOpenDrawAnimationRequested);
+            MessageBus.Unsubscribe<AppMessages.OpenDrawResultPage>(OnOpenDrawResultPageRequested);
+            MessageBus.Unsubscribe<AppMessages.OpenPoolEditor>(OnOpenPoolEditorRequested);
+            MessageBus.Unsubscribe<AppMessages.OpenAdvancedGacha>(OnOpenAdvancedGachaRequested);
+            MessageBus.Unsubscribe<AppMessages.OpenPersonalization>(OnOpenPersonalizationRequested);
 
             if (Application.Current != null)
             {
@@ -1134,7 +1563,9 @@ namespace RandomDrawer
         private void Navigate(string key, bool force = false)
         {
             if (string.IsNullOrEmpty(key)) return;
-            if (!_pageCache.TryGetValue(key, out var page)) return;
+            // 3.82.1-Snapshot-2：页面懒加载 —— 首次导航时才创建
+            var page = GetOrCreatePage(key);
+            if (page == null) return;
 
             if (!string.Equals(_currentPageKey, key, StringComparison.Ordinal))
                 RuntimeLog.Info($"页面导航：{_currentPageKey} -> {key}");
@@ -1895,6 +2326,8 @@ namespace RandomDrawer
                     _musicPlayer.IsMuted = true;
                 }
                 catch { }
+                // 3.82.1-Snapshot-4：未启用 / 未选择 / --mute 启动 → 不等待背景音乐
+                NotifyStartupMusicReady();
                 return;
             }
 
@@ -1944,6 +2377,8 @@ namespace RandomDrawer
             {
                 try { _musicPlayer.Stop(); } catch { }
                 RuntimeLog.Warn("背景音乐文件不存在：" + newPath);
+                // 3.82.1-Snapshot-4：音乐文件缺失按「无需等待音乐」处理，启动遮罩不因此卡住
+                NotifyStartupMusicReady();
                 if (IsAutoAdvanceFailure(newPath))
                 {
                     MarkBrokenTrack(newPath);
@@ -1969,6 +2404,8 @@ namespace RandomDrawer
                 catch (Exception ex)
                 {
                     RuntimeLog.Error(ex, "背景音乐加载失败：" + newPath);
+                    // 3.82.1-Snapshot-4：加载失败同样视为音乐已就绪，避免遮罩一直等
+                    NotifyStartupMusicReady();
                     if (IsAutoAdvanceFailure(newPath))
                     {
                         MarkBrokenTrack(newPath);
@@ -1988,6 +2425,8 @@ namespace RandomDrawer
             try { _musicPlayer.Play(); }
             catch (Exception ex)
             {
+                // 3.82.1-Snapshot-4：播放失败不再等待，启动遮罩按实际状态放开
+                NotifyStartupMusicReady();
                 if (IsAutoAdvanceFailure(newPath))
                 {
                     MarkBrokenTrack(newPath);
@@ -2001,6 +2440,10 @@ namespace RandomDrawer
 
         private void MusicPlayer_MediaOpened(object sender, EventArgs e)
         {
+            // 3.82.1-Snapshot-4：背景音乐已打开 → 启动遮罩的最后一个完成项
+            NotifyStartupMusicReady();
+            if (App.EnableStartupProbe)
+                RuntimeLog.Info($"[Startup] MediaOpened:music={RuntimeLog.Elapsed.TotalMilliseconds:0}ms");
             try { _musicPlayer.Volume = App.MusicVolume; } catch { }
 
             // 能打开就说明这首可以播放，结束自动切歌的「目标」标记
@@ -2015,6 +2458,8 @@ namespace RandomDrawer
 
         private void MusicPlayer_MediaFailed(object sender, ExceptionEventArgs e)
         {
+            // 3.82.1-Snapshot-4：媒体打开失败 → 启动遮罩不再等待音乐
+            NotifyStartupMusicReady();
             string reason = e?.ErrorException?.Message ?? LocalizationService.Get("Main.Music.UnknownError");
             string failed = _currentMusicPath;
             MarkBrokenTrack(failed);
@@ -2128,6 +2573,8 @@ namespace RandomDrawer
         private void HandleNoPlayableMusic()
         {
             RuntimeLog.Warn("背景音乐：播放列表中没有可播放的曲目");
+            // 3.82.1-Snapshot-4：没有可播放曲目 → 启动遮罩不等待音乐
+            NotifyStartupMusicReady();
 
             _autoAdvancePath = "";
             _musicShouldPlay = false;
@@ -2153,6 +2600,8 @@ namespace RandomDrawer
 
         private void ShowMusicError(string message)
         {
+            // 3.82.1-Snapshot-4：任何音乐错误都不阻塞启动遮罩
+            NotifyStartupMusicReady();
             if (_musicErrorShown) return;
             _musicErrorShown = true;
             MarkBrokenTrack(_currentMusicPath);
