@@ -176,7 +176,7 @@ namespace RandomDrawer
             {
                 if (!App.CoverVideoAudio) { Stop(); return TimeSpan.Zero; }
 
-                string path = string.IsNullOrEmpty(poolDir) ? "" : PoolCover.GetOriginalCoverPath(poolDir);
+                string path = string.IsNullOrEmpty(poolDir) ? "" : PoolCover.GetOriginalCoverPathForDisplay(poolDir);
                 if (string.IsNullOrEmpty(path) || !File.Exists(path) || !IsVideo(path))
                 {
                     Stop();

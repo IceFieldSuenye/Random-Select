@@ -111,6 +111,20 @@ namespace RandomDrawer
         /// </summary>
         public static string WindowTitleFormat = "";
 
+        /// <summary>
+        /// 3.82.2-Snapshot-7：记忆窗口大小（选项 → 常规 → 外观）。
+        /// 开启时在关闭程序时记录窗口尺寸并在下次启动恢复；
+        /// 关闭时使用自定义尺寸（WindowSizeCustomWidth / WindowSizeCustomHeight）。
+        /// 只记录尺寸，不记录窗口位置。
+        /// </summary>
+        public static bool WindowSizeMemory = true;
+        public static double WindowSizeLastWidth = 0;
+        public static double WindowSizeLastHeight = 0;
+        public static double WindowSizeCustomWidth = 1000;
+        public static double WindowSizeCustomHeight = 700;
+        /// <summary>3.82.2-Snapshot-9：上次关闭时窗口是否为最大化（仅在记忆开启时记录 / 恢复）。</summary>
+        public static bool WindowSizeLastMaximized = false;
+
         /// <summary>3.79.0-Snapshot-7：界面语言自称与地区（唯一标识 = Language + Region），默认简体中文/中国大陆。</summary>
         public static string LanguageName = "简体中文";
         public static string LanguageRegion = "中国大陆";
@@ -569,6 +583,9 @@ namespace RandomDrawer
             try { LoadSettings(); }
             catch (Exception ex) { ConfigInitError = ex.Message; }
 
+            // 内容解密缓存只应在当前会话存活；上一次异常退出遗留的明文副本在启动时清理。
+            try { PoolContentStore.CleanupStaleSessionCaches(); } catch { }
+
             // 配置读完后才算日期；跨天运行不重新触发。
             try { LolChallenge.InitializeForLaunch(DateTime.Now); } catch { }
 
@@ -626,6 +643,7 @@ namespace RandomDrawer
             }
             catch { }
             try { SaveSettings(); } catch { }
+            try { PoolContentStore.CleanupCurrentSessionCache(); } catch { }
             try { _mutex?.ReleaseMutex(); } catch { }
             try { _mutex?.Dispose(); } catch { }
             _mutex = null;
@@ -745,6 +763,14 @@ namespace RandomDrawer
                 return LocalizationService.Format("App.Error.OS.UnsupportedFormat", build);
             if (build < 22000) return $"Windows 10（Build {build}）";
             return $"Windows 11（Build {build}）";
+        }
+
+        /// <summary>解析窗口尺寸的配置值；非法值一律回退。</summary>
+        private static double ParseWindowSize(string text, double fallback)
+        {
+            if (!double.TryParse(text, out double value)) return fallback;
+            if (double.IsNaN(value) || double.IsInfinity(value) || value < 0) return fallback;
+            return value;
         }
 
         public static void LoadSettings()
@@ -931,6 +957,30 @@ namespace RandomDrawer
                     ? BlurRenderModeKind.Cpu30
                     : BlurRenderModeKind.Gpu;
                 WindowTitleFormat = IniHelper.ReadValue("UI", "WindowTitle", "", SettingsFile) ?? "";
+
+                // 3.82.2-Snapshot-7：记忆窗口大小 / 自定义窗口尺寸。
+                try
+                {
+                    WindowSizeMemory = IniHelper.ReadBool("UI", "WindowSizeMemory", true, SettingsFile);
+                    WindowSizeLastWidth = ParseWindowSize(
+                        IniHelper.ReadValue("UI", "WindowSizeLastWidth", "0", SettingsFile), 0);
+                    WindowSizeLastHeight = ParseWindowSize(
+                        IniHelper.ReadValue("UI", "WindowSizeLastHeight", "0", SettingsFile), 0);
+                    WindowSizeCustomWidth = Math.Max(300, Math.Min(10000, ParseWindowSize(
+                        IniHelper.ReadValue("UI", "WindowSizeCustomWidth", "1000", SettingsFile), 1000)));
+                    WindowSizeCustomHeight = Math.Max(200, Math.Min(10000, ParseWindowSize(
+                        IniHelper.ReadValue("UI", "WindowSizeCustomHeight", "700", SettingsFile), 700)));
+                    WindowSizeLastMaximized = IniHelper.ReadBool("UI", "WindowSizeLastMaximized", false, SettingsFile);
+                }
+                catch
+                {
+                    WindowSizeMemory = true;
+                    WindowSizeLastWidth = 0;
+                    WindowSizeLastHeight = 0;
+                    WindowSizeCustomWidth = 1000;
+                    WindowSizeCustomHeight = 700;
+                    WindowSizeLastMaximized = false;
+                }
                 // 3.79.0-Snapshot-7：界面语言（语言自称 + 地区，唯一标识 = Language + Region）
                 LanguageName = IniHelper.ReadValue("UI", "Language", "简体中文", SettingsFile) ?? "简体中文";
                 LanguageRegion = IniHelper.ReadValue("UI", "LanguageRegion", "中国大陆", SettingsFile) ?? "中国大陆";
@@ -1188,6 +1238,17 @@ namespace RandomDrawer
                 IniHelper.WriteValue("UI", "BlurRenderMode",
                     BlurRenderMode == BlurRenderModeKind.Cpu30 ? "cpu30" : "gpu", SettingsFile);
                 IniHelper.WriteValue("UI", "WindowTitle", WindowTitleFormat ?? "", SettingsFile);
+                // 3.82.2-Snapshot-7：记忆窗口大小 / 自定义窗口尺寸。
+                IniHelper.WriteBool("UI", "WindowSizeMemory", WindowSizeMemory, SettingsFile);
+                IniHelper.WriteValue("UI", "WindowSizeLastWidth",
+                    ((int)Math.Round(Math.Max(0, WindowSizeLastWidth))).ToString(), SettingsFile);
+                IniHelper.WriteValue("UI", "WindowSizeLastHeight",
+                    ((int)Math.Round(Math.Max(0, WindowSizeLastHeight))).ToString(), SettingsFile);
+                IniHelper.WriteValue("UI", "WindowSizeCustomWidth",
+                    ((int)Math.Round(Math.Max(300, WindowSizeCustomWidth))).ToString(), SettingsFile);
+                IniHelper.WriteValue("UI", "WindowSizeCustomHeight",
+                    ((int)Math.Round(Math.Max(200, WindowSizeCustomHeight))).ToString(), SettingsFile);
+                IniHelper.WriteBool("UI", "WindowSizeLastMaximized", WindowSizeLastMaximized, SettingsFile);
                 // 3.74.1：欢迎页只有第一次（或手动写 ShowWelcome=true）才出现；用户点「开始使用」后
                 // 这里会把 false 落盘，避免下次启动又被弹出
                 IniHelper.WriteBool("UI", "ShowWelcome", ShowWelcome, SettingsFile);

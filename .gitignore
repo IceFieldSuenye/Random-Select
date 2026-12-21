@@ -25,3 +25,13 @@ backup/
 AGENTS.md
 
 tests-tmp-*/
+
+# 运行期卡池数据与恢复文件（不得进入版本库）
+SelectBox/
+**/data.txt
+**/data.lock
+**/data.zip
+**/secret_qa.lock
+**/History/
+**/*.rsrec
+**/*.legacy.bak

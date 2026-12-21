@@ -56,6 +56,18 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 
 	private List<PoolEntry> _allPoolEntries = new List<PoolEntry>();
 
+	/// <summary>从「选项 → 卡池」的封面预览进入封面编辑页时，记住发起的卡池目录与写凭据。</summary>
+	private string _coverEditorPoolDir = "";
+	private PoolWriteAccess? _coverEditorAccess = null;
+	private Action<AppMessages.CoverEditorFinished> _onCoverEditorFinished;
+
+	/// <summary>冒烟测试可替换「窗口尺寸超出屏幕」确认框。</summary>
+	internal static Func<Window, string, string, bool>? WindowSizeTooLargeConfirmOverride = null;
+	/// <summary>冒烟测试可替换「是否保留窗口尺寸更改」确认框。</summary>
+	internal static Func<Window, string, string, bool>? WindowSizeKeepConfirmOverride = null;
+	/// <summary>应用窗口尺寸后的保留确认超时秒数（默认 10 秒；冒烟测试可缩短）。</summary>
+	internal static int WindowSizeKeepTimeoutSeconds = 10;
+
 	private List<Key> _cheatCode = new List<Key>
 	{
 		(Key)24,
@@ -128,12 +140,14 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		_onLolChanged = OnLolChanged;
 		_onCurrentMusicChanged = OnCurrentMusicChanged;
 		_onMusicSettingsChanged = OnMusicSettingsChanged;
+		_onCoverEditorFinished = OnCoverEditorFinished;
 		MessageBus.Subscribe(_onPageActivated);
 		MessageBus.Subscribe(_onPoolListChanged);
 		MessageBus.Subscribe(_onUiOptionsChanged);
 		MessageBus.Subscribe(_onLolChanged);
 		MessageBus.Subscribe(_onCurrentMusicChanged);
 		MessageBus.Subscribe(_onMusicSettingsChanged);
+		MessageBus.Subscribe(_onCoverEditorFinished);
 		Loaded += OptionsPage_UC_Loaded;
 		Unloaded += OptionsPage_UC_Unloaded;
 		// 3.77.0-snapshot-21：主题切换后帮助正文要立刻换成新主题的字色
@@ -424,7 +438,14 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 
 	private void OnPageActivated(AppMessages.PageActivated msg)
 	{
-		if (msg == null || msg.PageKey != "Options")
+		if (msg == null) return;
+		// 离开封面编辑页（含未保存直接返回）后清除发起记录。
+		if (msg.PageKey != "CoverEditor")
+		{
+			_coverEditorPoolDir = "";
+			_coverEditorAccess = null;
+		}
+		if (msg.PageKey != "Options")
 		{
 			return;
 		}
@@ -716,6 +737,174 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 	// ================================================================
 	private bool _loadingMainBgBlur;
 	private DispatcherTimer _mainBgBlurSaveTimer;
+
+	// ================================================================
+	// 3.82.2-Snapshot-7：记忆窗口大小 + 自定义窗口尺寸（选项 → 常规 → 外观）
+	// ================================================================
+	private bool _loadingWindowSize;
+
+	private void LoadWindowSizeUI()
+	{
+		if (ChkWindowSizeMemory == null) return;
+
+		_loadingWindowSize = true;
+		try
+		{
+			ChkWindowSizeMemory.IsChecked = App.WindowSizeMemory;
+			if (TxtWindowWidth != null)
+				TxtWindowWidth.Text = ((int)Math.Round(Math.Max(300, App.WindowSizeCustomWidth))).ToString();
+			if (TxtWindowHeight != null)
+				TxtWindowHeight.Text = ((int)Math.Round(Math.Max(200, App.WindowSizeCustomHeight))).ToString();
+			UpdateWindowSizeInputs();
+		}
+		catch { }
+		finally { _loadingWindowSize = false; }
+	}
+
+	/// <summary>记忆开启时自定义尺寸不可编辑；关闭记忆后使用下方尺寸。</summary>
+	private void UpdateWindowSizeInputs()
+	{
+		try
+		{
+			if (PanelWindowSizeInputs != null)
+				PanelWindowSizeInputs.IsEnabled = ChkWindowSizeMemory != null && ChkWindowSizeMemory.IsChecked != true;
+		}
+		catch { }
+	}
+
+	private void ChkWindowSizeMemory_Click(object sender, RoutedEventArgs e)
+	{
+		if (_isLoading || _loadingWindowSize) return;
+
+		App.WindowSizeMemory = ChkWindowSizeMemory != null && ChkWindowSizeMemory.IsChecked == true;
+		UpdateWindowSizeInputs();
+		App.SaveSettings();
+	}
+
+	private void BtnApplyWindowSize_Click(object sender, RoutedEventArgs e)
+	{
+		ApplyWindowSizeFromInputs();
+	}
+
+	/// <summary>3.82.2-Snapshot-10：在窗口尺寸输入框按 Enter 直接应用（与「应用」按钮一致）。</summary>
+	private void TxtWindowSize_KeyDown(object sender, KeyEventArgs e)
+	{
+		if (e.Key != Key.Enter && e.Key != Key.Return) return;
+		if (ChkWindowSizeMemory != null && ChkWindowSizeMemory.IsChecked == true) return;
+		e.Handled = true;
+		ApplyWindowSizeFromInputs();
+	}
+
+	private void ApplyWindowSizeFromInputs()
+	{
+		if (ChkWindowSizeMemory != null && ChkWindowSizeMemory.IsChecked == true) return;
+		if (TxtWindowWidth == null || TxtWindowHeight == null) return;
+
+		var owner = Window.GetWindow(this);
+		try
+		{
+			var wa = SystemParameters.WorkArea;
+			int minW = 900, minH = 620;
+
+			if (!int.TryParse((TxtWindowWidth.Text ?? "").Trim(), out int width)
+				|| !int.TryParse((TxtWindowHeight.Text ?? "").Trim(), out int height)
+				|| width < minW || height < minH)
+			{
+				ToastNotification.ShowWarning(owner,
+					LocalizationService.Format("Options.Appearance.WindowSizeInvalid", minW, minH));
+				return;
+			}
+
+			// 3.82.2-Snapshot-10：不再限制窗口尺寸上限；大于屏幕可用区域时先警告。
+			if (width > wa.Width || height > wa.Height)
+			{
+				string tooLargeTitle = LocalizationService.Get("Options.Appearance.WindowSizeTooLargeTitle");
+				string tooLargeMessage = LocalizationService.Format("Options.Appearance.WindowSizeTooLargeMessage",
+					(int)Math.Floor(wa.Width), (int)Math.Floor(wa.Height), width, height);
+				bool proceed = WindowSizeTooLargeConfirmOverride != null
+					? WindowSizeTooLargeConfirmOverride(owner, tooLargeMessage, tooLargeTitle)
+					: CustomMessageBox.Show(owner, tooLargeMessage, tooLargeTitle,
+						MessageBoxButton.YesNo, MessageBoxImage.Warning,
+						yesText: LocalizationService.Get("Options.Common.Continue"),
+						noText: LocalizationService.Get("Dialogs.Common.Cancel"),
+						yesIcon: "\uE73E", noIcon: "\uE711") == MessageBoxResult.Yes;
+				if (!proceed) return;
+			}
+
+			Window previousWindow = owner;
+			WindowState previousState = previousWindow?.WindowState ?? WindowState.Normal;
+			double previousWidth = previousWindow?.Width ?? 0;
+			double previousHeight = previousWindow?.Height ?? 0;
+
+			// 先应用，让用户在确认框打开时就能看到实际效果。
+			if (owner is MainWindow main) main.ApplyWindowSize(width, height);
+
+			int timeoutSeconds = Math.Max(1, WindowSizeKeepTimeoutSeconds);
+			string keepTitle = LocalizationService.Get("Options.Appearance.WindowSizeKeepTitle");
+			string keepMessage = LocalizationService.Format("Options.Appearance.WindowSizeKeepMessage", timeoutSeconds);
+			bool keep;
+			if (WindowSizeKeepConfirmOverride != null)
+			{
+				keep = WindowSizeKeepConfirmOverride(owner, keepMessage, keepTitle);
+			}
+			else
+			{
+				keep = CustomMessageBox.ShowTimedConfirm(owner, keepMessage, keepTitle,
+					LocalizationService.Get("Options.Appearance.WindowSizeKeep"),
+					LocalizationService.Get("Options.Appearance.WindowSizeRevert"),
+					timeoutSeconds, out _);
+			}
+
+			if (!keep)
+			{
+				RestorePreviousWindowSize(previousWindow, previousState, previousWidth, previousHeight);
+
+				// 本次未保留，输入框回到已保存的自定义尺寸。
+				if (TxtWindowWidth != null)
+					TxtWindowWidth.Text = ((int)Math.Round(Math.Max(300, App.WindowSizeCustomWidth))).ToString();
+				if (TxtWindowHeight != null)
+					TxtWindowHeight.Text = ((int)Math.Round(Math.Max(200, App.WindowSizeCustomHeight))).ToString();
+
+				try { ToastNotification.ShowInfo(owner, LocalizationService.Get("Options.Appearance.WindowSizeReverted")); } catch { }
+				return;
+			}
+
+			// 只有用户确认保留后才写入配置。
+			App.WindowSizeCustomWidth = width;
+			App.WindowSizeCustomHeight = height;
+			App.SaveSettings();
+			if (TxtWindowWidth != null) TxtWindowWidth.Text = width.ToString();
+			if (TxtWindowHeight != null) TxtWindowHeight.Text = height.ToString();
+		}
+		catch (Exception ex)
+		{
+			RuntimeLog.Error(ex, "应用窗口尺寸失败");
+		}
+	}
+
+	/// <summary>恢复应用前的窗口状态与尺寸（保留确认 10 秒超时或选择恢复时调用）。</summary>
+	private static void RestorePreviousWindowSize(Window window, WindowState previousState,
+		double previousWidth, double previousHeight)
+	{
+		try
+		{
+			if (window == null) return;
+
+			if (previousState == WindowState.Maximized)
+			{
+				window.WindowState = WindowState.Normal;
+				if (previousWidth > 0) window.Width = previousWidth;
+				if (previousHeight > 0) window.Height = previousHeight;
+				window.WindowState = WindowState.Maximized;
+				return;
+			}
+
+			window.WindowState = WindowState.Normal;
+			if (previousWidth > 0) window.Width = previousWidth;
+			if (previousHeight > 0) window.Height = previousHeight;
+		}
+		catch { }
+	}
 
 	/// <summary>气泡提示的文字：和历史记录页搜索框用的是同一个气泡样式。</summary>
 	private static string WindowTitleHintText => LocalizationService.Get("Options.WindowTitle.Help");
@@ -2022,6 +2211,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		UpdateContextMenuStyleUI();
 		UpdateMainPageLayoutUI();
 		LoadMainBgBlurUI();
+		LoadWindowSizeUI();
 	}
 
 	// ================================================================
@@ -4487,7 +4677,8 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 					orderby d
 					select d)
 				{
-					string fileName = Path.GetFileName(item);
+					string fileName = PoolProtection.GetDisplayName(item);
+					if (string.IsNullOrEmpty(fileName)) fileName = Path.GetFileName(item);
 					string text = fileName;
 					int num = 2;
 					while (hashSet.Contains(text))
@@ -4511,7 +4702,10 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 			}
 			if (num2 < 0 && !string.IsNullOrEmpty(App.LastSelectedPoolName))
 			{
-				num2 = _allPoolEntries.FindIndex((PoolEntry p) => string.Equals(p.DisplayName, App.LastSelectedPoolName, StringComparison.OrdinalIgnoreCase) || string.Equals(Path.GetFileName(p.Dir), App.LastSelectedPoolName, StringComparison.OrdinalIgnoreCase));
+				num2 = _allPoolEntries.FindIndex((PoolEntry p) =>
+					string.Equals(p.DisplayName, App.LastSelectedPoolName, StringComparison.OrdinalIgnoreCase)
+					|| string.Equals(Path.GetFileName(p.Dir), App.LastSelectedPoolName, StringComparison.OrdinalIgnoreCase)
+					|| string.Equals(PoolProtection.GetDisplayName(p.Dir), App.LastSelectedPoolName, StringComparison.OrdinalIgnoreCase));
 			}
 			if (num2 < 0 && _allPoolEntries.Count > 0)
 			{
@@ -4550,7 +4744,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		try
 		{
 			if (ImgCoverOverlay == null) return;
-			string overlay = string.IsNullOrEmpty(poolDir) ? "" : PoolCover.GetOverlayPath(poolDir);
+			string overlay = string.IsNullOrEmpty(poolDir) ? "" : PoolCover.GetOverlayPathForDisplay(poolDir);
 			if (string.IsNullOrEmpty(overlay))
 			{
 				ImgCoverOverlay.Source = null;
@@ -4609,7 +4803,8 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		{
 			return null;
 		}
-		return Path.GetFileName(_allPoolEntries[selectedIndex].Dir);
+		string name = PoolProtection.GetDisplayName(_allPoolEntries[selectedIndex].Dir);
+		return string.IsNullOrEmpty(name) ? Path.GetFileName(_allPoolEntries[selectedIndex].Dir) : name;
 	}
 
 	private void ComboPools_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -4648,6 +4843,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		{
 		}
 		TxtCoverPlaceholder.Visibility = Visibility.Visible;
+        HideDefaultCoverName();
 		TxtCoverPlaceholder.Text = LocalizationService.Get("Options.PoolPage.CoverPlaceholder");
 		string selectedPoolDir = GetSelectedPoolDir();
 		// 「圆角封面」是卡池自己的设置：选项页的封面预览也跟着变（图片 / GIF / 视频一起裁剪）
@@ -4659,7 +4855,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		string selectedPoolName = GetSelectedPoolName();
 		try
 		{
-			string[] coverFiles = PoolCover.GetCoverFiles(selectedPoolDir);
+			string[] coverFiles = PoolCover.GetCoverFilesForDisplay(selectedPoolDir);
 			if (coverFiles.Length != 0)
 			{
 				string text = coverFiles[0];
@@ -4741,32 +4937,12 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		try
 		{
 			string text3 = "";
-			string path = Path.Combine(selectedPoolDir, "data.lock");
-			string path2 = Path.Combine(selectedPoolDir, "data.zip");
-			string text4 = Path.Combine(selectedPoolDir, "data.txt");
-			if (File.Exists(path) || File.Exists(path2))
+			try
 			{
-				try
-				{
-					text3 = PoolArchive.ReadDataTxtFromArchive(selectedPoolDir);
-				}
-				catch
-				{
-				}
+				text3 = PoolArchive.ReadDataTxtFromArchive(selectedPoolDir);
 			}
-			if (string.IsNullOrEmpty(text3) && File.Exists(text4))
+			catch
 			{
-				text3 = CryptoUtils.ReadAllTextWithEncoding(text4);
-			}
-			if (string.IsNullOrEmpty(text3) && File.Exists(path))
-			{
-				try
-				{
-					text3 = CryptoUtils.DecryptString(File.ReadAllText(path));
-				}
-				catch
-				{
-				}
 			}
 			if (!string.IsNullOrEmpty(text3))
 			{
@@ -4800,7 +4976,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 			if (headers.Length == 0) headers = new[] { LocalizationService.Get("Options.PoolPage.TableContent") };
 			for (int i = 0; i < headers.Length; i++)
 			{
-				if (headers[i] == "抽选对象") headers[i] = "抽取对象";
+				if (headers[i] == "抽选对象") headers[i] = PoolTextRules.ObjectHeader;
 			}
 
 			var table = new DataTable();
@@ -4849,6 +5025,33 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		return EmbeddedImageLoader.Load(resourcePath);
 	}
 
+    /// <summary>按默认封面在当前预览中的实际显示宽度，套用统一的名称样式。</summary>
+    private void UpdateDefaultCoverNameStyle()
+    {
+        try
+        {
+            if (TxtDefaultCoverName == null || TxtDefaultCoverName.Visibility != Visibility.Visible) return;
+            if (!(ImgCover?.Source is BitmapSource bitmap)) return;
+            DefaultCoverNameStyle.Apply(TxtDefaultCoverName,
+                CoverClipHost.ActualWidth, CoverClipHost.ActualHeight,
+                bitmap.PixelWidth, bitmap.PixelHeight);
+        }
+        catch { }
+    }
+
+    /// <summary>隐藏默认封面名称（空状态、其他封面或占位文字显示时使用）。</summary>
+    private void HideDefaultCoverName()
+    {
+        if (TxtDefaultCoverName == null) return;
+        TxtDefaultCoverName.Text = "";
+        TxtDefaultCoverName.Visibility = Visibility.Collapsed;
+    }
+
+    private void CoverClipHost_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        UpdateDefaultCoverNameStyle();
+    }
+
 	private void TryLoadDefaultCover(string poolName)
 	{
 		BitmapImage bitmapImage = LoadEmbeddedImage("Assets/default_cover.jpg");
@@ -4868,9 +5071,27 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		bool defaultEdited = !string.IsNullOrEmpty(dir) && PoolCover.HasDefaultCoverEdit(dir);
 		TxtCoverPlaceholder.Text = poolName ?? "";
 		TxtCoverPlaceholder.Visibility = defaultEdited ? Visibility.Collapsed : Visibility.Visible;
+        if (bitmapImage == null)
+        {
+            HideDefaultCoverName();
+            return;
+        }
+        TxtCoverPlaceholder.Visibility = Visibility.Collapsed;
+        bool showName = !defaultEdited && !string.IsNullOrWhiteSpace(poolName);
+        TxtDefaultCoverName.Text = showName ? poolName : "";
+        TxtDefaultCoverName.Visibility = showName ? Visibility.Visible : Visibility.Collapsed;
+        if (showName) UpdateDefaultCoverNameStyle();
 	}
 
 	private void Cover_Click(object sender, MouseButtonEventArgs e)
+	{
+		// 封面预览不再直接选择文件替换底图：统一进入「编辑卡池封面」页
+		// （加密卡池在进入前验证密码）。
+		OpenCoverEditorForSelectedPool();
+	}
+
+	/// <summary>打开当前选中卡池的封面编辑页；加密卡池先验证密码。</summary>
+	internal void OpenCoverEditorForSelectedPool()
 	{
 		string selectedPoolDir = GetSelectedPoolDir();
 		if (string.IsNullOrEmpty(selectedPoolDir))
@@ -4878,31 +5099,87 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Get("Options.PoolPage.SelectPoolFirst"), LocalizationService.Get("Main.Common.Hint"), MessageBoxButton.OK, MessageBoxImage.Exclamation);
 			return;
 		}
-		OpenFileDialog openFileDialog = new OpenFileDialog
+		string selectedPoolName = GetSelectedPoolName();
+
+		// 受保护卡池：修改封面需要密码（旧版保护会先迁移）。
+		PoolWriteAccessResult accessResult = PoolProtectionService.RequireWriteAccess(
+			selectedPoolDir, LocalizationService.Get("Options.PoolPage.ActionEditCover"),
+			Window.GetWindow((DependencyObject)(object)this));
+		if (!accessResult.Allowed) return;
+
+		_coverEditorPoolDir = selectedPoolDir;
+		_coverEditorAccess = accessResult.Access;
+		string coverPath = "";
+		try { coverPath = PoolCover.GetOriginalCoverPathForDisplay(selectedPoolDir) ?? ""; } catch { }
+		MessageBus.Publish(new AppMessages.OpenCoverEditor(selectedPoolDir, coverPath, accessResult.Access));
+		MessageBus.Publish(new AppMessages.NavigateTo("CoverEditor"));
+	}
+
+	/// <summary>封面编辑页保存后：把底图 / 批注层 / 圆角写回发起的卡池，并刷新选项页预览。</summary>
+	private void OnCoverEditorFinished(AppMessages.CoverEditorFinished msg)
+	{
+		if (msg == null) return;
+
+		string dir = _coverEditorPoolDir;
+		if (string.IsNullOrEmpty(dir)) return;
+		if (!string.IsNullOrEmpty(msg.PoolDir) && !PathEquals(msg.PoolDir, dir)) return;
+
+		// 在切换到回调前先抓住写凭据，避免 PageActivated 抢先清除。
+		PoolWriteAccess? access = _coverEditorAccess;
+		_coverEditorAccess = null;
+
+		Dispatcher.Invoke(new Action(() =>
 		{
-			Filter = LocalizationService.SafeFilter(LocalizationService.Get("Options.PoolPage.CoverFilter")),
-			FilterIndex = 1
-		};
-		if (openFileDialog.ShowDialog() != true)
-		{
-			return;
-		}
-		string text = Path.GetExtension(openFileDialog.FileName).ToLowerInvariant();
-		if (!VideoExts.Contains(text) && !ImageExts.Contains(text))
-		{
-			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Format("Options.PoolPage.UnsupportedFormatFormat", text), LocalizationService.Get("Options.PoolPage.UnsupportedFormatTitle"), MessageBoxButton.OK, MessageBoxImage.Exclamation);
-			return;
-		}
-		try
-		{
-			PoolCover.SaveCover(selectedPoolDir, openFileDialog.FileName);
-			ComboPools_SelectionChanged(null, null);
-			MessageBus.Publish(new AppMessages.PoolListChanged());
-		}
-		catch (Exception ex)
-		{
-			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Format("Options.PoolPage.UploadCoverFailedFormat", ex.Message), LocalizationService.Get("Main.Common.Error"), MessageBoxButton.OK, MessageBoxImage.Hand);
-		}
+			try
+			{
+				_coverEditorPoolDir = "";
+
+				if (!msg.Saved) return;
+
+				bool useDefaultCover = msg.UseDefaultCover;
+				if (!useDefaultCover
+					&& (string.IsNullOrEmpty(msg.CoverPath) || !File.Exists(msg.CoverPath)))
+				{
+					return;
+				}
+
+				if (!useDefaultCover) PoolCover.SaveCover(dir, msg.CoverPath);
+				if (!string.IsNullOrEmpty(msg.OverlayPath) && File.Exists(msg.OverlayPath))
+					PoolCover.SaveOverlay(dir, msg.OverlayPath);
+				else
+					PoolCover.SaveOverlay(dir, "");
+
+				PoolCover.SetBlurBackground(dir, msg.BlurBackground);
+				PoolCover.SetRoundCover(dir, msg.RoundCover);
+				PoolCover.InvalidateAutoThumb(dir);
+				if (PoolCover.GetThumbMode(dir) == PoolCover.ThumbMode.Cover)
+				{
+					try { PoolCover.EnsureAutoThumb(dir); } catch { }
+				}
+
+				if (access != null)
+				{
+					PoolProtectionError signError = PoolProtectionService.ResignAfterProtectedEdit(
+						dir, access, null, null, out string signDetail);
+					if (signError != PoolProtectionError.None)
+					{
+						RuntimeLog.Error("选项页：封面修改后重签失败：" + dir + "，" + signError + " " + signDetail);
+						CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this),
+							LocalizationService.Format("PoolProtection.ResignFailedFormat", signDetail),
+							LocalizationService.Get("Main.Common.Error"),
+							MessageBoxButton.OK, MessageBoxImage.Error);
+						return;
+					}
+				}
+
+				ComboPools_SelectionChanged(null, null);
+				MessageBus.Publish(new AppMessages.PoolListChanged());
+			}
+			catch (Exception ex)
+			{
+				RuntimeLog.Error(ex, "应用封面编辑结果失败（选项页）");
+			}
+		}));
 	}
 
 	private void VidCover_MediaOpened(object sender, RoutedEventArgs e)
@@ -4949,6 +5226,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 			string selectedPoolName = GetSelectedPoolName();
 			TxtCoverPlaceholder.Text = (string.IsNullOrEmpty(selectedPoolName) ? LocalizationService.Get("Options.PoolPage.VideoCannotPlay") : selectedPoolName);
 			TxtCoverPlaceholder.Visibility = Visibility.Visible;
+        HideDefaultCoverName();
 		}
 		catch
 		{
@@ -4960,54 +5238,6 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		MessageBus.Publish(new AppMessages.OpenPoolEditor("", fromMainPage: false));
 	}
 
-	/// <summary>带密码的卡池在「修改 / 复制」前要求输入密码；忘记密码可走密保重置。</summary>
-	private bool PromptPoolPassword(string poolDir, string poolName, string action)
-	{
-		var owner = Window.GetWindow((DependencyObject)(object)this);
-
-		var dialog = new PasswordDialog(LocalizationService.Format("Options.PoolPage.LockedNeedPasswordFormat", action, poolName)) { Owner = owner };
-		bool? result = dialog.ShowDialog();
-
-		if (dialog.ForgotPasswordRequested)
-		{
-			return TryResetPasswordBySecretQA(poolDir, poolName);
-		}
-
-		if (result != true) return false;
-		if (!CryptoUtils.VerifyPassword(poolName, dialog.Password))
-		{
-			CustomMessageBox.Show(owner, LocalizationService.Get("Options.PoolPage.PasswordError"), LocalizationService.Get("Main.Common.Error"), MessageBoxButton.OK, MessageBoxImage.Hand);
-			return false;
-		}
-		return true;
-	}
-
-	/// <summary>
-	/// 复制加密卡池前验证密码，并把密码原样带回去 —— 副本要保持加密，
-	/// 需要用它为新卡池名写入密码哈希（否则副本会变成「有 data.lock 但没有密码」的死锁卡池）。
-	/// </summary>
-	private bool PromptCopyPassword(string poolDir, string poolName, out string password)
-	{
-		password = null;
-		var owner = Window.GetWindow((DependencyObject)(object)this);
-
-		var dialog = new PasswordDialog(LocalizationService.Format("Options.PoolPage.CopyLockedNeedPasswordFormat", poolName)) { Owner = owner };
-		if (dialog.ShowDialog() != true)
-		{
-			CustomMessageBox.Show(owner, LocalizationService.Get("Options.PoolPage.CopyCancelled"));
-			return false;
-		}
-
-		if (!CryptoUtils.VerifyPassword(poolName, dialog.Password))
-		{
-			CustomMessageBox.Show(owner, LocalizationService.Get("Options.PoolPage.PasswordError"), LocalizationService.Get("Main.Common.Error"), MessageBoxButton.OK, MessageBoxImage.Hand);
-			return false;
-		}
-
-		password = dialog.Password;
-		return true;
-	}
-
 	private void BtnModifyPool_Click(object sender, RoutedEventArgs e)
 	{
 		string selectedPoolDir = GetSelectedPoolDir();
@@ -5016,12 +5246,14 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Get("Options.PoolPage.SelectPoolFirst"), LocalizationService.Get("Main.Common.Hint"), MessageBoxButton.OK, MessageBoxImage.Exclamation);
 			return;
 		}
-		string selectedPoolName = GetSelectedPoolName();
 
-		// 编辑带密码的卡池：先输入密码
-		if (PoolFileOps.IsPoolLocked(selectedPoolDir) && !PromptPoolPassword(selectedPoolDir, selectedPoolName, LocalizationService.Get("Options.PoolPage.ActionEdit"))) return;
+		PoolWriteAccessResult accessResult = PoolProtectionService.RequireWriteAccess(
+			selectedPoolDir, LocalizationService.Get("Options.PoolPage.ActionEdit"),
+			Window.GetWindow((DependencyObject)(object)this));
+		if (!accessResult.Allowed) return;
 
-		MessageBus.Publish(new AppMessages.OpenPoolEditor(selectedPoolDir, fromMainPage: false, passwordVerified: true));
+		MessageBus.Publish(new AppMessages.OpenPoolEditor(
+			selectedPoolDir, fromMainPage: false, passwordVerified: true, access: accessResult.Access));
 	}
 
 	private void DeletePool_Click(object sender, RoutedEventArgs e)
@@ -5094,6 +5326,7 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		}
 		TxtCoverPlaceholder.Text = LocalizationService.Get("Options.PoolPage.CoverPlaceholder");
 		TxtCoverPlaceholder.Visibility = Visibility.Visible;
+        HideDefaultCoverName();
 		if (ListPools.Items.Count > 0)
 		{
 			ListPools.SelectedIndex = 0;
@@ -5153,16 +5386,19 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 
 	private void CopyPool_Click(object sender, RoutedEventArgs e)
 	{
-		// 复制带密码的卡池：先验证密码，并记住密码用于给副本重建密码哈希
-		string copyPassword = null;
-		bool sourceLocked = PoolFileOps.IsPoolLocked(GetSelectedPoolDir());
-		if (sourceLocked && !PromptCopyPassword(GetSelectedPoolDir(), GetSelectedPoolName(), out copyPassword)) return;
 		string srcDir = GetSelectedPoolDir();
 		if (string.IsNullOrEmpty(srcDir))
 		{
 			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Get("Options.PoolPage.SelectPoolFirst"), LocalizationService.Get("Main.Common.Hint"), MessageBoxButton.OK, MessageBoxImage.Exclamation);
 			return;
 		}
+
+		// 复制受保护池前先验证密码；旧版保护在这里迁移。副本保持保护状态。
+		PoolWriteAccessResult accessResult = PoolProtectionService.RequireWriteAccess(
+			srcDir, LocalizationService.Get("Options.PoolPage.ActionCopy"),
+			Window.GetWindow((DependencyObject)(object)this));
+		if (!accessResult.Allowed) return;
+
 		string selectedPoolName = GetSelectedPoolName();
 		string defaultDir = Path.GetDirectoryName(srcDir) ?? "";
 		CopyPoolDialog copyPoolDialog = new CopyPoolDialog(LocalizationService.Format("Options.PoolPage.CopyNameFormat", selectedPoolName), defaultDir)
@@ -5183,16 +5419,16 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 			return;
 		}
 		string path = Path.GetDirectoryName(srcDir) ?? "";
-		bool flag;
+		bool sameParent;
 		try
 		{
-			flag = string.Equals(Path.GetFullPath(targetDir), Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase);
+			sameParent = string.Equals(Path.GetFullPath(targetDir), Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase);
 		}
 		catch
 		{
-			flag = false;
+			sameParent = false;
 		}
-		if (flag && string.Equals(poolName, selectedPoolName, StringComparison.OrdinalIgnoreCase))
+		if (sameParent && string.Equals(poolName, selectedPoolName, StringComparison.OrdinalIgnoreCase))
 		{
 			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Get("Options.PoolPage.NameSame"), LocalizationService.Get("Main.Common.Hint"), MessageBoxButton.OK, MessageBoxImage.Exclamation);
 			return;
@@ -5209,12 +5445,17 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 			{
 				CopyDirectoryWithProgress(srcDir, destDir, report);
 			});
-			// ★ 副本保持加密：复制过来的 data.lock 原样保留，不再解密成明文。
-			//   同时把密码哈希迁移到新卡池名，保证副本能用原密码打开。
-			if (sourceLocked && !string.IsNullOrEmpty(copyPassword))
+
+			// 副本保持保护：若副本改名，则用原写凭据给副本的新名称重签。
+			if (accessResult.Access != null
+				&& !string.Equals(poolName, selectedPoolName, StringComparison.OrdinalIgnoreCase))
 			{
-				try { CryptoUtils.SavePasswordHash(poolName, copyPassword); } catch { }
+				PoolProtectionError signError = PoolProtection.UpdateProtected(
+					destDir, accessResult.Access, poolName, null, null, null, out string signDetail);
+				if (signError != PoolProtectionError.None)
+					throw new InvalidOperationException(LocalizationService.Format("PoolProtection.ResignFailedFormat", signDetail));
 			}
+
 			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Get("Options.PoolPage.Copied_"), LocalizationService.Get("Main.Common.Success"));
 			App.LastSelectedPoolDir = destDir;
 			LoadPoolComboBox();
@@ -5334,6 +5575,13 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 			string[] files2 = Directory.GetFiles(d);
 			foreach (string item in files2)
 			{
+				string fileName = Path.GetFileName(item);
+				// 恢复文件是写权限凭据，旧密保文件已停用；复制卡池时都不随副本带走。
+				if (fileName.EndsWith(".rsrec", StringComparison.OrdinalIgnoreCase)
+					|| string.Equals(fileName, "secret_qa.lock", StringComparison.OrdinalIgnoreCase))
+				{
+					continue;
+				}
 				files.Add(item);
 			}
 			string[] directories = Directory.GetDirectories(d);
@@ -5440,90 +5688,4 @@ public partial class OptionsPage_UC : UserControl, IPageAnimation, IComponentCon
 		return TimeSpan.FromMilliseconds(100L);
 	}
 
-	private static (string question, string answer) ReadSecretQA(string poolDir)
-	{
-		try
-		{
-			string path = Path.Combine(poolDir, "secret_qa.lock");
-			if (!File.Exists(path))
-			{
-				return (question: "", answer: "");
-			}
-			string text = CryptoUtils.DecryptString(File.ReadAllText(path));
-			if (string.IsNullOrEmpty(text))
-			{
-				return (question: "", answer: "");
-			}
-			int num = text.IndexOf('\u0001');
-			if (num < 0)
-			{
-				return (question: "", answer: "");
-			}
-			return (question: text.Substring(0, num), answer: text.Substring(num + 1));
-		}
-		catch
-		{
-			return (question: "", answer: "");
-		}
-	}
-
-	private static void WriteSecretQA(string poolDir, string question, string answer)
-	{
-		try
-		{
-			string path = Path.Combine(poolDir, "secret_qa.lock");
-			string plainText = question + "\u0001" + answer;
-			File.WriteAllText(path, CryptoUtils.EncryptString(plainText));
-		}
-		catch
-		{
-		}
-	}
-
-	private bool VerifySecretQA(string poolDir)
-	{
-		var (text, correctAnswer) = ReadSecretQA(poolDir);
-		if (string.IsNullOrEmpty(text))
-		{
-			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Get("Options.PoolPage.NoRecovery"), LocalizationService.Get("Main.Common.Hint"), MessageBoxButton.OK, MessageBoxImage.Exclamation);
-			return false;
-		}
-		SecretQAWindow secretQAWindow = new SecretQAWindow(text, correctAnswer)
-		{
-			Owner = Window.GetWindow((DependencyObject)(object)this)
-		};
-		return secretQAWindow.ShowDialog() == true;
-	}
-
-	private bool TryResetPasswordBySecretQA(string poolDir, string poolName)
-	{
-		if (!VerifySecretQA(poolDir))
-		{
-			return false;
-		}
-		PasswordDialog passwordDialog = new PasswordDialog(LocalizationService.Get("Options.PoolPage.SetNewPassword"), setPassword: true)
-		{
-			Owner = Window.GetWindow((DependencyObject)(object)this)
-		};
-		if (passwordDialog.ShowDialog() != true)
-		{
-			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Get("Options.PoolPage.ResetCancelled"));
-			return false;
-		}
-		try
-		{
-			CryptoUtils.SavePasswordHash(poolName, passwordDialog.Password);
-		}
-		catch (Exception ex)
-		{
-			CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Format("Options.PoolPage.ResetPwdFailedFormat", ex.Message), LocalizationService.Get("Main.Common.Error"), MessageBoxButton.OK, MessageBoxImage.Hand);
-			return false;
-		}
-		if (!string.IsNullOrEmpty(passwordDialog.SecretQuestion))
-		{
-			WriteSecretQA(poolDir, passwordDialog.SecretQuestion, passwordDialog.SecretAnswer);
-		}
-		CustomMessageBox.Show(Window.GetWindow((DependencyObject)(object)this), LocalizationService.Get("Options.PoolPage.ResetPwdSuccess"), LocalizationService.Get("Main.Common.Success"));
-		return true;
-	}
 }

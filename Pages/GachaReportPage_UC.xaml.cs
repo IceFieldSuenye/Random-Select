@@ -929,7 +929,7 @@ namespace RandomDrawer
             UpdateShareLegendBar();
 
             string poolDir = App.LastSelectedPoolDir ?? "";
-            string poolName = string.IsNullOrEmpty(poolDir) ? "" : Path.GetFileName(poolDir);
+            string poolName = string.IsNullOrEmpty(poolDir) ? "" : PoolProtection.GetDisplayName(poolDir);
             if (string.IsNullOrEmpty(poolName)) poolName = App.LastSelectedPoolName ?? "";
 
             TxtIntroPool.Text = string.IsNullOrEmpty(poolName) ? "" : LocalizationService.Format("GachaReport.CurrentPoolFormat", poolName);
@@ -1070,7 +1070,7 @@ namespace RandomDrawer
             try
             {
                 string poolDir = App.LastSelectedPoolDir ?? "";
-                string poolName = string.IsNullOrEmpty(poolDir) ? "" : Path.GetFileName(poolDir);
+                string poolName = string.IsNullOrEmpty(poolDir) ? "" : PoolProtection.GetDisplayName(poolDir);
                 var data = GachaReportAnalyzer.Analyze(poolDir, poolName);
                 return data != null && data.HasData && data.Entries.Count > 0;
             }
@@ -1142,7 +1142,7 @@ namespace RandomDrawer
         private void LoadAndShowReport()
         {
             string poolDir = App.LastSelectedPoolDir ?? "";
-            string poolName = string.IsNullOrEmpty(poolDir) ? "" : Path.GetFileName(poolDir);
+            string poolName = string.IsNullOrEmpty(poolDir) ? "" : PoolProtection.GetDisplayName(poolDir);
             var reportTimer = System.Diagnostics.Stopwatch.StartNew();
             RuntimeLog.Info($"加载抽取报告：卡池={poolName}，目录={poolDir}");
 
@@ -2197,7 +2197,10 @@ namespace RandomDrawer
                     {
                         try
                         {
-                            var bmp = ImageHelper.LoadBitmapSized(path, AvatarDecodePixelWidth);
+                            string readable = path;
+                            if (PoolContentStore.TryMaterializePath(path, out string display, out _))
+                                readable = display;
+                            var bmp = ImageHelper.LoadBitmapSized(readable, AvatarDecodePixelWidth);
                             if (bmp != null) map[path] = bmp;
                         }
                         catch { }
@@ -2218,9 +2221,17 @@ namespace RandomDrawer
         {
             try
             {
-                if (string.Equals(Path.GetExtension(path), ".gif", StringComparison.OrdinalIgnoreCase) && !_exportMode)
+                string readable = path;
+                try
                 {
-                    var player = new GifPlayer(path);
+                    if (PoolContentStore.TryMaterializePath(path, out string display, out _))
+                        readable = display;
+                }
+                catch { }
+
+                if (string.Equals(Path.GetExtension(readable), ".gif", StringComparison.OrdinalIgnoreCase) && !_exportMode)
+                {
+                    var player = new GifPlayer(readable);
                     if (player.HasFrames)
                     {
                         player.Host = host;
@@ -2234,7 +2245,7 @@ namespace RandomDrawer
                     return new ImageBrush(cached) { Stretch = Stretch.UniformToFill };
 
                 // ② 未命中（例如临时新增的对象）：按显示尺寸补解码一次并缓存
-                var bmp = ImageHelper.LoadBitmapSized(path, AvatarDecodePixelWidth);
+                var bmp = ImageHelper.LoadBitmapSized(readable, AvatarDecodePixelWidth);
                 if (bmp != null)
                 {
                     _avatarBitmaps[path] = bmp;

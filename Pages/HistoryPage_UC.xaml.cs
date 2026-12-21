@@ -294,7 +294,8 @@ namespace RandomDrawer
                 idx = _allPoolEntries.FindIndex(p => p.Dir == App.LastSelectedPoolDir);
             if (idx < 0 && !string.IsNullOrEmpty(App.LastSelectedPoolName))
                 idx = _allPoolEntries.FindIndex(p => p.DisplayName == App.LastSelectedPoolName
-                                                  || Path.GetFileName(p.Dir) == App.LastSelectedPoolName);
+                                                  || Path.GetFileName(p.Dir) == App.LastSelectedPoolName
+                                                  || PoolProtection.GetDisplayName(p.Dir) == App.LastSelectedPoolName);
 
             if (idx >= 0)
             {
@@ -332,7 +333,8 @@ namespace RandomDrawer
                 if (!Directory.Exists(baseDir)) continue;
                 foreach (var subDir in Directory.GetDirectories(baseDir).OrderBy(d => d))
                 {
-                    string poolName = Path.GetFileName(subDir);
+                    string poolName = PoolProtection.GetDisplayName(subDir);
+                    if (string.IsNullOrWhiteSpace(poolName)) poolName = Path.GetFileName(subDir);
                     string uniqueName = poolName;
                     int suffix = 2;
                     while (usedNames.Contains(uniqueName))
@@ -366,7 +368,22 @@ namespace RandomDrawer
             if (_suppressPoolSelection) return;
             if (ComboPools.SelectedIndex < 0 || ComboPools.SelectedIndex >= _allPoolEntries.Count) return;
 
-            _currentPoolDir = _allPoolEntries[ComboPools.SelectedIndex].Dir;
+            string nextDir = _allPoolEntries[ComboPools.SelectedIndex].Dir;
+            PoolWriteAccessResult readAccess = PoolProtectionService.TryUnlockForRead(
+                nextDir, LocalizationService.Get("Main.Locked.ActionRead"), Window.GetWindow(this));
+            if (!readAccess.Allowed)
+            {
+                int previousIndex = string.IsNullOrEmpty(_currentPoolDir)
+                    ? -1
+                    : _allPoolEntries.FindIndex(p => string.Equals(
+                        p.Dir, _currentPoolDir, StringComparison.OrdinalIgnoreCase));
+                _suppressPoolSelection = true;
+                try { ComboPools.SelectedIndex = previousIndex; }
+                finally { _suppressPoolSelection = false; }
+                return;
+            }
+
+            _currentPoolDir = nextDir;
 
             MessageBus.Publish(new AppMessages.CurrentPoolChanged(_currentPoolDir));
 
@@ -408,14 +425,11 @@ namespace RandomDrawer
             _probIndex = -1;
             _catIndex = -1;
 
-            string lockFile = Path.Combine(_currentPoolDir, "data.lock");
-            string txtFile = Path.Combine(_currentPoolDir, "data.txt");
             string content = "";
 
             try
             {
-                if (File.Exists(lockFile)) content = CryptoUtils.DecryptString(File.ReadAllText(lockFile));
-                else if (File.Exists(txtFile)) content = CryptoUtils.ReadAllTextWithEncoding(txtFile);
+                content = PoolArchive.ReadDataTxtFromArchive(_currentPoolDir);
 
                 if (!string.IsNullOrEmpty(content))
                 {
@@ -423,8 +437,8 @@ namespace RandomDrawer
                     if (firstLine != null)
                     {
                         _poolHeaders = firstLine.Split(new[] { ' ', '\t', '\u3000' }, StringSplitOptions.RemoveEmptyEntries).ToList();
-                        _probIndex = _poolHeaders.IndexOf("概率");
-                        _catIndex = _poolHeaders.IndexOf("分类");
+                        _probIndex = PoolTextRules.IndexOfProbability(_poolHeaders);
+                        _catIndex = PoolTextRules.IndexOfCategory(_poolHeaders);
                     }
                 }
             }

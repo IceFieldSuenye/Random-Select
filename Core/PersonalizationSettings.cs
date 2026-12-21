@@ -77,7 +77,8 @@ namespace RandomDrawer
             try
             {
                 if (!File.Exists(path)) return new PersonalizationSettings();
-                string json = File.ReadAllText(path);
+                if (!PoolContentStore.TryReadAllText(path, out string json, out _))
+                    return new PersonalizationSettings();
                 var loaded = JsonSerializer.Deserialize<PersonalizationSettings>(json, JsonOpts)
                              ?? new PersonalizationSettings();
 
@@ -97,7 +98,7 @@ namespace RandomDrawer
             try
             {
                 string json = JsonSerializer.Serialize(s, JsonOpts);
-                File.WriteAllText(path, json);
+                PoolContentStore.TryWriteAllText(path, json, out _);
             }
             catch { }
         }

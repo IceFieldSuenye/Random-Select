@@ -93,7 +93,7 @@ namespace RandomDrawer
                 var cols = first.Split(new[] { '\t', ' ', '\u3000' }, StringSplitOptions.RemoveEmptyEntries);
                 for (int i = 0; i < cols.Length; i++)
                 {
-                    if (string.Equals(cols[i].Trim(), "抽取对象", StringComparison.Ordinal)) return i;
+                    if (PoolTextRules.IsObjectHeader(cols[i])) return i;
                 }
             }
             catch { }

@@ -352,6 +352,62 @@
                             </StackPanel>
                         </Grid>
 
+                        <!-- ★ 3.82.2-Snapshot-7：记忆窗口大小 -->
+                        <Grid Style="{StaticResource OptionsRowStyle}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="{DynamicResource Options.Appearance.WindowSizeMemory}"
+                                       Style="{StaticResource OptionsRowLabelStyle}"
+                                       ToolTip="{DynamicResource Options.Appearance.WindowSizeMemory.Tooltip}"/>
+                            <local:OptionToggle Grid.Column="1" x:Name="ChkWindowSizeMemory"
+                                                HorizontalAlignment="Right" VerticalAlignment="Center"
+                                                ToolTip="{DynamicResource Options.Appearance.WindowSizeMemory.Tooltip}"
+                                                Click="ChkWindowSizeMemory_Click"/>
+                        </Grid>
+
+                        <!-- 关闭记忆时使用的自定义窗口尺寸 -->
+                        <Grid Style="{StaticResource OptionsRowStyle}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="{DynamicResource Options.Appearance.WindowSize}"
+                                       Style="{StaticResource OptionsRowLabelStyle}"
+                                       ToolTip="{DynamicResource Options.Appearance.WindowSize.Tooltip}"/>
+                            <StackPanel x:Name="PanelWindowSizeInputs" Grid.Column="1"
+                                        Orientation="Horizontal" VerticalAlignment="Center"
+                                        HorizontalAlignment="Right">
+                                <TextBox x:Name="TxtWindowWidth" Width="64" Height="30" FontSize="13"
+                                         MaxLength="4" TextAlignment="Right" Padding="6,0"
+                                         VerticalContentAlignment="Center"
+                                         KeyDown="TxtWindowSize_KeyDown"
+                                         AutomationProperties.Name="{DynamicResource Options.Appearance.WindowSizeWidth}"
+                                         ToolTip="{DynamicResource Options.Appearance.WindowSizeWidth}"/>
+                                <TextBlock Text="×" Margin="8,0" VerticalAlignment="Center"
+                                           Foreground="{DynamicResource Fg_666666}"/>
+                                <TextBox x:Name="TxtWindowHeight" Width="64" Height="30" FontSize="13"
+                                         MaxLength="4" TextAlignment="Right" Padding="6,0"
+                                         VerticalContentAlignment="Center"
+                                         KeyDown="TxtWindowSize_KeyDown"
+                                         AutomationProperties.Name="{DynamicResource Options.Appearance.WindowSizeHeight}"
+                                         ToolTip="{DynamicResource Options.Appearance.WindowSizeHeight}"/>
+                                <Button x:Name="BtnApplyWindowSize" MinWidth="78" Height="30"
+                                        Margin="10,0,0,0" Padding="12,0"
+                                        Click="BtnApplyWindowSize_Click">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="&#xE73E;" FontFamily="{StaticResource AppIconFont}"
+                                                   FontSize="12" VerticalAlignment="Center" Margin="0,0,5,0"
+                                                   Foreground="{DynamicResource Fg_333333}"/>
+                                        <TextBlock Text="{DynamicResource Options.Appearance.WindowSizeApply}"
+                                                   VerticalAlignment="Center"
+                                                   Foreground="{DynamicResource Fg_333333}"/>
+                                    </StackPanel>
+                                </Button>
+                            </StackPanel>
+                        </Grid>
+
                         <!-- ★ 3.31：原「编辑卡池封面」页的模糊背景复选框搬到这里，作为全局效果；
                              3.70：说明改成文字末尾的「？」，鼠标悬浮显示气泡 -->
                         <Grid Style="{StaticResource OptionsRowStyle}">
@@ -620,7 +676,8 @@
                                     <Border Width="320" Height="220" ClipToBounds="True"
                                             Background="Transparent" Cursor="Hand" VerticalAlignment="Center"
                                             MouseLeftButtonDown="Cover_Click">
-                                        <Grid x:Name="CoverClipHost" ClipToBounds="True">
+                                        <Grid x:Name="CoverClipHost" ClipToBounds="True"
+                                              SizeChanged="CoverClipHost_SizeChanged">
                                             <Image Name="ImgCover" Stretch="Uniform" Visibility="Collapsed"/>
                                             <MediaElement Name="VidCover" Stretch="Uniform" Visibility="Collapsed"
                                                           LoadedBehavior="Manual" UnloadedBehavior="Manual" IsMuted="True"
@@ -628,6 +685,18 @@
                                                           MediaEnded="VidCover_MediaEnded" MediaFailed="VidCover_MediaFailed"/>
                                             <Image Name="ImgCoverOverlay" Stretch="Uniform" Visibility="Collapsed"
                                                    IsHitTestVisible="False"/>
+                                            <!-- 默认封面上的卡池名：样式由 DefaultCoverNameStyle 统一计算（这里只是兜底值）；
+                                                 空状态 / 视频失败等其他占位文字仍使用下面的 TxtCoverPlaceholder。 -->
+                                            <TextBlock Name="TxtDefaultCoverName" Text=""
+                                                       HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                       MaxWidth="220" Margin="8"
+                                                       FontSize="12" FontWeight="Bold" Foreground="#333333"
+                                                       TextAlignment="Center" TextWrapping="Wrap"
+                                                       IsHitTestVisible="False" Visibility="Collapsed">
+                                                <TextBlock.Effect>
+                                                    <DropShadowEffect Color="White" BlurRadius="3" ShadowDepth="0" Opacity="0.9"/>
+                                                </TextBlock.Effect>
+                                            </TextBlock>
                                             <TextBlock Name="TxtCoverPlaceholder" Text="{DynamicResource Options.PoolPage.CoverPlaceholder}"
                                                        HorizontalAlignment="Center" VerticalAlignment="Center"
                                                        MaxWidth="280" Margin="10"

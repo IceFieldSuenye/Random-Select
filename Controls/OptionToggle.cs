@@ -19,8 +19,26 @@ namespace RandomDrawer
     /// </summary>
     public class OptionToggle : CheckBox
     {
-        /// <summary>滑块从左到右的位移（44 宽 - 两侧各 3 - 滑块 18）。</summary>
-        private const double KnobTravel = 20;
+        /// <summary>滑块从左到右的位移：按当前模板的轨道宽、滑块宽与左右边距计算（默认 44 - 18 - 6 = 20）。</summary>
+        private double KnobTravel
+        {
+            get
+            {
+                double width = 44, knob = 18, left = 3;
+                try
+                {
+                    if (Template?.FindName("SwitchRoot", this) is FrameworkElement root && root.Width > 0)
+                        width = root.Width;
+                    if (Template?.FindName("Knob", this) is FrameworkElement knobElement)
+                    {
+                        if (knobElement.Width > 0) knob = knobElement.Width;
+                        if (knobElement.Margin.Left > 0) left = knobElement.Margin.Left;
+                    }
+                }
+                catch { }
+                return Math.Max(0, width - knob - 2 * left);
+            }
+        }
 
         private static readonly TimeSpan AnimDuration = TimeSpan.FromMilliseconds(160);
 

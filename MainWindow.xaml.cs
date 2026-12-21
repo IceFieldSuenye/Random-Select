@@ -36,6 +36,8 @@ namespace RandomDrawer
         private bool _pendingIsBack = false;
 
         private string _currentPageKey = "Main";
+        /// <summary>3.82.2-Snapshot-9：最近一次非最小化状态（用于关闭时记住最大化）。</summary>
+        private WindowState _lastNonMinimizedWindowState = WindowState.Normal;
         /// <summary>3.82.1-Snapshot-2：封面编辑页未创建时暂存的打开请求，页面创建后补发。</summary>
         private AppMessages.OpenCoverEditor _pendingCoverEditor;
         /// <summary>3.82.1-Snapshot-10：抽取动画 / 结果页首次打开时页面还没创建（懒加载），
@@ -665,11 +667,27 @@ namespace RandomDrawer
                 double hardMinW = 900;
                 double hardMinH = 620;
 
-                double maxW = Math.Max(hardMinW, screenW * 0.92);
-                double maxH = Math.Max(hardMinH, screenH * 0.92);
+                // 3.82.2-Snapshot-7：记忆窗口大小 / 自定义窗口尺寸。
+                // 开启记忆时优先使用上次关闭记录；尚未记录过或关闭记忆时使用自定义尺寸。
+                if (App.WindowSizeMemory
+                    && App.WindowSizeLastWidth >= hardMinW && App.WindowSizeLastHeight >= hardMinH)
+                {
+                    desiredW = App.WindowSizeLastWidth;
+                    desiredH = App.WindowSizeLastHeight;
+                }
+                else if (App.WindowSizeCustomWidth >= hardMinW && App.WindowSizeCustomHeight >= hardMinH)
+                {
+                    desiredW = App.WindowSizeCustomWidth;
+                    desiredH = App.WindowSizeCustomHeight;
+                }
 
-                double initW = Math.Min(desiredW, maxW);
-                double initH = Math.Min(desiredH, maxH);
+                desiredW = Math.Max(hardMinW, desiredW);
+                desiredH = Math.Max(hardMinH, desiredH);
+
+                // 3.82.2-Snapshot-10：取消窗口尺寸上限（不再按屏幕 92% 收窄）；
+                // 过大尺寸在选项页应用前会先警告。
+                double initW = desiredW;
+                double initH = desiredH;
 
                 double minW = Math.Min(initW, hardMinW);
                 double minH = Math.Min(initH, hardMinH);
@@ -682,6 +700,13 @@ namespace RandomDrawer
 
                 this.Left = wa.Left + Math.Max(0, (screenW - initW) / 2);
                 this.Top = wa.Top + Math.Max(0, (screenH - initH) / 2);
+
+                // 3.82.2-Snapshot-9：记忆窗口大小时一并恢复最大化状态。
+                if (App.WindowSizeMemory && App.WindowSizeLastMaximized)
+                {
+                    this.WindowState = WindowState.Maximized;
+                    _lastNonMinimizedWindowState = WindowState.Maximized;
+                }
             }
             catch
             {
@@ -690,6 +715,49 @@ namespace RandomDrawer
                 this.MinWidth = 900;
                 this.MinHeight = 620;
             }
+        }
+
+        /// <summary>
+        /// 3.82.2-Snapshot-7：按「选项 → 常规 → 外观 → 窗口尺寸」立即调整当前窗口尺寸。
+        /// 只改尺寸、不改位置。
+        /// 3.82.2-Snapshot-10：取消尺寸上限；只保证不小于窗口最小尺寸。
+        /// </summary>
+        public void ApplyWindowSize(double width, double height)
+        {
+            try
+            {
+                const double hardMinW = 900;
+                const double hardMinH = 620;
+
+                double w = Math.Max(hardMinW, width);
+                double h = Math.Max(hardMinH, height);
+                if (double.IsNaN(w) || double.IsInfinity(w)) w = hardMinW;
+                if (double.IsNaN(h) || double.IsInfinity(h)) h = hardMinH;
+
+                if (WindowState != WindowState.Normal) WindowState = WindowState.Normal;
+                Width = w;
+                Height = h;
+            }
+            catch { }
+        }
+
+        /// <summary>3.82.2-Snapshot-7：关闭时记录正常状态的窗口尺寸，供下次启动恢复。</summary>
+        private void CaptureWindowSizeForRestore()
+        {
+            if (!App.WindowSizeMemory) return;
+            try
+            {
+                Rect bounds = RestoreBounds;
+                double w = bounds.IsEmpty || bounds.Width <= 0 ? Width : bounds.Width;
+                double h = bounds.IsEmpty || bounds.Height <= 0 ? Height : bounds.Height;
+                if (double.IsNaN(w) || double.IsNaN(h) || double.IsInfinity(w) || double.IsInfinity(h)) return;
+                if (w < 100 || h < 100) return;
+                App.WindowSizeLastWidth = Math.Round(w);
+                App.WindowSizeLastHeight = Math.Round(h);
+                // 3.82.2-Snapshot-9：关闭时记住是否最大化；最小化时使用进入最小化前的状态。
+                App.WindowSizeLastMaximized = _lastNonMinimizedWindowState == WindowState.Maximized;
+            }
+            catch { }
         }
 
         private void MainWindow_Loaded(object sender, RoutedEventArgs e)
@@ -819,6 +887,8 @@ namespace RandomDrawer
 
             try { _musicPlayer.Stop(); } catch { }
             try { _musicPlayer.Close(); } catch { }
+            // 3.82.2-Snapshot-7：关闭时记录窗口尺寸（开启「记忆窗口大小」时）。
+            try { CaptureWindowSizeForRestore(); } catch { }
             try { App.SaveSettings(); } catch { }
         }
 
@@ -856,10 +926,17 @@ namespace RandomDrawer
             var currentPage = _currentPage;
             if (currentPage is IConfirmLeave confirm)
             {
-                if (confirm.CanLeave()) { base.OnClosing(e); return; }
+                if (confirm.CanLeave())
+                {
+                    // 3.82.2-Snapshot-7：此时窗口仍存在，记录正常尺寸最可靠。
+                    try { CaptureWindowSizeForRestore(); } catch { }
+                    base.OnClosing(e);
+                    return;
+                }
                 e.Cancel = true;
                 return;
             }
+            try { CaptureWindowSizeForRestore(); } catch { }
             base.OnClosing(e);
         }
 
@@ -2641,6 +2718,10 @@ namespace RandomDrawer
 
         private void MainWindow_StateChanged(object sender, EventArgs e)
         {
+            // 3.82.2-Snapshot-9：记录最近的非最小化状态，最小化后再关闭也能保留最大化状态。
+            if (WindowState != WindowState.Minimized)
+                _lastNonMinimizedWindowState = WindowState;
+
             // 3.34：最小化 / 还原同样不再暂停主界面封面（以前这里会调到 MainPage.SetActive）
             UpdateMusicMuteState();
         }

@@ -2,6 +2,7 @@ using System;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Threading;
 
 namespace RandomDrawer
 {
@@ -297,6 +298,51 @@ namespace RandomDrawer
             msgBox.AddCustomButton(yesText, yesIcon, () => result = MessageBoxResult.Yes, true);
 
             msgBox.ShowDialog();
+            return result;
+        }
+
+        /// <summary>
+        /// 3.82.2-Snapshot-10：限时确认框。超时 / 直接关闭 / 选择左按钮都返回 false；
+        /// 只有用户主动选择右按钮（默认按钮）才返回 true。
+        /// 用于「窗口尺寸应用后是否保留」，超时后调用方按「恢复原尺寸」处理。
+        /// </summary>
+        public static bool ShowTimedConfirm(Window owner, string message, string title,
+            string yesText, string noText, int timeoutSeconds, out bool timedOut)
+        {
+            var msgBox = new CustomMessageBox
+            {
+                Title = title ?? LocalizationService.Get("Dialogs.Common.Title.Info"),
+                Owner = owner
+            };
+            msgBox.TxtMessage.Text = NormalizeMessage(message);
+            msgBox.TxtIcon.Text = "\uE9CE";
+            msgBox.TxtIcon.Foreground = ThemeManager.GetThemedBrushFromHex("#0078D7");
+
+            bool result = false;
+            bool userChosen = false;
+            bool timedOutLocal = false;
+
+            msgBox.AddCustomButton(string.IsNullOrWhiteSpace(noText) ? LocalizationService.Get("Dialogs.Common.Cancel") : noText,
+                "\uE711", () => { userChosen = true; result = false; }, false);
+            msgBox.AddCustomButton(string.IsNullOrWhiteSpace(yesText) ? LocalizationService.Get("Dialogs.Common.Keep") : yesText,
+                "\uE73E", () => { userChosen = true; result = true; }, true);
+
+            var timer = new DispatcherTimer
+            {
+                Interval = TimeSpan.FromSeconds(Math.Max(1, timeoutSeconds))
+            };
+            timer.Tick += (s, e) =>
+            {
+                timer.Stop();
+                if (userChosen) return;
+                timedOutLocal = true;
+                try { msgBox.Close(); } catch { }
+            };
+            timer.Start();
+            msgBox.ShowDialog();
+            timer.Stop();
+
+            timedOut = timedOutLocal;
             return result;
         }
 

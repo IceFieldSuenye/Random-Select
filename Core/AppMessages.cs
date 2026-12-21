@@ -16,11 +16,14 @@ namespace RandomDrawer.Messaging
         {
             public string PoolDir { get; }
             public string CoverPath { get; }
+            /// <summary>已验密的受保护池写凭据；未保护池为 null。</summary>
+            public PoolWriteAccess? Access { get; }
 
-            public OpenCoverEditor(string poolDir, string coverPath)
+            public OpenCoverEditor(string poolDir, string coverPath, PoolWriteAccess? access = null)
             {
                 PoolDir = poolDir ?? "";
                 CoverPath = coverPath ?? "";
+                Access = access;
             }
         }
 
@@ -117,13 +120,17 @@ namespace RandomDrawer.Messaging
             public string PoolDir { get; }
             /// <summary>是否从主界面右键菜单进入（只有主界面使用「从下往上淡入」动画）。</summary>
             public bool FromMainPage { get; }
-            /// <summary>调用方是否已经验证过该卡池的密码（加密卡池必须为 true，否则编辑页会自己再要一次密码）。</summary>
+            /// <summary>旧字段：兼容旧调用方；实际写权限以 Access 为准。</summary>
             public bool PasswordVerified { get; }
-            public OpenPoolEditor(string poolDir, bool fromMainPage = true, bool passwordVerified = false)
+            /// <summary>已验密的受保护池写凭据；未保护池为 null。</summary>
+            public PoolWriteAccess? Access { get; }
+            public OpenPoolEditor(string poolDir, bool fromMainPage = true, bool passwordVerified = false,
+                PoolWriteAccess? access = null)
             {
                 PoolDir = poolDir ?? "";
                 FromMainPage = fromMainPage;
                 PasswordVerified = passwordVerified;
+                Access = access;
             }
         }
 
@@ -133,13 +140,17 @@ namespace RandomDrawer.Messaging
             public Dictionary<string, List<string>> CategoryMap { get; }
             public GachaSettings InitialSettings { get; }
             public bool HasCustomColors { get; }
+            /// <summary>已验密的受保护池写凭据；未保护池为 null。</summary>
+            public PoolWriteAccess? Access { get; }
 
-            public OpenAdvancedGacha(string poolDir, Dictionary<string, List<string>> map, GachaSettings initial, bool hasCustomColors = false)
+            public OpenAdvancedGacha(string poolDir, Dictionary<string, List<string>> map, GachaSettings initial,
+                bool hasCustomColors = false, PoolWriteAccess? access = null)
             {
                 PoolDir = poolDir ?? "";
                 CategoryMap = map ?? new Dictionary<string, List<string>>();
                 InitialSettings = initial;
                 HasCustomColors = hasCustomColors;
+                Access = access;
             }
         }
 
@@ -220,19 +231,23 @@ namespace RandomDrawer.Messaging
             public Dictionary<string, Dictionary<string, string>> OtherValues { get; }
             public PersonalizationSettings InitialSettings { get; }
             public string PoolDir { get; }
+            /// <summary>已验密的受保护池写凭据；未保护池为 null。</summary>
+            public PoolWriteAccess? Access { get; }
 
             public OpenPersonalization(
                 List<string> objectNames,
                 List<string> otherColumnHeaders,
                 Dictionary<string, Dictionary<string, string>> otherValues,
                 PersonalizationSettings initialSettings,
-                string poolDir)
+                string poolDir,
+                PoolWriteAccess? access = null)
             {
                 ObjectNames = objectNames ?? new List<string>();
                 OtherColumnHeaders = otherColumnHeaders ?? new List<string>();
                 OtherValues = otherValues ?? new Dictionary<string, Dictionary<string, string>>();
                 InitialSettings = initialSettings;
                 PoolDir = poolDir ?? "";
+                Access = access;
             }
         }
 

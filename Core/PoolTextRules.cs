@@ -20,6 +20,74 @@ namespace RandomDrawer
         public static string IllegalCharsText =>
             LocalizationService.Get("PoolTextRules.IllegalChars");
 
+        /// <summary>当前界面语言的「抽取对象」列名。</summary>
+        public static string ObjectHeader => LocalizationService.Get("Pool.Column.Object");
+
+        /// <summary>当前界面语言的「分类」列名。</summary>
+        public static string CategoryHeader => LocalizationService.Get("Pool.Column.Category");
+
+        /// <summary>当前界面语言的「概率」列名。</summary>
+        public static string ProbabilityHeader => LocalizationService.Get("Pool.Column.Probability");
+
+        /// <summary>当前界面语言的「序号」列名。</summary>
+        public static string IndexHeader => LocalizationService.Get("Pool.Column.Index");
+
+        // 中文与英文列名同时识别：用户切换界面语言后，旧卡池里已有的数据仍按关键列处理。
+        private const string ObjectHeaderZh = "抽取对象";
+        private const string CategoryHeaderZh = "分类";
+        private const string ProbabilityHeaderZh = "概率";
+        private const string IndexHeaderZh = "序号";
+        private const string ObjectHeaderEn = "Object";
+        private const string CategoryHeaderEn = "Category";
+        private const string ProbabilityHeaderEn = "Probability";
+        private const string IndexHeaderEn = "Index";
+
+        private static bool HeaderEquals(string header, string current, string zh, string en)
+        {
+            string h = (header ?? "").Trim();
+            if (h.Length == 0) return false;
+            return string.Equals(h, current, StringComparison.Ordinal)
+                   || string.Equals(h, zh, StringComparison.Ordinal)
+                   || string.Equals(h, en, StringComparison.Ordinal);
+        }
+
+        public static bool IsObjectHeader(string header) => HeaderEquals(header, ObjectHeader, ObjectHeaderZh, ObjectHeaderEn);
+        public static bool IsCategoryHeader(string header) => HeaderEquals(header, CategoryHeader, CategoryHeaderZh, CategoryHeaderEn);
+        public static bool IsProbabilityHeader(string header) => HeaderEquals(header, ProbabilityHeader, ProbabilityHeaderZh, ProbabilityHeaderEn);
+        public static bool IsIndexHeader(string header) => HeaderEquals(header, IndexHeader, IndexHeaderZh, IndexHeaderEn);
+
+        public static int IndexOfObject(IList<string> headers)
+        {
+            if (headers == null) return -1;
+            for (int i = 0; i < headers.Count; i++)
+                if (IsObjectHeader(headers[i])) return i;
+            return -1;
+        }
+
+        public static int IndexOfCategory(IList<string> headers)
+        {
+            if (headers == null) return -1;
+            for (int i = 0; i < headers.Count; i++)
+                if (IsCategoryHeader(headers[i])) return i;
+            return -1;
+        }
+
+        public static int IndexOfProbability(IList<string> headers)
+        {
+            if (headers == null) return -1;
+            for (int i = 0; i < headers.Count; i++)
+                if (IsProbabilityHeader(headers[i])) return i;
+            return -1;
+        }
+
+        public static int IndexOfIndex(IList<string> headers)
+        {
+            if (headers == null) return -1;
+            for (int i = 0; i < headers.Count; i++)
+                if (IsIndexHeader(headers[i])) return i;
+            return -1;
+        }
+
         /// <summary>Windows 文件名里不可用的符号（用于卡池名称提示）。</summary>
         public static string InvalidFileNameCharsText => "\\  /  :  *  ?  \"  <  >  |";
 

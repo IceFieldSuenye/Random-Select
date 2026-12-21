@@ -290,7 +290,7 @@ namespace RandomDrawer
         {
             try
             {
-                string path = PoolCover.GetThumbDisplayPath(pool.Dir);
+                string path = PoolCover.GetThumbDisplayPathForDisplay(pool.Dir);
                 if (string.IsNullOrEmpty(path) && !string.IsNullOrEmpty(pool.CoverPath)) path = pool.CoverPath;
                 if (string.IsNullOrEmpty(path) || !File.Exists(path)) return null;
                 if (VideoExts.Contains(Path.GetExtension(path))) return null;

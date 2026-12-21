@@ -91,6 +91,7 @@ namespace RandomDrawer
 
         // 主界面「调整封面」→ 封面编辑页：记住是哪个卡池发起的
         private string _coverEditorPoolDir = "";
+        private PoolWriteAccess? _coverEditorAccess = null;
 
         // 视频 / GIF 封面的实时模糊背景（3.32：GPU BlurEffect + 每帧更新画面）
         private DispatcherTimer _bgBlurTimer;
@@ -370,8 +371,16 @@ namespace RandomDrawer
             Loaded += MainPage_UC_Loaded;
             Unloaded += MainPage_UC_Unloaded;
 
-            // 窗口大小变化时封面显示矩形也会变，圆角裁剪要跟着重算
-            try { CoverVisualHost.SizeChanged += (s, e) => ApplyCoverRounding(); } catch { }
+            // 窗口大小变化时封面显示矩形也会变，圆角裁剪与默认封面名称字号要跟着重算
+            try
+            {
+                CoverVisualHost.SizeChanged += (s, e) =>
+                {
+                    ApplyCoverRounding();
+                    UpdateDefaultCoverNameStyle();
+                };
+            }
+            catch { }
         }
 
         /// <summary>3.64：当前是「简洁」布局还是「详细」布局。</summary>
@@ -622,6 +631,10 @@ namespace RandomDrawer
                 var t = GetDrawButtonTranslate(el);
                 if (t != null) t.Y = 0;
                 el.Opacity = 1;
+                // 3.82.2-Snapshot-8：ApplyBottomChromeVisibility 已判定为 Collapsed 的块
+                // （例如简洁布局 + 高级规则卡池 + 无「抽取动画」内容时的外壳）不能强制改回
+                // Visible，否则会凭空出现一块空的半透明底衬，随后又被刷新收起。
+                if (el.Visibility == Visibility.Collapsed) continue;
                 el.Visibility = visible ? Visibility.Visible : Visibility.Hidden;
             }
 
@@ -636,6 +649,10 @@ namespace RandomDrawer
 
             // 3.64：布局切换后重新摆一次可见性（开关行 / 查看报告按钮可能刚被切进来）
             ApplyBottomChromeVisibility();
+            // 3.82.2-Snapshot-8：本布局 / 本卡池状态不适用的块已被收成 Collapsed，
+            // 不再参与显示动画，避免把空外壳强行显示出来（背景模糊时会看到空白色卡片一闪）。
+            targets = targets.Where(el => el.Visibility != Visibility.Collapsed).ToList();
+            if (targets.Count == 0) return;
             if (visible)
             {
                 foreach (var el in targets) el.Visibility = Visibility.Visible;
@@ -1770,6 +1787,7 @@ namespace RandomDrawer
                 var b = newPools[i];
                 if (!string.Equals(a.UniqueName, b.UniqueName, StringComparison.Ordinal)) return true;
                 if (a.IsLocked != b.IsLocked) return true;
+                if (a.NeedsUnlock != b.NeedsUnlock) return true;
                 if (a.ItemCount != b.ItemCount) return true;
                 if (!string.Equals(a.CoverPath ?? "", b.CoverPath ?? "", StringComparison.OrdinalIgnoreCase)) return true;
             }
@@ -1998,6 +2016,16 @@ namespace RandomDrawer
             }
             catch { }
 
+            // 新版受保护池：把签名清单中的文件与受保护目录的额外文件元数据纳入缓存键，
+            // 外部改动封面 / 个性化等受保护文件时能触发重新扫描与验签。
+            try
+            {
+                string protectionStamp = PoolProtection.BuildFileSystemStamp(dir);
+                if (!string.IsNullOrEmpty(protectionStamp))
+                    sb.Append("protect=").Append(protectionStamp);
+            }
+            catch { }
+
             return sb.ToString();
         }
 
@@ -2093,7 +2121,8 @@ namespace RandomDrawer
         {
             try
             {
-                string poolName = Path.GetFileName(dir);
+                string folderName = Path.GetFileName(dir);
+                string poolName = folderName;
                 string content = string.Empty;
                 string lockFile = Path.Combine(dir, "data.lock");
                 string zipFile = Path.Combine(dir, "data.zip");
@@ -2101,19 +2130,70 @@ namespace RandomDrawer
                 bool hasAnyDataFile = File.Exists(txtFile) || File.Exists(lockFile) || File.Exists(zipFile);
                 if (!hasAnyDataFile) return null;
 
-                if (File.Exists(txtFile))
+                if (File.Exists(lockFile) && PoolProtection.HasNewFormatContainer(dir))
                 {
-                    try { content = CryptoUtils.ReadAllTextWithEncoding(txtFile); }
-                    catch (Exception ex) { errors?.Add(LocalizationService.Format("Main.Pool.ReadPoolFailedFormat", dir, ex.Message)); }
+                    // 新版受保护池：验签 + 保护文件清单校验。失败时绝不回退到 data.txt/data.zip。
+                    PoolProtectionError err = PoolProtection.TryReadProtected(
+                        dir, out PoolProtectionPayload protectedPayload, out string protectionDetail);
+                    if (err != PoolProtectionError.None)
+                    {
+                        RuntimeLog.Warn("受保护卡池读取失败：" + dir + "，原因=" + err + "，" + protectionDetail);
+                        errors?.Add(LocalizationService.Format("Main.Pool.ReadPoolEmptyFormat", dir));
+                        return null;
+                    }
+
+                    err = PoolProtectedFiles.VerifyAll(dir, protectedPayload, out string fileDetail);
+                    if (err != PoolProtectionError.None)
+                    {
+                        RuntimeLog.Warn("受保护卡池校验失败：" + dir + "，原因=" + err + "，" + fileDetail);
+                        errors?.Add(LocalizationService.Format("Main.Pool.ReadPoolEmptyFormat", dir));
+                        return null;
+                    }
+
+                    if (protectedPayload.Format == PoolProtection.FormatVersion)
+                    {
+                        PoolProtectionError readError = PoolContentStore.TryReadData(
+                            protectedPayload, out string decrypted, out string readDetail);
+                        if (readError == PoolProtectionError.ContentLocked)
+                        {
+                            string lockedName = protectedPayload.Name;
+                            string lockedUnique = lockedName;
+                            int lockedSuffix = 2;
+                            while (usedNames.Contains(lockedUnique))
+                            {
+                                lockedUnique = $"{lockedName} [{lockedSuffix}]";
+                                lockedSuffix++;
+                            }
+                            usedNames.Add(lockedUnique);
+                            RuntimeLog.Info($"受保护卡池需要解锁：{dir}，名称={lockedName}");
+                            return new PoolInfo
+                            {
+                                Name = lockedName,
+                                UniqueName = lockedUnique,
+                                Dir = dir,
+                                IsLocked = true,
+                                NeedsUnlock = true,
+                                ItemCount = 0,
+                                CoverPath = ""
+                            };
+                        }
+                        if (readError != PoolProtectionError.None)
+                        {
+                            RuntimeLog.Warn("受保护卡池名单解密失败：" + dir + "，原因=" + readError + "，" + readDetail);
+                            errors?.Add(LocalizationService.Format("Main.Pool.ReadPoolEmptyFormat", dir));
+                            return null;
+                        }
+                        content = decrypted;
+                    }
+                    else
+                    {
+                        content = protectedPayload.Data;
+                    }
+                    poolName = protectedPayload.Name;
                 }
-                if (string.IsNullOrEmpty(content) && (File.Exists(lockFile) || File.Exists(zipFile)))
+                else
                 {
                     try { content = PoolArchive.ReadDataTxtFromArchive(dir); }
-                    catch (Exception ex) { errors?.Add(LocalizationService.Format("Main.Pool.ReadPoolFailedFormat", dir, ex.Message)); }
-                }
-                if (string.IsNullOrEmpty(content) && File.Exists(lockFile))
-                {
-                    try { content = CryptoUtils.DecryptString(File.ReadAllText(lockFile)); }
                     catch (Exception ex) { errors?.Add(LocalizationService.Format("Main.Pool.ReadPoolFailedFormat", dir, ex.Message)); }
                 }
 
@@ -2134,7 +2214,7 @@ namespace RandomDrawer
                 if (lines.Count > 0)
                 {
                     pool.Headers = lines[0].Split(new[] { ' ', '\t', '\u3000' }, StringSplitOptions.RemoveEmptyEntries).ToList();
-                    int probIndex = pool.Headers.IndexOf("概率");
+                    int probIndex = PoolTextRules.IndexOfProbability(pool.Headers);
                     pool.HasProbability = probIndex >= 0;
 
                     for (int i = 1; i < lines.Count; i++)
@@ -2150,11 +2230,11 @@ namespace RandomDrawer
 
                 // ★ 主界面要播放原始封面（GIF / 视频），批注层单独叠在上面；
                 //   不能拿 cover_preview.png（静态合成图），否则动画封面会被定格。
-                string originalCover = PoolCover.GetOriginalCoverPath(dir);
+                string originalCover = PoolCover.GetOriginalCoverPathForDisplay(dir);
                 if (!string.IsNullOrEmpty(originalCover)) pool.CoverPath = originalCover;
                 else
                 {
-                    var covers = PoolCover.GetCoverFiles(dir);
+                    var covers = PoolCover.GetCoverFilesForDisplay(dir);
                     if (covers.Length > 0) pool.CoverPath = covers[0];
                 }
 
@@ -3304,7 +3384,7 @@ namespace RandomDrawer
                 {
                     var meta = FindPoolMeta(p.Dir);
                     sb.Append(meta?.Name ?? p.UniqueName ?? "").Append('|')
-                      .Append(p.IsLocked ? '1' : '0').Append('|')
+                      .Append(p.IsLocked ? '1' : '0').Append(p.NeedsUnlock ? '1' : '0').Append('|')
                       .Append(meta?.ThumbStamp ?? 0).Append('|')
                       .Append(PoolCover.GetThumbRadius(p.Dir).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)).Append('|')
                       .Append(PoolCover.GetThumbShowText(p.Dir) ? '1' : '0').Append('|')
@@ -3694,7 +3774,7 @@ namespace RandomDrawer
         {
             try
             {
-                string path = PoolCover.GetThumbDisplayPath(pool.Dir);
+                string path = PoolCover.GetThumbDisplayPathForDisplay(pool.Dir);
                 if (string.IsNullOrEmpty(path) || !File.Exists(path)) return null;
                 return ImageHelper.LoadBitmapSized(path, 260);
             }
@@ -3717,6 +3797,11 @@ namespace RandomDrawer
                     pool = _allPools[_currentPoolIndex];
 
                 var window = Window.GetWindow(this);
+                if (pool != null && pool.NeedsUnlock)
+                {
+                    if (!EnsurePoolUnlockedAt(_currentPoolIndex)) return;
+                    pool = _allPools[_currentPoolIndex];
+                }
                 if (pool?.Items == null || pool.Items.Count == 0)
                 {
                     CustomMessageBox.Show(window, LocalizationService.Get("Main.Draw.NoData"), LocalizationService.Get("Main.BottomBar.DrawDetails"), MessageBoxButton.OK, MessageBoxImage.Information);
@@ -4131,10 +4216,16 @@ namespace RandomDrawer
             if (index < 0 || index >= _allPools.Count) return;
 
             var pool = _allPools[index];
-            _coverEditorPoolDir = pool.Dir;
 
-            // 换封面不属于「修改名单」，按产品要求不校验密码
-            MessageBus.Publish(new AppMessages.OpenCoverEditor(pool.Dir, PoolCover.GetOriginalCoverPath(pool.Dir)));
+            // 受保护卡池：修改封面需要验证密码（旧版保护会先迁移）。
+            PoolWriteAccessResult accessResult = PoolProtectionService.RequireWriteAccess(
+                pool.Dir, LocalizationService.Get("Main.Locked.ActionEditCover"), Window.GetWindow(this));
+            if (!accessResult.Allowed) return;
+
+            _coverEditorPoolDir = pool.Dir;
+            _coverEditorAccess = accessResult.Access;
+            MessageBus.Publish(new AppMessages.OpenCoverEditor(
+                pool.Dir, PoolCover.GetOriginalCoverPathForDisplay(pool.Dir), accessResult.Access));
             MessageBus.Publish(new AppMessages.NavigateTo("CoverEditor"));
         }
 
@@ -4159,6 +4250,7 @@ namespace RandomDrawer
             {
                 // 取消 / 关闭编辑页：不要留下「待写回」的卡池
                 _coverEditorPoolDir = "";
+                _coverEditorAccess = null;
                 return;
             }
 
@@ -4171,6 +4263,8 @@ namespace RandomDrawer
                 try
                 {
                     _coverEditorPoolDir = "";
+                    PoolWriteAccess? access = _coverEditorAccess;
+                    _coverEditorAccess = null;
 
                     // 3.38：编辑默认封面时没有封面文件，只写批注层 / 圆角
                     bool useDefaultCover = msg.UseDefaultCover;
@@ -4199,10 +4293,25 @@ namespace RandomDrawer
                         catch { }
                     }
 
+                    if (access != null)
+                    {
+                        PoolProtectionError signError = PoolProtectionService.ResignAfterProtectedEdit(
+                            dir, access, null, null, out string signDetail);
+                        if (signError != PoolProtectionError.None)
+                        {
+                            RuntimeLog.Error("主界面：封面修改后重签失败：" + dir + "，" + signError + " " + signDetail);
+                            CustomMessageBox.Show(Window.GetWindow(this),
+                                LocalizationService.Format("PoolProtection.ResignFailedFormat", signDetail),
+                                LocalizationService.Get("Main.Common.Error"),
+                                MessageBoxButton.OK, MessageBoxImage.Error);
+                            return;
+                        }
+                    }
+
                     var pool = _allPools.FirstOrDefault(p => SamePath(p.Dir, dir));
                     if (pool != null)
                     {
-                        pool.CoverPath = PoolCover.GetOriginalCoverPath(dir) ?? "";
+                        pool.CoverPath = PoolCover.GetOriginalCoverPathForDisplay(dir) ?? "";
                         if (_currentPoolIndex >= 0 && _currentPoolIndex < _allPools.Count
                             && SamePath(_allPools[_currentPoolIndex].Dir, dir))
                         {
@@ -4222,45 +4331,19 @@ namespace RandomDrawer
                 }
             }));
         }
-        /// <summary>
-        /// 加密卡池的统一密码校验：编辑 / 重命名 / 换封面 都必须先过这一关。
-        /// （删除按产品要求不需要密码，所以不调用这里。）
-        /// </summary>
-        private bool ConfirmLockedPoolAccess(string poolDir, string action)
-        {
-            if (!PoolFileOps.IsPoolLocked(poolDir)) return true;
-
-            var window = Window.GetWindow(this);
-            string lockedName = Path.GetFileName(poolDir);
-
-            var pwd = new PasswordDialog(LocalizationService.Format("Main.Locked.NeedPasswordFormat", lockedName, action)) { Owner = window };
-            var pwdResult = pwd.ShowDialog();
-
-            if (pwd.ForgotPasswordRequested)
-                return TryResetPasswordBySecretQA(poolDir, lockedName);
-
-            if (pwdResult != true) return false;
-
-            if (!CryptoUtils.VerifyPassword(lockedName, pwd.Password))
-            {
-                CustomMessageBox.Show(window, LocalizationService.Get("Main.Locked.PasswordError"), LocalizationService.Get("Main.Common.Error"), MessageBoxButton.OK, MessageBoxImage.Error);
-                return false;
-            }
-
-            return true;
-        }
-
         private void EditPoolAt(int index)
         {
             if (index < 0 || index >= _allPools.Count) return;
 
             var pool = _allPools[index];
 
-            // 编辑加密卡池：必须先验证密码
-            if (!ConfirmLockedPoolAccess(pool.Dir, LocalizationService.Get("Main.Locked.ActionEdit"))) return;
+            // 受保护卡池：编辑前验证密码；旧版保护在这里迁移。
+            PoolWriteAccessResult accessResult = PoolProtectionService.RequireWriteAccess(
+                pool.Dir, LocalizationService.Get("Main.Locked.ActionEdit"), Window.GetWindow(this));
+            if (!accessResult.Allowed) return;
 
-            // 走到这里：未加密，或密码已验证通过
-            MessageBus.Publish(new AppMessages.OpenPoolEditor(pool.Dir, fromMainPage: true, passwordVerified: true));
+            MessageBus.Publish(new AppMessages.OpenPoolEditor(
+                pool.Dir, fromMainPage: true, passwordVerified: true, access: accessResult.Access));
         }
 
         private void RenamePoolAt(int index)
@@ -4269,13 +4352,12 @@ namespace RandomDrawer
 
             var pool = _allPools[index];
 
-            var window = Window.GetWindow(this);
-            string lockedName = Path.GetFileName(pool.Dir);
+            // 受保护卡池（含刚由旧版迁移的）先取得写凭据；未保护卡池直接放行。
+            PoolWriteAccessResult accessResult = PoolProtectionService.RequireWriteAccess(
+                pool.Dir, LocalizationService.Get("Main.Locked.ActionRename"), Window.GetWindow(this));
+            if (!accessResult.Allowed) return;
 
-            // 锁定的卡池：先验证密码，再改名。
-            if (!ConfirmLockedPoolAccess(pool.Dir, LocalizationService.Get("Main.Locked.ActionRename"))) return;
-
-            string oldName = Path.GetFileName(pool.Dir);
+            string oldName = string.IsNullOrWhiteSpace(pool.Name) ? Path.GetFileName(pool.Dir) : pool.Name;
             string input = InputDialog.Show(Window.GetWindow(this), LocalizationService.Get("Main.Rename.Title"), LocalizationService.Get("Main.Rename.Prompt"), oldName);
             if (string.IsNullOrWhiteSpace(input)) return;
 
@@ -4288,6 +4370,41 @@ namespace RandomDrawer
                 return;
             }
 
+            if (accessResult.Access != null)
+            {
+                // 受保护卡池：名称是签名载荷的一部分，只更新逻辑名称，不移动物理目录。
+                try
+                {
+                    PoolProtectionError err = PoolProtectionService.ResignAfterProtectedEdit(
+                        pool.Dir, accessResult.Access, input, null, out string detail);
+                    if (err != PoolProtectionError.None)
+                    {
+                        CustomMessageBox.Show(Window.GetWindow(this),
+                            LocalizationService.Format("PoolProtection.ResignFailedFormat", detail),
+                            LocalizationService.Get("Main.Common.Error"),
+                            MessageBoxButton.OK, MessageBoxImage.Error);
+                        return;
+                    }
+
+                    if (string.Equals(App.LastSelectedPoolDir, pool.Dir, StringComparison.OrdinalIgnoreCase))
+                    {
+                        App.LastSelectedPoolName = input;
+                        App.SaveSettings();
+                    }
+
+                    RefreshPoolsKeepingSelection(true);
+                }
+                catch (Exception ex)
+                {
+                    CustomMessageBox.Show(Window.GetWindow(this),
+                        LocalizationService.Format("Main.Rename.FailedFormat", ex.Message),
+                        LocalizationService.Get("Main.Common.Error"),
+                        MessageBoxButton.OK, MessageBoxImage.Error);
+                }
+                return;
+            }
+
+            // 未保护卡池保持原行为：移动物理目录并迁移列表状态键。
             string parent = Path.GetDirectoryName(pool.Dir);
             string target = Path.Combine(parent, input);
             if (Directory.Exists(target))
@@ -4299,7 +4416,6 @@ namespace RandomDrawer
             try
             {
                 Directory.Move(pool.Dir, target);
-                CryptoUtils.MovePasswordHash(oldName, input);
 
                 // 3.81：收藏 / 顺序 / 最近使用都是按「目录名」存档的，重命名后要迁移段，否则会丢
                 PoolListState.RenameEntry(parent ?? "", oldName, input);
@@ -4321,6 +4437,7 @@ namespace RandomDrawer
         private void OpenPoolHistoryAt(int index)
         {
             if (index < 0 || index >= _allPools.Count) return;
+            if (!EnsurePoolUnlockedAt(index)) return;
 
             App.LastSelectedPoolDir = _allPools[index].Dir;
             App.SaveSettings();
@@ -4523,7 +4640,7 @@ namespace RandomDrawer
                 if (PoolArchive.NeedsUnpack(pool.Dir))
                 {
                     PoolArchive.UnpackFromArchive(pool.Dir);
-                    var covers = PoolCover.GetCoverFiles(pool.Dir);
+                    var covers = PoolCover.GetCoverFilesForDisplay(pool.Dir);
                     pool.CoverPath = covers.Length > 0 ? covers[0] : "";
                 }
             }
@@ -4589,6 +4706,71 @@ namespace RandomDrawer
                 pool.ContentHash = loaded.ContentHash;
             }
             catch { }
+        }
+
+        /// <summary>
+        /// Format 2 卡池在换设备 / 无本机密钥时以占位条目出现。用户真正要抽取、历史或报告时，
+        /// 在这里请求密码或恢复文件解锁；成功后把新内容写回同一个 PoolInfo 对象，避免旧引用失效。
+        /// </summary>
+        private bool EnsurePoolUnlockedAt(int index)
+        {
+            if (index < 0 || index >= _allPools.Count) return false;
+            PoolInfo pool = _allPools[index];
+            if (!pool.NeedsUnlock) return true;
+
+            PoolWriteAccessResult unlock = PoolProtectionService.TryUnlockForRead(
+                pool.Dir, LocalizationService.Get("Main.Locked.ActionRead"), Window.GetWindow(this));
+            if (!unlock.Allowed) return false;
+
+            PoolInfo? loaded = LoadSinglePoolFromDirStatic(
+                pool.Dir,
+                new HashSet<string>(StringComparer.OrdinalIgnoreCase) { pool.UniqueName },
+                null);
+            if (loaded == null || loaded.NeedsUnlock)
+            {
+                RuntimeLog.Warn("卡池解锁后仍无法读取：" + pool.Dir);
+                CustomMessageBox.Show(Window.GetWindow(this),
+                    LocalizationService.Format("PoolProtection.InvalidBodyFormat", pool.Name),
+                    LocalizationService.Get("PoolProtection.InvalidTitle"),
+                    MessageBoxButton.OK, MessageBoxImage.Error);
+                return false;
+            }
+
+            pool.Name = loaded.Name;
+            pool.Headers = loaded.Headers;
+            pool.Items = loaded.Items;
+            pool.ItemCount = loaded.ItemCount;
+            pool.CoverPath = loaded.CoverPath;
+            pool.HasProbability = loaded.HasProbability;
+            pool.ContentHash = loaded.ContentHash;
+            pool.IsLocked = loaded.IsLocked;
+            pool.NeedsUnlock = false;
+
+            try
+            {
+                PoolScanCache[pool.Dir] = (ComputePoolStamp(pool.Dir), pool);
+            }
+            catch { }
+
+            try
+            {
+                ApplyPoolMeta(PoolListMeta.BuildAll(_allPools));
+            }
+            catch { }
+
+            try { UpdateUIState(resetCover: false); } catch { }
+
+            if (index == _currentPoolIndex)
+            {
+                LoadPersonalizationForPool(pool);
+                UpdatePoolBackground(pool);
+                _lastLoadedCoverPath = null;
+                try { LoadCoverForPool(pool); } catch { }
+                try { UpdatePoolUI(); } catch { }
+                UpdateDrawCountDisplay();
+            }
+
+            return true;
         }
 
         private void ReleaseOtherPoolItems(int selectedIndex)
@@ -4679,7 +4861,7 @@ namespace RandomDrawer
                 CancelPendingRealtimeBlur();
 
                 bool use = pool != null && App.MainBackgroundBlur;
-                string cover = use ? PoolCover.GetOriginalCoverPath(pool.Dir) : "";
+                string cover = use ? PoolCover.GetOriginalCoverPathForDisplay(pool.Dir) : "";
 
                 if (!use)
                 {
@@ -4881,7 +5063,7 @@ namespace RandomDrawer
                 // 只有「主界面还在用这个封面 + 这张背景」时才把 GPU 模糊换成缓存位图
                 if (IsVisible && _currentPoolIndex >= 0 && _currentPoolIndex < _allPools.Count)
                 {
-                    string current = PoolCover.GetOriginalCoverPath(_allPools[_currentPoolIndex].Dir);
+                    string current = PoolCover.GetOriginalCoverPathForDisplay(_allPools[_currentPoolIndex].Dir);
                     bool stillCurrent = isDefault
                         ? string.IsNullOrEmpty(current) || !File.Exists(current)
                         : string.Equals(current, path, StringComparison.OrdinalIgnoreCase);
@@ -5403,7 +5585,7 @@ namespace RandomDrawer
                 if (!App.MainBackgroundBlur) { CancelPendingRealtimeBlur(); return; }
                 if (_currentPoolIndex < 0 || _currentPoolIndex >= _allPools.Count) return;
 
-                string now = PoolCover.GetOriginalCoverPath(_allPools[_currentPoolIndex].Dir);
+                string now = PoolCover.GetOriginalCoverPathForDisplay(_allPools[_currentPoolIndex].Dir);
                 if (!string.Equals(now, cover, StringComparison.OrdinalIgnoreCase)) { CancelPendingRealtimeBlur(); return; }
 
                 // 正常路径只等封面真的出画面；兜底定时器才允许自行打开（防 MediaOpened 不来）
@@ -6059,7 +6241,7 @@ namespace RandomDrawer
             // 3.33：主界面显示「封面原图 + 透明批注层」。
             // 之前用 pool.CoverPath（优先 cover_preview.png 合成图）再叠加批注层，
             // 图片封面会把批注叠两遍；再次编辑后还会出现旧批注与合成图不同步的错位。
-            string coverPath = PoolCover.GetOriginalCoverPath(pool.Dir);
+            string coverPath = PoolCover.GetOriginalCoverPathForDisplay(pool.Dir);
             if (string.IsNullOrEmpty(coverPath)) coverPath = pool.CoverPath ?? "";
 
             // ★ 「圆角封面」是每个卡池自己的设置：先记录开关，再走封面加载的短路判断，
@@ -6211,7 +6393,7 @@ namespace RandomDrawer
             {
                 if (CoverOverlayImage == null) return;
 
-                string path = PoolCover.GetOverlayPath(poolDir);
+                string path = PoolCover.GetOverlayPathForDisplay(poolDir);
                 if (string.IsNullOrEmpty(path))
                 {
                     _lastOverlayPath = "";
@@ -6315,7 +6497,7 @@ namespace RandomDrawer
                 if (_currentPoolIndex >= 0 && _currentPoolIndex < _allPools.Count)
                 {
                     string dir = _allPools[_currentPoolIndex].Dir ?? "";
-                    string overlay = PoolCover.GetOverlayPath(dir);
+                    string overlay = PoolCover.GetOverlayPathForDisplay(dir);
                     nameHandledByOverlay = PoolCover.HasDefaultCoverEdit(dir)
                         && !string.IsNullOrEmpty(overlay) && File.Exists(overlay);
                 }
@@ -6328,6 +6510,7 @@ namespace RandomDrawer
                 { TxtDefaultCoverName.Text = poolName; TxtDefaultCoverName.Visibility = Visibility.Visible; }
                 else { TxtDefaultCoverName.Text = ""; TxtDefaultCoverName.Visibility = Visibility.Collapsed; }
             }
+            UpdateDefaultCoverNameStyle();
 
             try { _activeVideo.Stop(); } catch { }
             try { _activeVideo.Source = null; } catch { }
@@ -6340,6 +6523,21 @@ namespace RandomDrawer
 
             // 默认封面（静态图）没有声音
             PublishCoverAudioState(false);
+        }
+
+        /// <summary>按主界面默认封面的实际显示宽度，套用统一的名称字号与阴影。</summary>
+        private void UpdateDefaultCoverNameStyle()
+        {
+            try
+            {
+                if (TxtDefaultCoverName == null || CoverVisualHost == null
+                    || TxtDefaultCoverName.Visibility != Visibility.Visible) return;
+                if (!(DisplayImage?.Source is BitmapSource bitmap)) return;
+                DefaultCoverNameStyle.Apply(TxtDefaultCoverName,
+                    CoverVisualHost.ActualWidth, CoverVisualHost.ActualHeight,
+                    bitmap.PixelWidth, bitmap.PixelHeight);
+            }
+            catch { }
         }
 
         /// <summary>
@@ -7297,6 +7495,9 @@ namespace RandomDrawer
             try
             {
                 CancelStatsClose();
+                if (_currentPoolIndex >= 0 && _currentPoolIndex < _allPools.Count
+                    && _allPools[_currentPoolIndex].NeedsUnlock
+                    && !EnsurePoolUnlockedAt(_currentPoolIndex)) return;
                 if (_statsPinned && DrawStatsPopup?.IsOpen == true) HideDrawStatsPanel();
                 else ShowDrawStatsPanel(pin: true);
             }
@@ -7309,6 +7510,9 @@ namespace RandomDrawer
             try
             {
                 CancelStatsClose();
+                if (_currentPoolIndex >= 0 && _currentPoolIndex < _allPools.Count
+                    && _allPools[_currentPoolIndex].NeedsUnlock
+                    && !EnsurePoolUnlockedAt(_currentPoolIndex)) return;
                 if (_statsPinned && DrawStatsPopup?.IsOpen == true) HideDrawStatsPanel();
                 else ShowDrawStatsPanel(pin: true, anchor: BtnAdvancedStats);
             }
@@ -7556,6 +7760,7 @@ namespace RandomDrawer
             try
             {
                 if (index < 0 || index >= _allPools.Count) return;
+                if (!EnsurePoolUnlockedAt(index)) return;
                 if (_currentPoolIndex != index) SelectPool(index);
 
                 HideDrawStatsPanel();
@@ -7578,6 +7783,8 @@ namespace RandomDrawer
         {            try
             {
                 HideDrawStatsPanel();
+                if (_currentPoolIndex < 0 || _currentPoolIndex >= _allPools.Count) return;
+                if (!EnsurePoolUnlockedAt(_currentPoolIndex)) return;
                 string dir = CurrentPoolDir();
                 if (string.IsNullOrEmpty(dir)) return;
 
@@ -7616,7 +7823,13 @@ namespace RandomDrawer
                 return;
             }
 
-            if (_currentPoolIndex < 0 || _currentPoolIndex >= _allPools.Count || _allPools[_currentPoolIndex].ItemCount == 0)
+            if (_currentPoolIndex < 0 || _currentPoolIndex >= _allPools.Count)
+            {
+                CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Get("Main.Draw.SelectPoolFirst"), LocalizationService.Get("Main.Common.Hint"), MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            if (!EnsurePoolUnlockedAt(_currentPoolIndex)) return;
+            if (_allPools[_currentPoolIndex].ItemCount == 0)
             {
                 CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Get("Main.Draw.SelectPoolFirst"), LocalizationService.Get("Main.Common.Hint"), MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
@@ -7628,6 +7841,7 @@ namespace RandomDrawer
         {
             TryCompleteLolChallenge();
             if (_currentPoolIndex < 0 || _currentPoolIndex >= _allPools.Count) return;
+            if (!EnsurePoolUnlockedAt(_currentPoolIndex)) return;
             var pool = _allPools[_currentPoolIndex];
             if (pool.Items.Count == 0) return;
 
@@ -7651,6 +7865,7 @@ namespace RandomDrawer
             if (win == null) return;
 
             if (_currentPoolIndex < 0 || _currentPoolIndex >= _allPools.Count) return;
+            if (!EnsurePoolUnlockedAt(_currentPoolIndex)) return;
             var pool = _allPools[_currentPoolIndex];
             if (pool.Items.Count == 0) return;
 
@@ -7691,68 +7906,6 @@ namespace RandomDrawer
         private void BtnNewPoolFromMain_Click(object sender, RoutedEventArgs e)
         {
             MessageBus.Publish(new AppMessages.OpenPoolEditor(""));
-        }
-
-        private static (string question, string answer) ReadSecretQA(string poolDir)
-        {
-            try
-            {
-                string qaFile = Path.Combine(poolDir, "secret_qa.lock");
-                if (!File.Exists(qaFile)) return ("", "");
-                string content = CryptoUtils.DecryptString(File.ReadAllText(qaFile));
-                if (string.IsNullOrEmpty(content)) return ("", "");
-                int idx = content.IndexOf('\u0001');
-                if (idx < 0) return ("", "");
-                return (content.Substring(0, idx), content.Substring(idx + 1));
-            }
-            catch { return ("", ""); }
-        }
-
-        private static void WriteSecretQA(string poolDir, string question, string answer)
-        {
-            try
-            {
-                string qaFile = Path.Combine(poolDir, "secret_qa.lock");
-                File.WriteAllText(qaFile, CryptoUtils.EncryptString(question + "\u0001" + answer));
-            }
-            catch { }
-        }
-
-        private bool VerifySecretQA(string poolDir)
-        {
-            var (question, answer) = ReadSecretQA(poolDir);
-            if (string.IsNullOrEmpty(question))
-            {
-                CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Get("Main.Password.NotSet"), LocalizationService.Get("Main.Common.Hint"), MessageBoxButton.OK, MessageBoxImage.Warning);
-                return false;
-            }
-            var win = new SecretQAWindow(question, answer) { Owner = Window.GetWindow(this) };
-            return win.ShowDialog() == true;
-        }
-
-        private bool TryResetPasswordBySecretQA(string poolDir, string poolName)
-        {
-            if (!VerifySecretQA(poolDir)) return false;
-
-            var newPwd = new PasswordDialog(LocalizationService.Get("Main.Password.SetNew"), true) { Owner = Window.GetWindow(this) };
-            if (newPwd.ShowDialog() != true)
-            {
-                CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Get("Main.Password.Cancelled"), LocalizationService.Get("Main.Common.Hint"), MessageBoxButton.OK, MessageBoxImage.Information);
-                return false;
-            }
-
-            try { CryptoUtils.SavePasswordHash(poolName, newPwd.Password); }
-            catch (Exception ex)
-            {
-                CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Format("Main.Password.UpdateFailedFormat", ex.Message), LocalizationService.Get("Main.Common.Error"), MessageBoxButton.OK, MessageBoxImage.Error);
-                return false;
-            }
-
-            if (!string.IsNullOrEmpty(newPwd.SecretQuestion))
-                WriteSecretQA(poolDir, newPwd.SecretQuestion, newPwd.SecretAnswer);
-
-            CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Get("Main.Password.ResetSuccess"), LocalizationService.Get("Main.Password.ResetSuccessTitle"), MessageBoxButton.OK, MessageBoxImage.Information);
-            return true;
         }
 
         private void BtnImportPoolFromMain_Click(object sender, RoutedEventArgs e)

@@ -9,8 +9,8 @@ namespace RandomDrawer
     /// 卡池目录的存储工具。
     ///
     /// ★ 新方案（不再使用 zip 打包）：
-    ///   · data.txt              —— 明文数据
-    ///   · data.lock             —— AES 加密后的纯文本数据
+    ///   · data.txt              —— 明文数据（未启用保护时）
+    ///   · data.lock             —— 新版保护容器（JSON 信封 + 签名载荷，含名单与受保护文件清单）
     ///   · 其他资源散落存放：
     ///       cover.*
     ///       personalization.json
@@ -18,8 +18,9 @@ namespace RandomDrawer
     ///
     /// 兼容旧格式：
     ///   · data.zip              —— 未加密 zip（含 data.txt + 资源）
-    ///   · data.lock             —— 加密 zip（AES 包裹 Base64(zip)）
-    ///   首次访问旧格式卡池时自动迁移为散落文件并删除旧 zip。
+    ///   · data.lock             —— 旧固定密钥加密文本，或 AES 包裹 Base64(zip)
+    ///   首次访问旧格式卡池时自动解包资源；旧加密 zip 不落盘 data.txt、不再写出旧固定密钥容器，
+    ///   首次需要密码的写操作由 PoolProtectionService 迁移为新版保护。
     /// </summary>
     public static class PoolArchive
     {
@@ -95,6 +96,10 @@ namespace RandomDrawer
             string lockPath = Path.Combine(poolDir, LockFileName);
             string zipPath = Path.Combine(poolDir, ZipFileName);
 
+            // 新版签名容器不是旧压缩包，也绝不自动解包改写受保护内容。
+            if (File.Exists(lockPath) && PoolProtection.HasNewFormatContainer(poolDir))
+                return false;
+
             bool hasLegacyZip =
                 File.Exists(zipPath) ||
                 (File.Exists(lockPath) && IsLegacyEncryptedZip(lockPath));
@@ -116,6 +121,10 @@ namespace RandomDrawer
 
                 string lockPath = Path.Combine(poolDir, LockFileName);
                 string zipPath = Path.Combine(poolDir, ZipFileName);
+
+                // 新版签名容器已存在时，不允许旧包迁移覆盖受保护内容。
+                if (File.Exists(lockPath) && PoolProtection.HasNewFormatContainer(poolDir))
+                    return false;
 
                 byte[] zipBytes = null;
                 bool isEncryptedZip = false;
@@ -148,6 +157,12 @@ namespace RandomDrawer
                     {
                         if (string.IsNullOrEmpty(entry.Name)) continue;
 
+                        // 旧加密 zip 只解出封面/个性化等资源，名单继续留在原 data.lock 中读取；
+                        // 不再把 data.txt 落盘后再写回旧固定密钥格式，避免新版本继续产出旧保护容器。
+                        if (isEncryptedZip
+                            && string.Equals(entry.FullName.Replace('\\', '/'), "data.txt", StringComparison.OrdinalIgnoreCase))
+                            continue;
+
                         string rel = entry.FullName.Replace('/', Path.DirectorySeparatorChar);
                         string destPath = Path.Combine(poolDir, rel);
                         string fullDest = Path.GetFullPath(destPath);
@@ -163,27 +178,6 @@ namespace RandomDrawer
                         {
                             es.CopyTo(fs);
                         }
-                    }
-                }
-
-                // 若原先是加密 zip：把 data.txt 再加密成新版 data.lock
-                if (isEncryptedZip)
-                {
-                    string txtPath = Path.Combine(poolDir, "data.txt");
-                    if (File.Exists(txtPath))
-                    {
-                        // ★ 先留一份原 lock（可回滚），再写入新格式
-                        try
-                        {
-                            string lockBak = lockPath + ".bak";
-                            if (File.Exists(lockBak)) File.Delete(lockBak);
-                            File.Copy(lockPath, lockBak, true);
-                        }
-                        catch { }
-
-                        string content = CryptoUtils.ReadAllTextWithEncoding(txtPath);
-                        File.WriteAllText(lockPath, CryptoUtils.EncryptString(content));
-                        try { File.Delete(txtPath); } catch { }
                     }
                 }
 
@@ -213,22 +207,63 @@ namespace RandomDrawer
 
         /// <summary>
         /// 读取卡池数据文本。
-        /// 优先级：data.txt → data.lock（新格式：加密文本；旧格式：加密 zip）→ data.zip（旧）。
+        /// 优先级：新版保护容器 data.lock → data.txt → data.lock（旧格式：加密文本 / 加密 zip）→ data.zip（旧）。
         /// </summary>
         public static string ReadDataTxtFromArchive(string poolDir)
         {
+            return TryReadDataTxtFromArchive(poolDir, out string data, out _) ? data : null;
+        }
+
+        /// <summary>
+        /// 读取卡池名单并给出失败原因。ContentLocked 表示容器结构有效但当前 Windows 用户没有本机密钥，
+        /// 调用方应保留卡池占位并在用户明确操作时请求解锁，而不是把它当作空卡池删除。
+        /// </summary>
+        public static bool TryReadDataTxtFromArchive(
+            string poolDir, out string data, out PoolProtectionError error)
+        {
+            data = null!;
+            error = PoolProtectionError.NotFound;
             try
             {
-                if (string.IsNullOrEmpty(poolDir) || !Directory.Exists(poolDir)) return null;
+                if (string.IsNullOrEmpty(poolDir) || !Directory.Exists(poolDir)) return false;
 
                 string lockPath = Path.Combine(poolDir, LockFileName);
                 string zipPath = Path.Combine(poolDir, ZipFileName);
                 string txtPath = Path.Combine(poolDir, "data.txt");
 
+                // 0) 新版签名容器：验签并校验受保护文件清单；失败时不得回退到其他数据源。
+                if (File.Exists(lockPath) && PoolProtection.HasNewFormatContainer(poolDir))
+                {
+                    PoolProtectionError err = PoolProtection.TryReadProtected(
+                        poolDir, out PoolProtectionPayload protectedPayload, out string detail);
+                    if (err != PoolProtectionError.None) { error = err; return false; }
+                    err = PoolProtectedFiles.VerifyAll(poolDir, protectedPayload, out detail);
+                    if (err != PoolProtectionError.None) { error = err; return false; }
+
+                    if (protectedPayload.Format == PoolProtection.FormatVersion)
+                    {
+                        err = PoolContentStore.TryReadData(protectedPayload, out string plain, out detail);
+                        if (err != PoolProtectionError.None) { error = err; return false; }
+                        data = plain;
+                        error = PoolProtectionError.None;
+                        return true;
+                    }
+
+                    data = protectedPayload.Data ?? "";
+                    error = PoolProtectionError.None;
+                    return true;
+                }
+
                 // 1) data.txt
                 if (File.Exists(txtPath))
                 {
-                    try { return CryptoUtils.ReadAllTextWithEncoding(txtPath); } catch { }
+                    try
+                    {
+                        data = CryptoUtils.ReadAllTextWithEncoding(txtPath);
+                        error = PoolProtectionError.None;
+                        return true;
+                    }
+                    catch { }
                 }
 
                 // 2) data.lock
@@ -252,7 +287,9 @@ namespace RandomDrawer
                                     using (var es = entry.Open())
                                     using (var sr = new StreamReader(es, Encoding.UTF8))
                                     {
-                                        return sr.ReadToEnd();
+                                        data = sr.ReadToEnd();
+                                        error = PoolProtectionError.None;
+                                        return true;
                                     }
                                 }
                             }
@@ -261,7 +298,13 @@ namespace RandomDrawer
                     }
 
                     // 2b) 新格式：纯文本 AES 加密
-                    try { return CryptoUtils.DecryptString(File.ReadAllText(lockPath)); } catch { }
+                    try
+                    {
+                        data = CryptoUtils.DecryptString(File.ReadAllText(lockPath));
+                        error = PoolProtectionError.None;
+                        return true;
+                    }
+                    catch { }
                 }
 
                 // 3) data.zip（旧）
@@ -281,7 +324,9 @@ namespace RandomDrawer
                                     using (var es = entry.Open())
                                     using (var sr = new StreamReader(es, Encoding.UTF8))
                                     {
-                                        return sr.ReadToEnd();
+                                        data = sr.ReadToEnd();
+                                        error = PoolProtectionError.None;
+                                        return true;
                                     }
                                 }
                             }
@@ -290,9 +335,14 @@ namespace RandomDrawer
                     catch { }
                 }
 
-                return null;
+                error = PoolProtectionError.NotFound;
+                return false;
             }
-            catch { return null; }
+            catch
+            {
+                error = PoolProtectionError.IoError;
+                return false;
+            }
         }
 
         // ============================================================
@@ -318,8 +368,9 @@ namespace RandomDrawer
 
                 if (encrypt)
                 {
-                    File.WriteAllText(lockPath, CryptoUtils.EncryptString(content));
-                    if (File.Exists(txtPath)) try { File.Delete(txtPath); } catch { }
+                    // 旧固定密钥格式不再写出。新的受保护容器必须携带签名与密码包装，
+                    // 统一经由 PoolProtection.CreateProtected / UpdateProtected 生成。
+                    return false;
                 }
                 else
                 {
@@ -408,20 +459,33 @@ namespace RandomDrawer
             var result = settings.Clone();
             if (string.IsNullOrEmpty(poolDir)) return result;
 
-            result.GlobalSoundFile = MakeAbsolute(poolDir, result.GlobalSoundFile);
-            result.BackgroundImage = MakeAbsolute(poolDir, result.BackgroundImage);
+            result.GlobalSoundFile = ToDisplayAsset(poolDir, MakeAbsolute(poolDir, result.GlobalSoundFile));
+            result.BackgroundImage = ToDisplayAsset(poolDir, MakeAbsolute(poolDir, result.BackgroundImage));
 
             if (result.Items != null)
             {
                 foreach (var item in result.Items)
                 {
                     if (item == null) continue;
-                    item.AvatarFile = MakeAbsolute(poolDir, item.AvatarFile);
-                    item.IllustrationFile = MakeAbsolute(poolDir, item.IllustrationFile);
-                    item.SoundFile = MakeAbsolute(poolDir, item.SoundFile);
+                    item.AvatarFile = ToDisplayAsset(poolDir, MakeAbsolute(poolDir, item.AvatarFile));
+                    item.IllustrationFile = ToDisplayAsset(poolDir, MakeAbsolute(poolDir, item.IllustrationFile));
+                    item.SoundFile = ToDisplayAsset(poolDir, MakeAbsolute(poolDir, item.SoundFile));
                 }
             }
             return result;
+        }
+
+        private static string ToDisplayAsset(string poolDir, string path)
+        {
+            if (string.IsNullOrEmpty(path)) return "";
+            try
+            {
+                if (!File.Exists(path)) return path;
+                return PoolContentStore.TryMaterializePath(path, out string display, out _)
+                    ? display
+                    : "";
+            }
+            catch { return path; }
         }
 
         // ============================================================
@@ -479,37 +543,46 @@ namespace RandomDrawer
                 string targetFile = Path.Combine(targetDir, fileName);
                 string relPath = subDir + "/" + fileName;
 
-                // A. 绝对路径
+                // 本会话解密缓存：同一路径已经是目标资源时无需再写一次
+                if (PoolContentStore.TryMapDisplayPathToRelative(poolDir, srcFile, out string mapped)
+                    && string.Equals(mapped, relPath, StringComparison.OrdinalIgnoreCase))
+                    return relPath;
+
+                string? sourceFull = null;
                 if (Path.IsPathRooted(srcFile))
                 {
-                    if (File.Exists(srcFile))
-                    {
-                        if (string.Equals(Path.GetFullPath(srcFile), Path.GetFullPath(targetFile),
-                                StringComparison.OrdinalIgnoreCase))
-                            return relPath;
-
-                        if (!Directory.Exists(targetDir)) Directory.CreateDirectory(targetDir);
-                        File.Copy(srcFile, targetFile, true);
-                        return relPath;
-                    }
-
-                    // ★ 绝对路径失效（例如卡池重命名后），但目标位置已有同名文件
-                    if (File.Exists(targetFile))
-                        return relPath;
-
-                    // 源和目标都不存在 → 返回 null，调用方清空该字段
-                    return null;
+                    if (File.Exists(srcFile)) sourceFull = Path.GetFullPath(srcFile);
+                }
+                else
+                {
+                    string candidate = Path.GetFullPath(Path.Combine(poolDir, srcFile));
+                    if (File.Exists(candidate)) sourceFull = candidate;
                 }
 
-                // B. 相对路径
-                string srcFull = Path.GetFullPath(Path.Combine(poolDir, srcFile));
-                if (File.Exists(srcFull))
+                if (sourceFull != null)
                 {
-                    if (string.Equals(srcFull, Path.GetFullPath(targetFile), StringComparison.OrdinalIgnoreCase))
+                    if (string.Equals(sourceFull, Path.GetFullPath(targetFile),
+                            StringComparison.OrdinalIgnoreCase))
                         return relPath;
 
-                    if (!Directory.Exists(targetDir)) Directory.CreateDirectory(targetDir);
-                    try { File.Copy(srcFull, targetFile, true); return relPath; } catch { }
+                    string readableSource = sourceFull;
+                    if (PoolContentStore.TryGetRelativePathInPool(poolDir, sourceFull, out string sourceRel))
+                    {
+                        if (!PoolContentStore.TryMaterializePoolFile(
+                            poolDir, sourceRel, forceProtected: true, out readableSource, out _))
+                            readableSource = "";
+                    }
+                    else if (!PoolContentStore.TryMaterializePath(sourceFull, out readableSource, out _))
+                    {
+                        readableSource = "";
+                    }
+
+                    if (!string.IsNullOrEmpty(readableSource))
+                    {
+                        if (PoolContentStore.TryWriteProtectedPoolFileFromSource(
+                            poolDir, relPath, readableSource, out _))
+                            return relPath;
+                    }
                 }
 
                 if (File.Exists(targetFile))

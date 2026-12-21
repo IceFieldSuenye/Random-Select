@@ -16,6 +16,7 @@ namespace RandomDrawer
         private Dictionary<string, List<string>> _categoryMap = new Dictionary<string, List<string>>();
         public void PlayEnterAsReverseAnimation(Action onComplete) => PlayEnterAnimation(onComplete);
         private string _poolDir = "";
+        private PoolWriteAccess _writeAccess = null;
         private bool _isLoading = true;
         private bool _hasSavedSettings;
         private bool _hasCustomColors = false;
@@ -193,8 +194,36 @@ namespace RandomDrawer
             {
                 if (string.IsNullOrEmpty(_poolDir)) return false;
                 if (!Directory.Exists(_poolDir)) Directory.CreateDirectory(_poolDir);
+
+                // 页面自身兜底：受保护池必须有写凭据，不能只依赖入口页面是否验密。
+                if (PoolProtection.Inspect(_poolDir).State != PoolProtectionState.None
+                    && _writeAccess == null)
+                {
+                    PoolWriteAccessResult accessResult = PoolProtectionService.RequireWriteAccess(
+                        _poolDir, LocalizationService.Get("Main.Locked.ActionEdit"),
+                        Window.GetWindow(this));
+                    if (!accessResult.Allowed) return false;
+                    _writeAccess = accessResult.Access;
+                }
+
                 string file = Path.Combine(_poolDir, "gacha_settings.ini");
                 GachaSettings.SaveSettingsToFile(Settings, file);
+
+                if (_writeAccess != null)
+                {
+                    PoolProtectionError signError = PoolProtectionService.ResignAfterProtectedEdit(
+                        _poolDir, _writeAccess, null, null, out string signDetail);
+                    if (signError != PoolProtectionError.None)
+                    {
+                        RuntimeLog.Error("高级抽卡规则保存后重签失败：" + _poolDir + "，" + signError + " " + signDetail);
+                        CustomMessageBox.Show(Window.GetWindow(this),
+                            LocalizationService.Format("PoolProtection.ResignFailedFormat", signDetail),
+                            LocalizationService.Get("Main.Common.Error"),
+                            MessageBoxButton.OK, MessageBoxImage.Error);
+                        return false;
+                    }
+                }
+
                 return true;
             }
             catch { return false; }
@@ -210,6 +239,7 @@ namespace RandomDrawer
 
                 _categoryMap = msg.CategoryMap ?? new Dictionary<string, List<string>>();
                 _poolDir = msg.PoolDir ?? "";
+                _writeAccess = msg.Access;
                 Settings = msg.InitialSettings ?? new GachaSettings();
                 _hasSavedSettings = (msg.InitialSettings != null && msg.InitialSettings.Enabled);
 

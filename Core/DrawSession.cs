@@ -85,12 +85,11 @@ namespace RandomDrawer
             var list = new List<DrawResultData>();
             if (Pool == null) return list;
 
-            int catIndex = Pool.Headers.IndexOf("分类");
-            int probIndex = Pool.Headers.IndexOf("概率");
+            int catIndex = PoolTextRules.IndexOfCategory(Pool.Headers);
+            int probIndex = PoolTextRules.IndexOfProbability(Pool.Headers);
 
             // 用户可能把「序号」放在第一列，真正的对象名称列需要按表头识别
-            int objectIndex = Pool.Headers.FindIndex(h =>
-                string.Equals((h ?? "").Trim(), "抽取对象", StringComparison.Ordinal));
+            int objectIndex = PoolTextRules.IndexOfObject(Pool.Headers);
             if (objectIndex < 0) objectIndex = 0;
             if (objectIndex >= Pool.Headers.Count) objectIndex = 0;
 
@@ -99,7 +98,7 @@ namespace RandomDrawer
             for (int i = 0; i < Pool.Headers.Count; i++)
             {
                 string header = (Pool.Headers[i] ?? "").Trim();
-                if (i == objectIndex || i == probIndex || header == "序号") continue;
+                if (i == objectIndex || i == probIndex || PoolTextRules.IsIndexHeader(header)) continue;
                 otherIndices.Add(i);
                 otherHeaders.Add(Pool.Headers[i]);
             }
@@ -142,7 +141,8 @@ namespace RandomDrawer
                 {
                     Index = i + 1,
                     ObjectName = name,
-                    ObjectHeader = objectIndex < Pool.Headers.Count ? (Pool.Headers[objectIndex] ?? "抽取对象") : "抽取对象",
+                    ObjectHeader = objectIndex < Pool.Headers.Count && !string.IsNullOrEmpty(Pool.Headers[objectIndex])
+                        ? Pool.Headers[objectIndex] : PoolTextRules.ObjectHeader,
                     ColorHex = colorHex,
                     Category = category,
                     OtherHeaders = otherHeaders,

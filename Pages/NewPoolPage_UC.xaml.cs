@@ -6,6 +6,8 @@ using System.Linq;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Microsoft.Win32;
 using RandomDrawer.Messaging;
@@ -18,6 +20,8 @@ namespace RandomDrawer
         public void PlayEnterAsReverseAnimation(Action onComplete) => PlayEnterAnimation(onComplete);
         private string _editPoolName = null;
         private string _poolAbsoluteDir = "";
+        /// <summary>已验密的受保护池写凭据；未保护池为 null。</summary>
+        private PoolWriteAccess _writeAccess = null;
         private bool _isSyncing = false;
         private bool _isCoverChanged = false;
         private bool _coverRemoved = false;
@@ -27,6 +31,13 @@ namespace RandomDrawer
         // 3.77.0-snapshot-14：新建卡池时还没有目录，编辑「默认封面」的结果只能先记在内存里，
         // 等 TrySavePool 真正创建出目录后再落盘（否则一保存就丢）。
         private bool _useDefaultCoverEdit;
+        // 当前预览是否正在显示未编辑的默认封面；用于名称输入时即时同步封面上的卡池名。
+        private bool _showingDefaultCoverName;
+
+        // 本页封面预览的 GIF / 视频播放状态
+        private GifPlayer _coverGifPlayer;
+        private string _coverVideoPath = "";
+        private bool _coverVideoOpening;
 
         public string CurrentTitle { get; private set; } = LocalizationService.Get("NewPool.Title.Manage");
 
@@ -72,7 +83,23 @@ namespace RandomDrawer
             MessageBus.Subscribe(_onPersonalizationFinished);
             MessageBus.Subscribe(_onUiOptionsChanged);
 
-            Loaded += (s, e) => ApplyHideOptions();
+            if (CoverVideoPreview != null)
+            {
+                CoverVideoPreview.MediaOpened += CoverVideoPreview_MediaOpened;
+                CoverVideoPreview.MediaEnded += CoverVideoPreview_MediaEnded;
+                CoverVideoPreview.MediaFailed += CoverVideoPreview_MediaFailed;
+            }
+
+            Loaded += (s, e) =>
+            {
+                ApplyHideOptions();
+                UpdateCoverPreview();
+            };
+            Unloaded += (s, e) =>
+            {
+                StopCoverGifPlayback();
+                StopCoverVideoPlayback();
+            };
         }
 
         /// <summary>是否从主界面右键菜单进入：决定进出动画方向。</summary>
@@ -155,31 +182,39 @@ namespace RandomDrawer
             if (msg == null) return;
             _fromMainPage = msg.FromMainPage;
 
-            // ★ 安全兜底：只要目标是「加密卡池」，编辑页自己也要确认密码。
-            //   主页 / 选项页验证通过时会把 PasswordVerified 置为 true，因此不会二次弹窗；
-            //   将来若新增入口却忘记加密码校验，这里会兜住，避免直接看到明文名单。
-            if (!string.IsNullOrEmpty(msg.PoolDir) && !msg.PasswordVerified
-                && PoolFileOps.IsPoolLocked(msg.PoolDir))
+            PoolWriteAccess? access = msg.Access;
+            if (!string.IsNullOrEmpty(msg.PoolDir))
             {
-                string lockedName = Path.GetFileName(msg.PoolDir);
-                var guard = new PasswordDialog(LocalizationService.Format("NewPool.PasswordProtectedFormat", lockedName))
+                PoolProtectionInfo info = PoolProtection.Inspect(msg.PoolDir);
+                // 受保护池必须带写凭据；旧版/损坏状态由统一入口处理（旧版会在这里迁移）。
+                if (info.State != PoolProtectionState.Protected
+                    || access == null)
                 {
-                    Owner = Window.GetWindow(this)
-                };
-
-                if (guard.ShowDialog() != true) return;
-                if (!CryptoUtils.VerifyPassword(lockedName, guard.Password))
-                {
-                    CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Get("NewPool.WrongPassword"), LocalizationService.Get("NewPool.Error"),
-                        MessageBoxButton.OK, MessageBoxImage.Error);
-                    return;
+                    if (info.State != PoolProtectionState.None)
+                    {
+                        PoolWriteAccessResult accessResult = PoolProtectionService.RequireWriteAccess(
+                            msg.PoolDir, LocalizationService.Get("Main.Locked.ActionEdit"),
+                            Window.GetWindow(this));
+                        if (!accessResult.Allowed) return;
+                        // 旧版保护会在 RequireWriteAccess 内迁移并返回新凭据。
+                        access = accessResult.Access;
+                    }
+                    else
+                    {
+                        access = null;
+                    }
                 }
+            }
+            else
+            {
+                access = null;
             }
 
             Dispatcher.Invoke(new Action(() =>
             {
                 if (string.IsNullOrEmpty(msg.PoolDir)) ResetForNew();
                 else LoadForEdit(msg.PoolDir);
+                _writeAccess = access;
                 MessageBus.Publish(new AppMessages.NavigateTo("Pool"));
             }));
         }
@@ -217,7 +252,7 @@ namespace RandomDrawer
                 }
                 else
                 {
-                    TxtActiveStrategy.Visibility = Visibility.Collapsed;
+                    ActiveStrategyPanel.Visibility = Visibility.Collapsed;
                     BtnAdvanced.Visibility = Visibility.Collapsed;
                     _isSyncing = true;
                     ChkProbability.IsChecked = false;
@@ -252,6 +287,7 @@ namespace RandomDrawer
         {
             _editPoolName = null;
             _poolAbsoluteDir = "";
+            _writeAccess = null;
             _advancedGachaTargetDir = "";
             _snapshotBeforeAdvanced = null;
             _personalizationTargetDir = "";
@@ -268,10 +304,9 @@ namespace RandomDrawer
             _personalizationSettings = new PersonalizationSettings();
 
             PoolNameBox.Text = "";
-            UpdateCoverHintText();
             UpdateCoverButtonText();
             ChkLock.IsChecked = false;
-            TxtActiveStrategy.Visibility = Visibility.Collapsed;
+            ActiveStrategyPanel.Visibility = Visibility.Collapsed;
             BtnAdvanced.Visibility = Visibility.Collapsed;
 
             // ★ 只使用现有配置路径作为默认保存位置，不在这里创建任何目录；
@@ -291,11 +326,13 @@ namespace RandomDrawer
             ChkProbability.IsChecked = false;
             _isSyncing = false;
 
-            InputBox.Text = "抽取对象 分类\n示例1 1\n示例2 2";
+            InputBox.Text = LocalizationService.Format("NewPool.DefaultInputFormat",
+                PoolTextRules.ObjectHeader, PoolTextRules.CategoryHeader);
             InputBox_TextChanged(null, null);
 
             PopulateSaveLocationCombo();
             UpdateRemoveCoverButtonVisibility();
+            UpdateCoverPreview();
             UpdatePersonalizationButtonDisplay();
             ApplyHideOptions();
             ResetSnapshots();
@@ -402,7 +439,8 @@ namespace RandomDrawer
             _isSyncing = false;
 
             CurrentTitle = LocalizationService.Get("NewPool.Title.Edit");
-            PoolNameBox.Text = _editPoolName;
+            string displayName = PoolProtection.GetDisplayName(poolDir);
+            PoolNameBox.Text = string.IsNullOrEmpty(displayName) ? _editPoolName : displayName;
 
             string parentDir = Path.GetDirectoryName(poolDir);
             if (App.IsValidDirectoryPath(parentDir)) SaveLocationBox.Text = parentDir;
@@ -417,24 +455,12 @@ namespace RandomDrawer
             try { if (PoolArchive.NeedsUnpack(poolDir)) PoolArchive.UnpackFromArchive(poolDir); } catch { }
 
             bool hasLockFile = File.Exists(Path.Combine(_poolAbsoluteDir, "data.lock"));
-            string txtFile = Path.Combine(_poolAbsoluteDir, "data.txt");
-
-            if (File.Exists(txtFile))
+            try
             {
-                try { InputBox.Text = CryptoUtils.ReadAllTextWithEncoding(txtFile); } catch { }
-                ChkLock.IsChecked = hasLockFile;
+                InputBox.Text = PoolArchive.ReadDataTxtFromArchive(_poolAbsoluteDir) ?? "";
             }
-            else if (hasLockFile)
-            {
-                try { InputBox.Text = CryptoUtils.DecryptString(File.ReadAllText(Path.Combine(_poolAbsoluteDir, "data.lock"))); }
-                catch { InputBox.Text = ""; }
-                ChkLock.IsChecked = true;
-            }
-            else
-            {
-                ChkLock.IsChecked = false;
-                InputBox.Text = "";
-            }
+            catch { InputBox.Text = ""; }
+            ChkLock.IsChecked = hasLockFile;
 
             try
             {
@@ -466,28 +492,26 @@ namespace RandomDrawer
                 ChkProbability.IsChecked = false;
                 _isSyncing = false;
                 BtnAdvanced.Visibility = Visibility.Collapsed;
-                TxtActiveStrategy.Visibility = Visibility.Collapsed;
+                ActiveStrategyPanel.Visibility = Visibility.Collapsed;
             }
 
             InputBox_TextChanged(null, null);
 
-            UpdateCoverHintText();
             UpdateCoverButtonText();
             try
             {
                 // ★ 编辑封面要用「原封面文件」，不能用 cover_preview.png（原图 + 批注的合成图）：
                 //   否则保存时会把合成图当成新封面，批注被烤进底图、越存越糊。
-                string originalCover = PoolCover.GetOriginalCoverPath(_poolAbsoluteDir);
+                string originalCover = PoolCover.GetOriginalCoverPathForDisplay(_poolAbsoluteDir);
                 if (string.IsNullOrEmpty(originalCover))
                 {
-                    var covers = PoolCover.GetCoverFiles(_poolAbsoluteDir);
+                    var covers = PoolCover.GetCoverFilesForDisplay(_poolAbsoluteDir);
                     originalCover = covers.Length > 0 ? covers[0] : "";
                 }
                 if (!string.IsNullOrEmpty(originalCover))
                 {
                     _selectedCoverPath = originalCover;
-                    _selectedOverlayPath = PoolCover.GetOverlayPath(_poolAbsoluteDir);
-                    UpdateCoverHintText();
+                    _selectedOverlayPath = PoolCover.GetOverlayPathForDisplay(_poolAbsoluteDir);
                     UpdateCoverButtonText();
                 }
 
@@ -499,6 +523,7 @@ namespace RandomDrawer
 
             PopulateSaveLocationCombo();
             UpdateRemoveCoverButtonVisibility();
+            UpdateCoverPreview();
             UpdatePersonalizationButtonDisplay();
             ApplyHideOptions();
             ResetSnapshots();
@@ -509,13 +534,13 @@ namespace RandomDrawer
         {
             if (!App.IsProbabilityVisible)
             {
-                ChkProbability.Visibility = Visibility.Collapsed;
+                ProbabilityOption.Visibility = Visibility.Collapsed;
                 // ★ 修复：不再强制勾选概率，也不再重建文本加入概率列
                 // 以保持底层数据逻辑和用户原样数据不被篡改，防止未知的校验报错
             }
             else
             {
-                ChkProbability.Visibility = Visibility.Visible;
+                ProbabilityOption.Visibility = Visibility.Visible;
             }
 
             if (!App.IsAdvancedVisible)
@@ -545,19 +570,28 @@ namespace RandomDrawer
             catch { }
         }
 
+        /// <summary>当前是否已有封面（添加过自定义封面，或编辑过默认封面）。</summary>
+        private bool HasAnyCover()
+        {
+            if (_coverRemoved) return false;
+            if (!string.IsNullOrEmpty(_selectedCoverPath) && File.Exists(_selectedCoverPath)) return true;
+            if (_useDefaultCoverEdit) return true;
+            if (!string.IsNullOrEmpty(_poolAbsoluteDir) && Directory.Exists(_poolAbsoluteDir))
+            {
+                try
+                {
+                    if (PoolCover.HasDefaultCoverEdit(_poolAbsoluteDir)) return true;
+                    if (PoolCover.GetCoverFilesForDisplay(_poolAbsoluteDir).Length > 0) return true;
+                }
+                catch { }
+            }
+            return false;
+        }
+
         private void UpdateRemoveCoverButtonVisibility()
         {
             if (BtnRemoveCover == null) return;
-            bool hasCover;
-            if (_coverRemoved) hasCover = false;
-            else if (!string.IsNullOrEmpty(_selectedCoverPath) && File.Exists(_selectedCoverPath)) hasCover = true;
-            else if (!string.IsNullOrEmpty(_poolAbsoluteDir) && Directory.Exists(_poolAbsoluteDir))
-            {
-                try { hasCover = PoolCover.GetCoverFiles(_poolAbsoluteDir).Length > 0; }
-                catch { hasCover = false; }
-            }
-            else hasCover = false;
-            BtnRemoveCover.Visibility = hasCover ? Visibility.Visible : Visibility.Collapsed;
+            BtnRemoveCover.Visibility = HasAnyCover() ? Visibility.Visible : Visibility.Collapsed;
         }
 
         private void RemoveCover_Click(object sender, RoutedEventArgs e)
@@ -568,11 +602,13 @@ namespace RandomDrawer
             if (r != MessageBoxResult.Yes) return;
 
             _selectedCoverPath = "";
+            _selectedOverlayPath = "";
+            _useDefaultCoverEdit = false;
             _coverRemoved = true;
             _isCoverChanged = true;
-            UpdateCoverHintText();
             UpdateCoverButtonText();
             UpdateRemoveCoverButtonVisibility();
+            UpdateCoverPreview();
         }
 
         private bool HasPersonalizationContent()
@@ -591,7 +627,8 @@ namespace RandomDrawer
 
         private void UpdatePersonalizationButtonDisplay()
         {
-            if (TxtPersonalizationDisplay == null || TxtPersonalizationIcon == null) return;
+            if (TxtPersonalizationStatus == null || TxtPersonalizationStatusIcon == null
+                || PersonalizationStatus == null) return;
             int count = _personalizationSettings?.Items?.Count(i => i != null &&
                         (!string.IsNullOrEmpty(i.ColorHex)
                          || !string.IsNullOrEmpty(i.AvatarFile)
@@ -606,13 +643,15 @@ namespace RandomDrawer
 
             if (hasAnyConfig)
             {
-                TxtPersonalizationDisplay.Text = count > 0 ? LocalizationService.Format("NewPool.PersonalizedFormat", count) : LocalizationService.Get("NewPool.Personalized");
-                TxtPersonalizationIcon.Text = "\uE73E";
+                // 3.82.2-Snapshot-9：有任意自定义设置（含仅全局声音 / 背景 / 动画）时，
+                // 也要显示具体对象数量；此前 count=0 会回退为不带数字的「已自定义」。
+                TxtPersonalizationStatus.Text = LocalizationService.Format("NewPool.PersonalizedFormat", count);
+                TxtPersonalizationStatusIcon.Text = "\uE73E";
+                PersonalizationStatus.Visibility = Visibility.Visible;
             }
             else
             {
-                TxtPersonalizationDisplay.Text = LocalizationService.Get("NewPool.Customize");
-                TxtPersonalizationIcon.Text = "\uE8B0";
+                PersonalizationStatus.Visibility = Visibility.Collapsed;
             }
         }
 
@@ -647,7 +686,7 @@ namespace RandomDrawer
             for (int i = 1; i < dt.Columns.Count; i++)
             {
                 string h = dt.Columns[i].ColumnName;
-                if (string.Equals(h, "概率", StringComparison.Ordinal)) continue;
+                if (PoolTextRules.IsProbabilityHeader(h)) continue;
                 otherHeaders.Add(h);
             }
 
@@ -660,7 +699,7 @@ namespace RandomDrawer
                 for (int i = 1; i < dt.Columns.Count; i++)
                 {
                     string h = dt.Columns[i].ColumnName;
-                    if (string.Equals(h, "概率", StringComparison.Ordinal)) continue;
+                    if (PoolTextRules.IsProbabilityHeader(h)) continue;
                     otherValues[name][h] = (row[h]?.ToString() ?? "").Trim();
                 }
             }
@@ -682,7 +721,7 @@ namespace RandomDrawer
             MessageBus.Publish(new AppMessages.OpenPersonalization(
                 objectNames, otherHeaders, otherValues,
                 _personalizationSettings?.Clone() ?? new PersonalizationSettings(),
-                targetPoolDir));
+                targetPoolDir, _writeAccess));
             MessageBus.Publish(new AppMessages.NavigateTo("Personalization"));
         }
 
@@ -799,13 +838,13 @@ namespace RandomDrawer
                     if (s != null && s.Enabled)
                     {
                         TxtActiveStrategy.Text = LocalizationService.Format("NewPool.AdvancedEnabledFormat", RandomDrawer.LocalizationService.PresetDisplayName(s.PresetName));
-                        TxtActiveStrategy.Visibility = Visibility.Visible;
+                        ActiveStrategyPanel.Visibility = Visibility.Visible;
                         return;
                     }
                 }
-                TxtActiveStrategy.Visibility = Visibility.Collapsed;
+                ActiveStrategyPanel.Visibility = Visibility.Collapsed;
             }
-            catch { TxtActiveStrategy.Visibility = Visibility.Collapsed; }
+            catch { ActiveStrategyPanel.Visibility = Visibility.Collapsed; }
         }
 
         private bool HasProbabilityColumn()
@@ -813,7 +852,7 @@ namespace RandomDrawer
             var lines = InputBox.Text.Split(new[] { "\r\n", "\r", "\n" }, StringSplitOptions.RemoveEmptyEntries);
             if (lines.Length == 0) return false;
             var firstLineParts = lines[0].Split(new[] { ' ', '\t', '\u3000' }, StringSplitOptions.RemoveEmptyEntries);
-            return firstLineParts.Contains("概率");
+            return firstLineParts.Any(PoolTextRules.IsProbabilityHeader);
         }
 
         private Dictionary<string, List<string>> BuildCategoryMap()
@@ -822,11 +861,16 @@ namespace RandomDrawer
             var dtView = PreviewGrid.ItemsSource as DataView;
             if (dtView == null) return map;
             DataTable dt = dtView.Table;
-            if (!dt.Columns.Contains("分类")) return map;
+            string categoryColumn = null;
+            foreach (DataColumn column in dt.Columns)
+            {
+                if (PoolTextRules.IsCategoryHeader(column.ColumnName)) { categoryColumn = column.ColumnName; break; }
+            }
+            if (categoryColumn == null) return map;
             string objectColumn = dt.Columns[0].ColumnName;
             foreach (DataRow row in dt.Rows)
             {
-                string category = row["分类"]?.ToString() ?? "";
+                string category = row[categoryColumn]?.ToString() ?? "";
                 string obj = row[objectColumn]?.ToString() ?? "";
                 if (string.IsNullOrEmpty(category) || string.IsNullOrEmpty(obj)) continue;
                 if (!map.ContainsKey(category)) map[category] = new List<string>();
@@ -840,10 +884,7 @@ namespace RandomDrawer
             try
             {
                 if (string.IsNullOrEmpty(_poolAbsoluteDir)) return null;
-                string lockFile = Path.Combine(_poolAbsoluteDir, "data.lock");
-                string txtFile = Path.Combine(_poolAbsoluteDir, "data.txt");
-                if (File.Exists(lockFile)) return CryptoUtils.DecryptString(File.ReadAllText(lockFile));
-                else if (File.Exists(txtFile)) return CryptoUtils.ReadAllTextWithEncoding(txtFile);
+                return PoolArchive.ReadDataTxtFromArchive(_poolAbsoluteDir);
             }
             catch { }
             return null;
@@ -870,7 +911,7 @@ namespace RandomDrawer
                 var lines = content.Split(new[] { "\r\n", "\r", "\n" }, StringSplitOptions.None).ToList();
                 if (lines.Count == 0) return content;
                 var firstLineParts = lines[0].Split(new[] { ' ', '\t', '\u3000' }, StringSplitOptions.RemoveEmptyEntries);
-                int probIndex = Array.IndexOf(firstLineParts, "概率");
+                int probIndex = Array.FindIndex(firstLineParts, PoolTextRules.IsProbabilityHeader);
                 if (probIndex < 0) return content;
                 var newLines = new List<string>();
                 for (int i = 0; i < lines.Count; i++)
@@ -930,12 +971,18 @@ namespace RandomDrawer
 
         private bool ValidateCategoryColumn(DataTable dt)
         {
-            if (dt == null || !dt.Columns.Contains("分类")) return true;
+            if (dt == null) return true;
+            string categoryColumn = null;
+            foreach (DataColumn column in dt.Columns)
+            {
+                if (PoolTextRules.IsCategoryHeader(column.ColumnName)) { categoryColumn = column.ColumnName; break; }
+            }
+            if (categoryColumn == null) return true;
             string objectColumn = dt.Columns[0].ColumnName;
             var missing = new List<string>();
             foreach (DataRow row in dt.Rows)
             {
-                string cat = (row["分类"]?.ToString() ?? "").Trim();
+                string cat = (row[categoryColumn]?.ToString() ?? "").Trim();
                 if (!string.IsNullOrEmpty(cat)) continue;
                 string obj = (row[objectColumn]?.ToString() ?? "").Trim();
                 if (string.IsNullOrEmpty(obj)) continue;
@@ -975,11 +1022,24 @@ namespace RandomDrawer
                 }
                 catch { }
 
-                TxtActiveStrategy.Visibility = Visibility.Collapsed;
+                ActiveStrategyPanel.Visibility = Visibility.Collapsed;
                 BtnAdvanced.Visibility = Visibility.Collapsed;
                 _isSyncing = true;
                 ChkProbability.IsChecked = false;
                 _isSyncing = false;
+
+                // 规则文件属于受保护内容：页面不在最终保存路径里时也必须立刻重签，
+                // 否则后续目录校验/保存失败会让清单与磁盘不一致。
+                if (_writeAccess != null)
+                {
+                    PoolProtectionError signError = PoolProtectionService.ResignAfterProtectedEdit(
+                        _poolAbsoluteDir, _writeAccess, null, null, out string signDetail);
+                    if (signError != PoolProtectionError.None)
+                    {
+                        ShowProtectionSaveError(signDetail);
+                        return false;
+                    }
+                }
                 return true;
             }
 
@@ -1099,7 +1159,8 @@ namespace RandomDrawer
             bool hasColors = _personalizationSettings != null && _personalizationSettings.Items != null &&
                              _personalizationSettings.Items.Any(x => !string.IsNullOrEmpty(x.ColorHex));
 
-            MessageBus.Publish(new AppMessages.OpenAdvancedGacha(targetPoolDir, map, initial, hasColors));
+            MessageBus.Publish(new AppMessages.OpenAdvancedGacha(
+                targetPoolDir, map, initial, hasColors, _writeAccess));
             MessageBus.Publish(new AppMessages.NavigateTo("AdvancedGacha"));
         }
 
@@ -1110,8 +1171,8 @@ namespace RandomDrawer
                 var lines = InputBox.Text.Split(new[] { "\r\n", "\r", "\n" }, StringSplitOptions.RemoveEmptyEntries).ToList();
                 if (lines.Count == 0) return;
                 var firstLineParts = lines[0].Split(new[] { ' ', '\t', '\u3000' }, StringSplitOptions.RemoveEmptyEntries);
-                if (!firstLineParts.Contains("概率")) return;
-                int probIndex = Array.IndexOf(firstLineParts, "概率");
+                if (!firstLineParts.Any(PoolTextRules.IsProbabilityHeader)) return;
+                int probIndex = Array.FindIndex(firstLineParts, PoolTextRules.IsProbabilityHeader);
                 var newLines = new List<string>();
                 for (int i = 0; i < lines.Count; i++)
                 {
@@ -1130,7 +1191,8 @@ namespace RandomDrawer
         /// <summary>「添加封面 / 修改封面」：打开封面编辑页（带页面切换动画）。</summary>
         private void EditCover_Click(object sender, RoutedEventArgs e)
         {
-            MessageBus.Publish(new AppMessages.OpenCoverEditor(_poolAbsoluteDir ?? "", _selectedCoverPath ?? ""));
+            MessageBus.Publish(new AppMessages.OpenCoverEditor(
+                _poolAbsoluteDir ?? "", _selectedCoverPath ?? "", _writeAccess));
             MessageBus.Publish(new AppMessages.NavigateTo("CoverEditor"));
         }
 
@@ -1157,15 +1219,29 @@ namespace RandomDrawer
                     _coverRound = msg.RoundCover;
                     _coverRemoved = false;
                     _isCoverChanged = true;
-                    UpdateCoverHintText();
                     UpdateCoverButtonText();
                     UpdateRemoveCoverButtonVisibility();
+                    UpdateCoverPreview();
 
                     // 编辑已有卡池时，「保存封面」当场落盘：封面已经不是「未保存的修改」，
                     // 同步把脏标记清掉，避免返回时再被问一次要不要保存。
                     if (!string.IsNullOrEmpty(_poolAbsoluteDir) && Directory.Exists(_poolAbsoluteDir))
                     {
                         ApplyCoverToPoolDir(_poolAbsoluteDir);
+                        if (_writeAccess != null)
+                        {
+                            PoolProtectionError signError = PoolProtectionService.ResignAfterProtectedEdit(
+                                _poolAbsoluteDir, _writeAccess, null, null, out string signDetail);
+                            if (signError != PoolProtectionError.None)
+                            {
+                                RuntimeLog.Error("卡池页：封面编辑后重签失败：" + _poolAbsoluteDir + "，" + signError + " " + signDetail);
+                                CustomMessageBox.Show(Window.GetWindow(this),
+                                    LocalizationService.Format("PoolProtection.ResignFailedFormat", signDetail),
+                                    LocalizationService.Get("Main.Common.Error"),
+                                    MessageBoxButton.OK, MessageBoxImage.Error);
+                                return;
+                            }
+                        }
                         MarkSaved();
                         MessageBus.Publish(new AppMessages.PoolListChanged());
                     }
@@ -1202,7 +1278,7 @@ namespace RandomDrawer
                         ? _selectedOverlayPath
                         : "";
                     try { PoolCover.SaveOverlay(poolDir, defaultOverlay); } catch { }
-                    try { _selectedOverlayPath = PoolCover.GetOverlayPath(poolDir); } catch { }
+                    try { _selectedOverlayPath = PoolCover.GetOverlayPathForDisplay(poolDir); } catch { }
                     return;
                 }
 
@@ -1226,7 +1302,7 @@ namespace RandomDrawer
                 }
                 // 3.75：临时批注 PNG 保存后会被自动清理。这里改成卡池里的正式副本，
                 // 之后再点「保存」（编辑已有卡池 → 保存）时不会因为源文件没了而把批注清掉。
-                try { _selectedOverlayPath = PoolCover.GetOverlayPath(poolDir); } catch { }
+                try { _selectedOverlayPath = PoolCover.GetOverlayPathForDisplay(poolDir); } catch { }
                 // 3.31：模糊背景改为全局设置，清掉旧版本留下的 per-pool 标记
                 try { PoolCover.SetBlurBackground(poolDir, false); } catch { }
                 try { PoolCover.SetRoundCover(poolDir, _coverRound); } catch { }
@@ -1237,95 +1313,498 @@ namespace RandomDrawer
             }
         }
 
-        /// <summary>按当前是否已有封面切换按钮文案：添加封面 / 修改封面。</summary>
-                /// <summary>
-        /// 3.77.0-snapshot-13：封面状态文案。
-        /// 没有自己的封面文件时：默认封面未被编辑过 → 提示会使用默认封面；编辑过 → 说明已编辑默认封面。
-        /// 有自己的封面文件时：显示文件名；若还有批注层，则说明已添加并编辑过。
-        /// </summary>
-        private void UpdateCoverHintText()
+        private void CoverPreviewBorder_SizeChanged(object sender, SizeChangedEventArgs e)
         {
             try
             {
-                if (!string.IsNullOrEmpty(_selectedCoverPath) && File.Exists(_selectedCoverPath))
-                {
-                    bool edited = false;
-                    if (!string.IsNullOrEmpty(_poolAbsoluteDir) && Directory.Exists(_poolAbsoluteDir))
-                    {
-                        string ov = PoolCover.GetOverlayPath(_poolAbsoluteDir);
-                        edited = !string.IsNullOrEmpty(ov) && File.Exists(ov);
-                    }
-                    TxtCoverPath.Text = edited ? LocalizationService.Get("NewPool.CoverEdited") : Path.GetFileName(_selectedCoverPath);
-                    return;
-                }
-
-                bool defaultEdited = !_coverRemoved && _useDefaultCoverEdit;
-                if (!string.IsNullOrEmpty(_poolAbsoluteDir) && Directory.Exists(_poolAbsoluteDir))
-                {
-                    if (PoolCover.HasDefaultCoverEdit(_poolAbsoluteDir)) defaultEdited = true;
-                }
-
-                TxtCoverPath.Text = defaultEdited
-                    ? LocalizationService.Get("NewPool.DefaultCoverEdited")
-                    : LocalizationService.Get("NewPool.DefaultCoverHint");
-            }
-            catch
-            {
-                TxtCoverPath.Text = "\u672a\u9009\u62e9\u6587\u4ef6\uff0c\u5c06\u4f7f\u7528\u9ed8\u8ba4\u5c01\u9762\u3002";
-            }
-        }
-
-private void UpdateCoverButtonText()
-        {
-            try
-            {
-                bool hasCover = !_coverRemoved && !string.IsNullOrEmpty(_selectedCoverPath) && File.Exists(_selectedCoverPath);
-                // 3.77.0-snapshot-14：编辑过默认封面也算「已有封面」，按钮文案改成「编辑封面」。
-                bool defaultEdited = false;
-                if (!string.IsNullOrEmpty(_poolAbsoluteDir) && Directory.Exists(_poolAbsoluteDir))
-                    defaultEdited = PoolCover.HasDefaultCoverEdit(_poolAbsoluteDir);
-                bool hasAnyCover = hasCover || defaultEdited || (_useDefaultCoverEdit && !_coverRemoved);
-                if (TxtEditCoverText != null) TxtEditCoverText.Text = hasAnyCover ? LocalizationService.Get("NewPool.EditCover") : LocalizationService.Get("NewPool.AddCover");
-                if (BtnRemoveCover != null)
-                    BtnRemoveCover.Visibility = hasCover ? Visibility.Visible : Visibility.Collapsed;
+                if (CoverPreviewClip != null)
+                    CoverPreviewClip.Rect = new Rect(0, 0, Math.Max(0, e.NewSize.Width), Math.Max(0, e.NewSize.Height));
+                UpdateDefaultCoverNameScale();
             }
             catch { }
         }
-        private void SelectCover_Click(object sender, RoutedEventArgs e)
+
+        private void PreviewFrame_SizeChanged(object sender, SizeChangedEventArgs e)
         {
-            OpenFileDialog ofd = new OpenFileDialog
+            try
             {
-                Filter = LocalizationService.SafeFilter(LocalizationService.Get("NewPool.CoverFilter")),
-                FilterIndex = 1
-            };
-            if (ofd.ShowDialog() == true)
+                if (PreviewFrameClip != null)
+                    PreviewFrameClip.Rect = new Rect(0, 0, Math.Max(0, e.NewSize.Width), Math.Max(0, e.NewSize.Height));
+            }
+            catch { }
+        }
+
+        /// <summary>当前预览应叠加的批注层路径；删除封面后不显示。</summary>
+        private string ResolveCoverOverlayPath()
+        {
+            if (_coverRemoved) return "";
+            if (!string.IsNullOrEmpty(_selectedOverlayPath) && File.Exists(_selectedOverlayPath))
+                return _selectedOverlayPath;
+            if (!string.IsNullOrEmpty(_poolAbsoluteDir) && Directory.Exists(_poolAbsoluteDir))
             {
-                string ext = Path.GetExtension(ofd.FileName).ToLowerInvariant();
-                if (!VideoExts.Contains(ext) && !ImageExts.Contains(ext))
+                try
                 {
-                    CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Format("NewPool.UnsupportedCoverFormat", ext), LocalizationService.Get("NewPool.UnsupportedCoverTitle"), MessageBoxButton.OK, MessageBoxImage.Warning);
-                    return;
+                    string overlay = PoolCover.GetOverlayPathForDisplay(_poolAbsoluteDir);
+                    if (!string.IsNullOrEmpty(overlay) && File.Exists(overlay)) return overlay;
                 }
-                _selectedCoverPath = ofd.FileName;
-                UpdateCoverHintText();
-                UpdateCoverButtonText();
-                _isCoverChanged = true;
-                _coverRemoved = false;
-                UpdateRemoveCoverButtonVisibility();
+                catch { }
+            }
+            return "";
+        }
+
+        private void ApplyCoverPreviewBitmaps(BitmapSource baseBmp, BitmapSource overlayBmp)
+        {
+            ImgCoverPreview.Source = baseBmp;
+            ImgCoverPreview.Visibility = baseBmp != null ? Visibility.Visible : Visibility.Collapsed;
+            if (ImgCoverOverlay != null)
+            {
+                ImgCoverOverlay.Source = overlayBmp;
+                ImgCoverOverlay.Visibility = overlayBmp != null ? Visibility.Visible : Visibility.Collapsed;
+            }
+            if (CoverPlaceholder != null)
+                CoverPlaceholder.Visibility = baseBmp == null ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        /// <summary>
+        /// 刷新封面预览：直接显示卡池当前封面（原封面 + 批注层），不再套用卡片缩略图；
+        /// GIF 逐帧播放，视频先显示默认封面再在界面空闲时取首帧；删除封面后回到默认封面。
+        /// </summary>
+        private void UpdateCoverPreview()
+        {
+            try
+            {
+                if (ImgCoverPreview == null) return;
+                StopCoverGifPlayback();
+                StopCoverVideoPlayback();
+                // 先隐藏默认封面名称；只有真正回退到默认封面时才由 ApplyDefaultCoverPreview 重新显示
+                UpdateDefaultCoverName(false);
+
+                bool hasCustom = !_coverRemoved && !string.IsNullOrEmpty(_selectedCoverPath)
+                                 && File.Exists(_selectedCoverPath);
+                string basePath = hasCustom ? _selectedCoverPath : "";
+
+                // 编辑已有卡池但尚未记住封面路径时，直接读取卡池的原封面
+                if (!hasCustom && !_coverRemoved && !string.IsNullOrEmpty(_poolAbsoluteDir) && Directory.Exists(_poolAbsoluteDir))
+                {
+                    try
+                    {
+                        string original = PoolCover.GetOriginalCoverPathForDisplay(_poolAbsoluteDir);
+                        if (string.IsNullOrEmpty(original))
+                        {
+                            var covers = PoolCover.GetCoverFilesForDisplay(_poolAbsoluteDir);
+                            original = covers.Length > 0 ? covers[0] : "";
+                        }
+                        if (!string.IsNullOrEmpty(original) && File.Exists(original))
+                        {
+                            basePath = original;
+                            hasCustom = true;
+                        }
+                    }
+                    catch { }
+                }
+
+                string baseExt = hasCustom ? Path.GetExtension(basePath).ToLowerInvariant() : "";
+                bool baseIsVideo = hasCustom && VideoExts.Contains(baseExt);
+                bool baseIsGif = hasCustom && baseExt == ".gif";
+
+                if (hasCustom && !baseIsVideo && !baseIsGif)
+                {
+                    BitmapSource bmp = PoolCover.LoadCoverFirstFrame(basePath);
+                    if (bmp != null)
+                    {
+                        BitmapSource overlayBmp = null;
+                        string overlay = ResolveCoverOverlayPath();
+                        if (!string.IsNullOrEmpty(overlay))
+                            overlayBmp = PoolCover.LoadCoverFirstFrame(overlay);
+                        ApplyCoverPreviewBitmaps(bmp, overlayBmp);
+                        return;
+                    }
+                }
+
+                if (baseIsGif)
+                {
+                    BitmapSource overlayBmp = null;
+                    string overlay = ResolveCoverOverlayPath();
+                    if (!string.IsNullOrEmpty(overlay) && File.Exists(overlay))
+                        overlayBmp = PoolCover.LoadCoverFirstFrame(overlay);
+                    if (StartCoverGifPlayback(basePath, overlayBmp)) return;
+
+                    // GIF 解码失败时退回静态首帧
+                    BitmapSource gifFrame = PoolCover.LoadCoverFirstFrame(basePath);
+                    if (gifFrame != null)
+                    {
+                        ApplyCoverPreviewBitmaps(gifFrame, overlayBmp);
+                        return;
+                    }
+                }
+
+                if (baseIsVideo)
+                {
+                    BitmapSource overlayBmp = null;
+                    string overlay = ResolveCoverOverlayPath();
+                    if (!string.IsNullOrEmpty(overlay) && File.Exists(overlay))
+                        overlayBmp = PoolCover.LoadCoverFirstFrame(overlay);
+                    if (StartCoverVideoPlayback(basePath, overlayBmp)) return;
+
+                    // 视频无法开始时保留首帧静态图
+                    BitmapSource frame = PoolCover.LoadCoverFirstFrame(basePath);
+                    if (frame != null)
+                    {
+                        ApplyCoverPreviewBitmaps(frame, overlayBmp);
+                        return;
+                    }
+                }
+
+                ApplyDefaultCoverPreview();
+            }
+            catch { }
+        }
+
+        /// <summary>显示默认封面（编辑过默认封面时叠加批注层）。</summary>
+        private void ApplyDefaultCoverPreview()
+        {
+            BitmapSource baseBmp = EmbeddedImageLoader.Load("Assets/default_cover.jpg");
+            BitmapSource overlayBmp = null;
+            if (!_coverRemoved)
+            {
+                bool defaultEdited = _useDefaultCoverEdit;
+                if (!defaultEdited && !string.IsNullOrEmpty(_poolAbsoluteDir) && Directory.Exists(_poolAbsoluteDir))
+                {
+                    try { defaultEdited = PoolCover.HasDefaultCoverEdit(_poolAbsoluteDir); } catch { }
+                }
+                if (defaultEdited)
+                {
+                    string overlay = ResolveCoverOverlayPath();
+                    if (!string.IsNullOrEmpty(overlay))
+                        overlayBmp = PoolCover.LoadCoverFirstFrame(overlay);
+                }
+            }
+            ApplyCoverPreviewBitmaps(baseBmp, overlayBmp);
+            // 名称已被画进批注位图时不再叠加（与主界面默认封面一致），其余情况显示当前输入的卡池名
+            UpdateDefaultCoverName(overlayBmp == null);
+        }
+
+        /// <summary>同步默认封面上的卡池名与输入框文字；只在当前预览确实显示未编辑的默认封面时可见。</summary>
+        private void UpdateDefaultCoverName(bool showingDefaultCover)
+        {
+            _showingDefaultCoverName = showingDefaultCover;
+            if (TxtDefaultCoverName == null) return;
+            string name = (PoolNameBox?.Text ?? "").Trim();
+            bool show = showingDefaultCover && name.Length > 0;
+            TxtDefaultCoverName.Text = show ? name : "";
+            TxtDefaultCoverName.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            if (show) UpdateDefaultCoverNameScale();
+        }
+
+        /// <summary>按默认封面在当前预览中的实际显示宽度，套用统一的名称样式。</summary>
+        private void UpdateDefaultCoverNameScale()
+        {
+            try
+            {
+                if (TxtDefaultCoverName == null || TxtDefaultCoverName.Visibility != Visibility.Visible) return;
+                FrameworkElement host = CoverPreviewBorder?.Child as FrameworkElement;
+                BitmapSource defaultBmp = EmbeddedImageLoader.Load("Assets/default_cover.jpg");
+                if (host == null || defaultBmp == null) return;
+                DefaultCoverNameStyle.Apply(TxtDefaultCoverName, host.ActualWidth, host.ActualHeight,
+                    defaultBmp.PixelWidth, defaultBmp.PixelHeight);
+            }
+            catch { }
+        }
+
+        private void PoolNameBox_TextChanged(object sender, TextChangedEventArgs e)
+        {
+            UpdateDefaultCoverName(_showingDefaultCoverName);
+        }
+
+        /// <summary>
+        /// 播放 GIF 封面：复用与主界面 / 预览弹窗相同的 GifPlayer（共享帧缓存与计时器），
+        /// 通过 Rectangle 的 ImageBrush 逐帧更新，批注层仍在上方叠加。解码失败返回 false。
+        /// </summary>
+        private bool StartCoverGifPlayback(string path, BitmapSource overlayBmp)
+        {
+            try
+            {
+                if (CoverGifPreview == null) return false;
+                var player = new GifPlayer(path);
+                if (!player.HasFrames)
+                {
+                    player.Stop();
+                    return false;
+                }
+
+                player.Brush.Stretch = Stretch.Uniform;
+                _coverGifPlayer = player;
+                player.Host = CoverGifPreview;
+                CoverGifPreview.Fill = player.Brush;
+                CoverGifPreview.Visibility = Visibility.Visible;
+                if (ImgCoverPreview != null)
+                {
+                    ImgCoverPreview.Source = null;
+                    ImgCoverPreview.Visibility = Visibility.Collapsed;
+                }
+                if (ImgCoverOverlay != null)
+                {
+                    ImgCoverOverlay.Source = overlayBmp;
+                    ImgCoverOverlay.Visibility = overlayBmp != null ? Visibility.Visible : Visibility.Collapsed;
+                }
+                if (CoverPlaceholder != null) CoverPlaceholder.Visibility = Visibility.Collapsed;
+                return true;
+            }
+            catch
+            {
+                StopCoverGifPlayback();
+                return false;
             }
         }
 
+        private void StopCoverGifPlayback()
+        {
+            try
+            {
+                if (_coverGifPlayer != null)
+                {
+                    _coverGifPlayer.Stop();
+                    _coverGifPlayer = null;
+                }
+                if (CoverGifPreview != null)
+                {
+                    CoverGifPreview.Fill = null;
+                    CoverGifPreview.Visibility = Visibility.Collapsed;
+                }
+            }
+            catch { }
+        }
+
+        /// <summary>
+        /// 播放视频封面：静音循环，先显示默认封面 + 批注占位，首帧就绪后再切到视频层。
+        /// 返回是否已开始加载（失败时由调用方退回静态首帧）。
+        /// </summary>
+        private bool StartCoverVideoPlayback(string path, BitmapSource overlayBmp)
+        {
+            try
+            {
+                if (CoverVideoPreview == null || string.IsNullOrEmpty(path) || !File.Exists(path)) return false;
+                StopCoverVideoPlayback();
+
+                ApplyCoverPreviewBitmaps(EmbeddedImageLoader.Load("Assets/default_cover.jpg"), overlayBmp);
+
+                _coverVideoPath = path;
+                _coverVideoOpening = true;
+                // 先让视频层处于可见状态（它在封面图下方，被默认封面遮住），
+                // 否则 MediaElement 可能一直不触发 MediaOpened；首帧就绪后再隐藏封面图
+                CoverVideoPreview.Visibility = Visibility.Visible;
+                CoverVideoPreview.Source = new Uri(path, UriKind.Absolute);
+                CoverVideoPreview.Play();
+                return true;
+            }
+            catch (Exception ex)
+            {
+                RuntimeLog.Error(ex, "加载封面视频预览失败");
+                StopCoverVideoPlayback();
+                return false;
+            }
+        }
+
+        private void CoverVideoPreview_MediaOpened(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                if (!_coverVideoOpening || CoverVideoPreview == null || CoverVideoPreview.Source == null) return;
+                _coverVideoOpening = false;
+                CoverVideoPreview.Position = TimeSpan.Zero;
+                CoverVideoPreview.Visibility = Visibility.Visible;
+                if (ImgCoverPreview != null) ImgCoverPreview.Visibility = Visibility.Collapsed;
+                CoverVideoPreview.Play();
+            }
+            catch { }
+        }
+
+        private void CoverVideoPreview_MediaEnded(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                if (CoverVideoPreview == null || string.IsNullOrEmpty(_coverVideoPath)) return;
+                CoverVideoPreview.Position = TimeSpan.Zero;
+                CoverVideoPreview.Play();
+            }
+            catch { }
+        }
+
+        private void CoverVideoPreview_MediaFailed(object sender, ExceptionRoutedEventArgs e)
+        {
+            try
+            {
+                if (CoverVideoPreview == null || CoverVideoPreview.Source == null) return;
+                string path = _coverVideoPath;
+                StopCoverVideoPlayback();
+
+                BitmapSource frame = PoolCover.LoadCoverFirstFrame(path);
+                if (frame != null)
+                {
+                    BitmapSource overlayBmp = null;
+                    string overlay = ResolveCoverOverlayPath();
+                    if (!string.IsNullOrEmpty(overlay) && File.Exists(overlay))
+                        overlayBmp = PoolCover.LoadCoverFirstFrame(overlay);
+                    ApplyCoverPreviewBitmaps(frame, overlayBmp);
+                    return;
+                }
+                ApplyDefaultCoverPreview();
+            }
+            catch { }
+        }
+
+        private void StopCoverVideoPlayback()
+        {
+            try
+            {
+                _coverVideoOpening = false;
+                _coverVideoPath = "";
+                if (CoverVideoPreview != null)
+                {
+                    CoverVideoPreview.Stop();
+                    CoverVideoPreview.Source = null;
+                    CoverVideoPreview.Visibility = Visibility.Collapsed;
+                }
+            }
+            catch { }
+        }
+
+        private void UpdateCoverButtonText()
+        {
+            try
+            {
+                if (BtnEditCover == null) return;
+                // 3.77.0-snapshot-14：编辑过默认封面也算「已有封面」，按钮文案改成「编辑封面」。
+                BtnEditCover.Content = LocalizationService.Get(HasAnyCover() ? "NewPool.EditCover" : "NewPool.AddCover");
+            }
+            catch { }
+        }
         private void SelectFile_Click(object sender, RoutedEventArgs e)
         {
             OpenFileDialog ofd = new OpenFileDialog { Filter = LocalizationService.SafeFilter(LocalizationService.Get("NewPool.TextFileFilter")) };
-            if (ofd.ShowDialog() == true)
+            if (ofd.ShowDialog() != true) return;
+
+            string extension = Path.GetExtension(ofd.FileName).ToLowerInvariant();
+            if (!IsSupportedDataFile(ofd.FileName))
             {
-                try { InputBox.Text = CryptoUtils.ReadAllTextWithEncoding(ofd.FileName); }
-                catch (Exception ex)
+                CustomMessageBox.Show(Window.GetWindow(this),
+                    LocalizationService.Format("NewPool.UnsupportedDataFileFormat", extension),
+                    LocalizationService.Get("NewPool.UnsupportedFormatTitle"),
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            try
+            {
+                string text = CryptoUtils.ReadAllTextWithEncoding(ofd.FileName);
+                if (extension == ".csv")
                 {
-                    CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Format("NewPool.ReadFileFailed", ex.Message), LocalizationService.Get("NewPool.Error"), MessageBoxButton.OK, MessageBoxImage.Error);
+                    if (!TryConvertCsvToPoolText(text, out string poolText))
+                    {
+                        CustomMessageBox.Show(Window.GetWindow(this),
+                            LocalizationService.Get("NewPool.CsvImportFailed"),
+                            LocalizationService.Get("NewPool.UnsupportedFormatTitle"),
+                            MessageBoxButton.OK, MessageBoxImage.Warning);
+                        return;
+                    }
+                    text = poolText;
+                }
+                InputBox.Text = text;
+            }
+            catch (Exception ex)
+            {
+                CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Format("NewPool.ReadFileFailed", ex.Message), LocalizationService.Get("NewPool.Error"), MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        /// <summary>导入数据仅支持 TXT 与 CSV 文件。</summary>
+        private static bool IsSupportedDataFile(string path)
+        {
+            string ext = Path.GetExtension(path ?? "").ToLowerInvariant();
+            return ext == ".txt" || ext == ".csv";
+        }
+
+        /// <summary>
+        /// 把 CSV 内容转成卡池文本格式：列之间用空格分隔，每行一个抽取对象。
+        /// 支持逗号分隔与双引号包裹（引号内 "" 表示一个 "）。
+        /// 卡池数据不允许字段内出现 |、Tab、空格、换行；空单元格只在末尾列允许（缺省为空）。
+        /// </summary>
+        private static bool TryConvertCsvToPoolText(string csvText, out string poolText)
+        {
+            poolText = "";
+            if (string.IsNullOrEmpty(csvText)) return true;
+
+            string text = csvText.TrimStart('\uFEFF');
+            var rows = new List<List<string>>();
+            var row = new List<string>();
+            var field = new StringBuilder();
+            bool inQuotes = false;
+
+            for (int i = 0; i < text.Length; i++)
+            {
+                char c = text[i];
+                if (inQuotes)
+                {
+                    if (c == '"')
+                    {
+                        if (i + 1 < text.Length && text[i + 1] == '"')
+                        {
+                            field.Append('"');
+                            i++;
+                        }
+                        else inQuotes = false;
+                    }
+                    else field.Append(c);
+                }
+                else if (c == '"')
+                {
+                    inQuotes = true;
+                }
+                else if (c == ',')
+                {
+                    row.Add(field.ToString());
+                    field.Clear();
+                }
+                else if (c == '\r' || c == '\n')
+                {
+                    if (c == '\r' && i + 1 < text.Length && text[i + 1] == '\n') i++;
+                    row.Add(field.ToString());
+                    field.Clear();
+                    rows.Add(row);
+                    row = new List<string>();
+                }
+                else
+                {
+                    field.Append(c);
                 }
             }
+
+            if (field.Length > 0 || row.Count > 0)
+            {
+                row.Add(field.ToString());
+                rows.Add(row);
+            }
+
+            var lines = new List<string>();
+            foreach (var csvRow in rows)
+            {
+                int lastFilled = csvRow.Count - 1;
+                while (lastFilled >= 0 && string.IsNullOrWhiteSpace(csvRow[lastFilled])) lastFilled--;
+
+                var parts = new List<string>();
+                for (int i = 0; i <= lastFilled; i++)
+                {
+                    string value = (csvRow[i] ?? "").Trim();
+                    if (value.Length == 0) return false;
+                    if (value.IndexOfAny(PoolTextRules.IllegalChars) >= 0) return false;
+                    parts.Add(value);
+                }
+                if (parts.Count == 0) continue;
+                lines.Add(string.Join(" ", parts));
+            }
+
+            poolText = string.Join(Environment.NewLine, lines);
+            return true;
         }
 
         private void ChkProbability_Checked(object sender, RoutedEventArgs e)
@@ -1342,19 +1821,28 @@ private void UpdateCoverButtonText()
 
             if (HasActiveGachaStrategy())
             {
-                _isSyncing = true;
-                ChkProbability.IsChecked = true;
-                _isSyncing = false;
-                CustomMessageBox.Show(Window.GetWindow(this),
+                // 在本页关闭概率抽取时，可直接一并停用已启用的高级抽卡规则
+                var disable = CustomMessageBox.Show(Window.GetWindow(this),
                     LocalizationService.Get("NewPool.AdvancedEnabledInfo"),
-                    LocalizationService.Get("NewPool.WarningTitle"), MessageBoxButton.OK, MessageBoxImage.Information);
-                return;
+                    LocalizationService.Get("NewPool.WarningTitle"), MessageBoxButton.YesNo, MessageBoxImage.Question,
+                    yesText: LocalizationService.Get("NewPool.DisableAdvanced"), noText: LocalizationService.Get("NewPool.Cancel"),
+                    yesIcon: "\uE73E", noIcon: "\uE711");
+                if (disable != MessageBoxResult.Yes)
+                {
+                    _isSyncing = true;
+                    ChkProbability.IsChecked = true;
+                    _isSyncing = false;
+                    return;
+                }
+
+                DisableActiveGachaStrategy();
+                ActiveStrategyPanel.Visibility = Visibility.Collapsed;
             }
 
             if (!HasProbabilityColumn())
             {
                 BtnAdvanced.Visibility = Visibility.Collapsed;
-                TxtActiveStrategy.Visibility = Visibility.Collapsed;
+                ActiveStrategyPanel.Visibility = Visibility.Collapsed;
                 return;
             }
 
@@ -1364,15 +1852,42 @@ private void UpdateCoverButtonText()
             {
                 RebuildTextWithProbability(true);
                 BtnAdvanced.Visibility = Visibility.Collapsed;
-                TxtActiveStrategy.Visibility = Visibility.Collapsed;
+                ActiveStrategyPanel.Visibility = Visibility.Collapsed;
             }
             else
             {
-                _isSyncing = true;
-                ChkProbability.IsChecked = true;
-                _isSyncing = false;
-                if (App.IsAdvancedVisible)
-                    BtnAdvanced.Visibility = Visibility.Visible;
+                // 选择「保留」：开关保持关闭，「概率」列保留在文本里
+                BtnAdvanced.Visibility = Visibility.Collapsed;
+                ActiveStrategyPanel.Visibility = Visibility.Collapsed;
+            }
+        }
+
+        /// <summary>
+        /// 在卡池编辑页直接停用高级抽卡规则：保留已填写的规则配置，只把启用状态改为关闭并写回文件。
+        /// </summary>
+        private void DisableActiveGachaStrategy()
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(_poolAbsoluteDir)) return;
+                string file = Path.Combine(_poolAbsoluteDir, "gacha_settings.ini");
+                if (!File.Exists(file)) return;
+                var settings = GachaSettings.LoadSettingsFromFile(file);
+                if (settings == null) return;
+                settings.Enabled = false;
+                GachaSettings.SaveSettingsToFile(settings, file);
+
+                if (_writeAccess != null)
+                {
+                    PoolProtectionError err = PoolProtectionService.ResignAfterProtectedEdit(
+                        _poolAbsoluteDir, _writeAccess, null, null, out string detail);
+                    if (err != PoolProtectionError.None)
+                        RuntimeLog.Error("停用高级抽卡规则后重签失败：" + err + " " + detail);
+                }
+            }
+            catch (Exception ex)
+            {
+                RuntimeLog.Error(ex, "停用高级抽卡规则失败");
             }
         }
 
@@ -1386,15 +1901,19 @@ private void UpdateCoverButtonText()
             if (ChkProbability.IsChecked == true)
             {
                 var firstLineParts = lines[0].Split(new[] { ' ', '\t', '\u3000' }, StringSplitOptions.RemoveEmptyEntries);
-                if (!firstLineParts.Contains("概率")) { lines[0] = lines[0].TrimEnd() + " 概率"; textChanged = true; }
+                if (!firstLineParts.Any(PoolTextRules.IsProbabilityHeader))
+                {
+                    lines[0] = lines[0].TrimEnd() + " " + PoolTextRules.ProbabilityHeader;
+                    textChanged = true;
+                }
             }
             else if (removeProbColumn)
             {
                 var firstLineParts = lines[0].Split(new[] { ' ', '\t', '\u3000' }, StringSplitOptions.RemoveEmptyEntries);
-                if (firstLineParts.Contains("概率"))
+                if (firstLineParts.Any(PoolTextRules.IsProbabilityHeader))
                 {
                     var newLines = new List<string>();
-                    int probIndex = Array.IndexOf(firstLineParts, "概率");
+                    int probIndex = Array.FindIndex(firstLineParts, PoolTextRules.IsProbabilityHeader);
                     for (int i = 0; i < lines.Count; i++)
                     {
                         var parts = lines[i].Split(new[] { ' ', '\t', '\u3000' }, StringSplitOptions.RemoveEmptyEntries).ToList();
@@ -1427,13 +1946,13 @@ private void UpdateCoverButtonText()
                 if (lines.Count == 0)
                 {
                     // 完全空的卡池：给一个带表头的最小结构
-                    InputBox.Text = "抽取对象 分类";
+                    InputBox.Text = PoolTextRules.ObjectHeader + " " + PoolTextRules.CategoryHeader;
                     InputBox_TextChanged(null, null);
                     return true;
                 }
 
                 var sb = new StringBuilder();
-                sb.Append(lines[0].TrimEnd()).Append(" 分类");
+                sb.Append(lines[0].TrimEnd()).Append(" ").Append(PoolTextRules.CategoryHeader);
                 for (int i = 1; i < lines.Count; i++)
                 {
                     string line = lines[i].TrimEnd();
@@ -1465,7 +1984,7 @@ private void UpdateCoverButtonText()
                 for (int i = 0; i < columnCount; i++)
                 {
                     string header = firstLineParts[i];
-                    if (string.IsNullOrEmpty(header)) header = $"列{i + 1}";
+                    if (string.IsNullOrEmpty(header)) header = LocalizationService.Format("NewPool.ColumnFallbackFormat", i + 1);
                     if (dt.Columns.Contains(header)) header = $"{header}_{i}";
                     dt.Columns.Add(header, typeof(string));
                 }
@@ -1576,6 +2095,14 @@ private void UpdateCoverButtonText()
                     LocalizationService.Get("NewPool.InvalidNameTitle"), MessageBoxButton.OK, MessageBoxImage.Warning);
                 return false;
             }
+            string nameRuleErrorKey = GetPoolNameRuleErrorKey(poolName);
+            if (nameRuleErrorKey != null)
+            {
+                CustomMessageBox.Show(Window.GetWindow(this),
+                    LocalizationService.Get(nameRuleErrorKey),
+                    LocalizationService.Get("NewPool.InvalidNameTitle"), MessageBoxButton.OK, MessageBoxImage.Warning);
+                return false;
+            }
 
             // ★ 先提交正在编辑的单元格，确保查重与保存使用的是用户刚输入的名称
             try { PreviewGrid.CommitEdit(DataGridEditingUnit.Cell, true); } catch { }
@@ -1611,13 +2138,20 @@ private void UpdateCoverButtonText()
 
             if (!ValidateDuplicateObjects(dtView.Table)) return false;
 
-            if (ChkProbability.IsChecked == true && !HasActiveGachaStrategy() && HasProbabilityColumn() && dtView.Table.Columns.Contains("概率"))
+            string probabilityColumn = null;
+            foreach (DataColumn column in dtView.Table.Columns)
+            {
+                if (PoolTextRules.IsProbabilityHeader(column.ColumnName)) { probabilityColumn = column.ColumnName; break; }
+            }
+
+            if (ChkProbability.IsChecked == true && !HasActiveGachaStrategy() && HasProbabilityColumn()
+                && probabilityColumn != null)
             {
                 DataTable dt = dtView.Table;
                 double sum = 0;
                 foreach (DataRow row in dt.Rows)
                 {
-                    string probStr = row["概率"]?.ToString() ?? "";
+                    string probStr = row[probabilityColumn]?.ToString() ?? "";
                     if (!TryParseProbabilityValue(probStr, out double prob))
                     {
                         CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Format("NewPool.InvalidProbFormat", probStr), LocalizationService.Get("NewPool.ValidationFailed"), MessageBoxButton.OK, MessageBoxImage.Error);
@@ -1642,26 +2176,58 @@ private void UpdateCoverButtonText()
 
             bool isLocked = ChkLock.IsChecked == true;
             string rawText = InputBox.Text.Trim();
-            string finalPoolDir = Path.Combine(saveLocation, poolName);
+            bool isNewPool = _editPoolName == null;
 
-            string renamedPassword = null;
-            if (_editPoolName != null && isLocked && !PathEquals(_poolAbsoluteDir, finalPoolDir))
+            PoolProtectionInfo startInfo = isNewPool
+                ? new PoolProtectionInfo { State = PoolProtectionState.None }
+                : PoolProtection.Inspect(_poolAbsoluteDir);
+
+            // 旧版保护 / 损坏状态 / 缺少写凭据的受保护池统一走入口校验（旧版会迁移）。
+            if (!isNewPool && startInfo.State != PoolProtectionState.None
+                && (startInfo.State != PoolProtectionState.Protected || _writeAccess == null))
             {
-                string originalLockFile = Path.Combine(_poolAbsoluteDir, "data.lock");
-                if (File.Exists(originalLockFile))
+                PoolWriteAccessResult gate = PoolProtectionService.RequireWriteAccess(
+                    _poolAbsoluteDir, LocalizationService.Get("Main.Locked.ActionEdit"), Window.GetWindow(this));
+                if (!gate.Allowed) return false;
+                _writeAccess = gate.Access;
+                startInfo = PoolProtection.Inspect(_poolAbsoluteDir);
+            }
+
+            bool wasProtected = startInfo.State == PoolProtectionState.Protected;
+            if (!isNewPool && startInfo.State != PoolProtectionState.None && !wasProtected)
+                return false;
+
+            if (wasProtected && _writeAccess == null)
+            {
+                PoolWriteAccessResult gate = PoolProtectionService.RequireWriteAccess(
+                    _poolAbsoluteDir, LocalizationService.Get("Main.Locked.ActionEdit"), Window.GetWindow(this));
+                if (!gate.Allowed) return false;
+                _writeAccess = gate.Access;
+            }
+
+            bool wantsUnprotect = wasProtected && !isLocked;
+            bool wantsEnableProtection = isLocked && !wasProtected;
+
+            // 受保护池改名不移动物理目录；解除保护 / 普通卡池仍按名称作为目录名。
+            string physicalName = isNewPool
+                ? poolName
+                : ((wasProtected && isLocked)
+                    ? Path.GetFileName(_poolAbsoluteDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
+                    : poolName);
+            string finalPoolDir = Path.Combine(saveLocation, physicalName);
+
+            string newPassword = null;
+            string recoveryPath = null;
+            if (wantsEnableProtection)
+            {
+                if (!PoolProtectionService.TryPromptNewProtection(
+                        finalPoolDir, poolName, Window.GetWindow(this),
+                        out newPassword, out recoveryPath, out bool canceled))
                 {
-                    var pwd = new PasswordDialog(LocalizationService.Format("NewPool.RenameKeepLockFormat", poolName)) { Owner = Window.GetWindow(this) };
-                    if (pwd.ShowDialog() != true) return false;
-                    if (!CryptoUtils.VerifyPassword(_editPoolName, pwd.Password))
-                    {
-                        CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Get("NewPool.WrongPassword"), LocalizationService.Get("NewPool.Error"), MessageBoxButton.OK, MessageBoxImage.Error);
-                        return false;
-                    }
-                    renamedPassword = pwd.Password;
+                    return false;
                 }
             }
 
-            bool createdPoolDir = false;
             if (_editPoolName == null)
             {
                 bool dirExists = Directory.Exists(finalPoolDir);
@@ -1678,7 +2244,6 @@ private void UpdateCoverButtonText()
                     if (!dirExists)
                     {
                         Directory.CreateDirectory(finalPoolDir);
-                        createdPoolDir = true;
                     }
                     _poolAbsoluteDir = finalPoolDir;
 
@@ -1696,7 +2261,11 @@ private void UpdateCoverButtonText()
                 }
                 catch (Exception ex)
                 {
-                    CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Format("NewPool.CreateDirFailed", ex.Message), LocalizationService.Get("NewPool.Error"), MessageBoxButton.OK, MessageBoxImage.Error);
+                    RuntimeLog.Error(ex, $"创建卡池目录失败：{finalPoolDir}");
+                    CustomMessageBox.Show(Window.GetWindow(this),
+                        LocalizationService.Format("NewPool.CreateDirFailed",
+                            DescribeFileSystemError(ex, "NewPool.FileError")),
+                        LocalizationService.Get("NewPool.Error"), MessageBoxButton.OK, MessageBoxImage.Error);
                     return false;
                 }
             }
@@ -1723,94 +2292,9 @@ private void UpdateCoverButtonText()
                 }
             }
 
-            bool wasLocked = File.Exists(Path.Combine(_poolAbsoluteDir, "data.lock"));
-
             try
             {
                 ApplyCoverToPoolDir(_poolAbsoluteDir);
-
-                if (isLocked)
-                {
-                    if (!wasLocked)
-                    {
-                        // ★ 先要密码，再写入锁定数据：取消或密码为空时不能留下"有锁无密码"的卡池
-                        var pwdDialog = new PasswordDialog(LocalizationService.Get("NewPool.SetLockPassword"), true) { Owner = Window.GetWindow(this) };
-
-                        if (pwdDialog.ShowDialog() != true)
-                        {
-                            PrepareAbortLockedPool(finalPoolDir, createdPoolDir);
-                            return false;
-                        }
-
-                        if (string.IsNullOrWhiteSpace(pwdDialog.Password))
-                        {
-                            PrepareAbortLockedPool(finalPoolDir, createdPoolDir);
-                            CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Get("NewPool.EmptyPasswordCancelled"), LocalizationService.Get("NewPool.WarningTitle"), MessageBoxButton.OK, MessageBoxImage.Warning);
-                            return false;
-                        }
-
-                        // ★ 密码确认后才清理旧数据，取消密码不能破坏现有卡池
-                        if (!CryptoUtils.SavePasswordHash(poolName, pwdDialog.Password))
-                        {
-                            // 注册表写不进去（权限策略等）时绝不能继续，否则会生成
-                            // 「有 data.lock 但没有密码」的卡池 —— 之后既打不开也改不了。
-                            PrepareAbortLockedPool(finalPoolDir, createdPoolDir);
-                            CustomMessageBox.Show(Window.GetWindow(this),
-                                LocalizationService.Get("NewPool.SavePasswordFailed"),
-                                LocalizationService.Get("NewPool.SavePasswordFailedTitle"), MessageBoxButton.OK, MessageBoxImage.Error);
-                            return false;
-                        }
-
-                        if (!string.IsNullOrEmpty(pwdDialog.SecretQuestion))
-                        {
-                            try
-                            {
-                                string qaContent = pwdDialog.SecretQuestion + "\u0001" + pwdDialog.SecretAnswer;
-                                File.WriteAllText(Path.Combine(_poolAbsoluteDir, "secret_qa.lock"), CryptoUtils.EncryptString(qaContent));
-                            }
-                            catch { }
-                        }
-                    }
-                    else if (!string.IsNullOrEmpty(renamedPassword))
-                    {
-                        try
-                        {
-                            CryptoUtils.SavePasswordHash(poolName, renamedPassword);
-                            CryptoUtils.DeletePasswordHash(_editPoolName);
-                        }
-                        catch { }
-                    }
-
-                    // 已锁定卡池直接保存新内容前清理旧数据
-                    PoolArchive.DeleteArchives(_poolAbsoluteDir);
-                    File.WriteAllText(Path.Combine(_poolAbsoluteDir, "data.lock"),
-                        CryptoUtils.EncryptString(rawText));
-                }
-                else
-                {
-                    PoolArchive.DeleteArchives(_poolAbsoluteDir);
-                    File.WriteAllText(Path.Combine(_poolAbsoluteDir, "data.txt"),
-                        rawText, new UTF8Encoding(false));
-
-                    try { CryptoUtils.DeletePasswordHash(poolName); } catch { }
-                    if (_editPoolName != null && !PathEquals(_editPoolName, poolName))
-                    { try { CryptoUtils.DeletePasswordHash(_editPoolName); } catch { } }
-
-                    try
-                    {
-                        string qaFile = Path.Combine(_poolAbsoluteDir, "secret_qa.lock");
-                        if (File.Exists(qaFile)) File.Delete(qaFile);
-                    }
-                    catch { }
-
-                    // 解除锁定：清理残留的锁文件
-                    try
-                    {
-                        string lockFile = Path.Combine(_poolAbsoluteDir, "data.lock");
-                        if (File.Exists(lockFile)) File.Delete(lockFile);
-                    }
-                    catch { }
-                }
 
                 if (ChkProbability.IsChecked != true && !HasActiveGachaStrategy())
                 {
@@ -1820,18 +2304,61 @@ private void UpdateCoverButtonText()
 
                 SavePersonalizationFileToDir(dtView.Table);
 
+                // 最后写入名单/保护容器并签名，保证签名清单覆盖上面的全部受保护文件改动。
+                if (wantsEnableProtection)
+                {
+                    PoolProtectionError protectError = PoolProtectionService.CreateProtectionForUnprotected(
+                        _poolAbsoluteDir, poolName, rawText,
+                        newPassword ?? "", recoveryPath ?? "",
+                        out PoolWriteAccess access, out string protectDetail);
+                    if (protectError != PoolProtectionError.None)
+                    {
+                        ShowProtectionSaveError(protectDetail);
+                        return false;
+                    }
+                    _writeAccess = access;
+                }
+                else if (wantsUnprotect)
+                {
+                    PoolProtectionError unprotectError = PoolProtectionService.UnprotectPool(
+                        _poolAbsoluteDir, _writeAccess, rawText, out string unprotectDetail);
+                    if (unprotectError != PoolProtectionError.None)
+                    {
+                        ShowProtectionSaveError(unprotectDetail);
+                        return false;
+                    }
+                    _writeAccess = null;
+                }
+                else if (wasProtected)
+                {
+                    PoolProtectionError signError = PoolProtectionService.ResignAfterProtectedEdit(
+                        _poolAbsoluteDir, _writeAccess, poolName, rawText, out string signDetail);
+                    if (signError != PoolProtectionError.None)
+                    {
+                        ShowProtectionSaveError(signDetail);
+                        return false;
+                    }
+                }
+                else
+                {
+                    string txtPath = Path.Combine(_poolAbsoluteDir, "data.txt");
+                    File.WriteAllText(txtPath, rawText, new UTF8Encoding(false));
+                }
+
                 EnsureSearchDirectory(saveLocation);
                 MarkSaved();
 
                 App.LastSelectedPoolDir = _poolAbsoluteDir;
                 App.LastSelectedPoolName = poolName;
                 App.SaveSettings();
+                _editPoolName = Path.GetFileName(
+                    _poolAbsoluteDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
 
-                RuntimeLog.Info($"{(_editPoolName == null ? "创建卡池" : "修改卡池")}成功：{poolName}，目录={finalPoolDir}，条目={dtView.Table.Rows.Count}");
+                RuntimeLog.Info($"{(isNewPool ? "创建卡池" : "修改卡池")}成功：{poolName}，目录={finalPoolDir}，条目={dtView.Table.Rows.Count}");
 
                 // 3.82.0-Snapshot-9：成功不再弹窗打断操作，改为窗口顶部吐司；只有失败才弹窗
                 ToastNotification.ShowSuccess(Window.GetWindow(this),
-                    _editPoolName == null
+                    isNewPool
                         ? LocalizationService.Format("NewPool.CreatedFormat", poolName)
                         : LocalizationService.Get("NewPool.Saved"));
 
@@ -1842,35 +2369,70 @@ private void UpdateCoverButtonText()
             catch (Exception ex)
             {
                 RuntimeLog.Error(ex, $"保存卡池失败：{poolName}");
-                CustomMessageBox.Show(Window.GetWindow(this), LocalizationService.Format("NewPool.SaveFailed", ex.Message), LocalizationService.Get("NewPool.Error"), MessageBoxButton.OK, MessageBoxImage.Error);
+                CustomMessageBox.Show(Window.GetWindow(this),
+                    LocalizationService.Format("NewPool.SaveFailed",
+                        DescribeFileSystemError(ex, "NewPool.FileError")),
+                    LocalizationService.Get("NewPool.Error"), MessageBoxButton.OK, MessageBoxImage.Error);
                 return false;
             }
         }
 
+        private const int MaxPoolNameLength = 255;
+
         /// <summary>
-        /// 取消「设置锁定密码」时的回滚：取消勾选并把刚创建的空目录删掉，
-        /// 避免出现「有锁文件但没有密码」的卡池。
+        /// Windows 对文件夹名还有额外限制：长度、末尾的英文句点 / 空格、保留设备名。
+        /// 返回不可用原因的语言键；合法时返回 null。非法字符由调用处单独检查。
         /// </summary>
-        private void PrepareAbortLockedPool(string poolDir, bool createdPoolDir)
+        private static string GetPoolNameRuleErrorKey(string poolName)
         {
-            try
-            {
-                if (ChkLock != null) ChkLock.IsChecked = false;
-            }
-            catch { }
-
-            // ★ 只删除本次新建的卡池目录；编辑现有卡池取消密码时绝不能删除原数据
-            if (!createdPoolDir) return;
-
-            try
-            {
-                if (!string.IsNullOrEmpty(poolDir) && Directory.Exists(poolDir))
-                {
-                    Directory.Delete(poolDir, true);
-                }
-            }
-            catch { }
+            if (string.IsNullOrEmpty(poolName)) return null;
+            if (poolName.Length > MaxPoolNameLength) return "NewPool.NameTooLong";
+            if (poolName.EndsWith(".", StringComparison.Ordinal)
+                || poolName.EndsWith(" ", StringComparison.Ordinal)) return "NewPool.InvalidNameEnding";
+            if (IsWindowsReservedName(poolName)) return "NewPool.NameReserved";
+            return null;
         }
+
+        /// <summary>Windows 保留设备名（CON / PRN / AUX / NUL / COM1-9 / LPT1-9，带扩展名同样保留）。</summary>
+        private static bool IsWindowsReservedName(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return false;
+            int dot = name.IndexOf('.');
+            string stem = (dot >= 0 ? name.Substring(0, dot) : name).TrimEnd(' ');
+            if (stem.Length == 0) return false;
+            stem = stem.ToUpperInvariant();
+            if (stem == "CON" || stem == "PRN" || stem == "AUX" || stem == "NUL") return true;
+            return stem.Length == 4
+                   && (stem.StartsWith("COM", StringComparison.Ordinal)
+                       || stem.StartsWith("LPT", StringComparison.Ordinal))
+                   && stem[3] >= '1' && stem[3] <= '9';
+        }
+
+        /// <summary>把文件系统异常转换为本地化原因，避免把 .NET 的英文标点和原始路径直接展示给用户。</summary>
+        private static string DescribeFileSystemError(Exception ex, string prefix)
+        {
+            if (ex is System.Security.SecurityException || ex is UnauthorizedAccessException)
+                return LocalizationService.Get(prefix + ".NoPermission");
+            if (ex is PathTooLongException)
+                return LocalizationService.Get(prefix + ".PathTooLong");
+            if (ex is DirectoryNotFoundException)
+                return LocalizationService.Get(prefix + ".NotFound");
+            if (ex is ArgumentException || ex is NotSupportedException)
+                return LocalizationService.Get(prefix + ".InvalidPath");
+            if (ex is IOException)
+                return LocalizationService.Get(prefix + ".Io");
+            return LocalizationService.Get(prefix + ".Unknown");
+        }
+
+        /// <summary>保存受保护卡池失败时统一提示，不把内部异常细节单独弹成技术说明。</summary>
+        private void ShowProtectionSaveError(string detail)
+        {
+            CustomMessageBox.Show(Window.GetWindow(this),
+                LocalizationService.Format("PoolProtection.ResignFailedFormat", detail),
+                LocalizationService.Get("Main.Common.Error"),
+                MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+
         private void UpdatePersonalizationPathsAfterMove(string oldDir, string newDir)
         {
             if (_personalizationSettings == null || string.IsNullOrEmpty(oldDir) || string.IsNullOrEmpty(newDir)) return;

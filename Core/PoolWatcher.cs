@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -32,7 +32,11 @@ namespace RandomDrawer
                                     || File.Exists(Path.Combine(sub, "data.lock"))
                                     || File.Exists(Path.Combine(sub, "data.zip"));
 
-                        parts.Add(sub.ToLowerInvariant() + "|" + (hasData ? "1" : "0"));
+                        // 新版受保护池还要监视受保护文件的变化文本，外部改动封面/规则/个性化时
+                        // 让主界面及时重新扫描并验签（历史、运行状态不在该指纹内）。
+                        string protectionStamp = "";
+                        try { protectionStamp = PoolProtection.BuildFileSystemStamp(sub); } catch { }
+                        parts.Add(sub.ToLowerInvariant() + "|" + (hasData ? "1" : "0") + "|" + protectionStamp);
                     }
                 }
 

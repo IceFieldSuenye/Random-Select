@@ -72,7 +72,7 @@ namespace RandomDrawer
         {
             var values = Values ?? Array.Empty<double>();
             int count = values.Count;
-            if (count < 2) return -1;
+            if (count < 1) return -1;
 
             double total = 0;
             for (int i = 0; i < count; i++) total += Math.Max(0, values[i]);
@@ -214,7 +214,8 @@ namespace RandomDrawer
 
             double total = 0;
             for (int i = 0; i < count; i++) total += Math.Max(0, values[i]);
-            if (count < 2 || total < 2)
+            // 最低 1 条记录（1 次抽取）即可生成饼图；总量为 0 时才显示数据不足
+            if (count < 1 || total < 1)
             {
                 DrawEmpty(dc, w, h);
                 return;

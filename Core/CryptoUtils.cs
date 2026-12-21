@@ -42,26 +42,6 @@ namespace RandomDrawer
             }
         }
 
-        /// <summary>
-        /// 保存密码哈希。返回是否写入成功 —— 注册表被策略限制时不抛异常，
-        /// 由调用方决定要不要提示（否则会变成未处理异常）。
-        /// </summary>
-        public static bool SavePasswordHash(string poolName, string password)
-        {
-            if (string.IsNullOrEmpty(poolName)) return false;
-            try
-            {
-                string hash = ComputeSha256(password);
-                using (RegistryKey key = Registry.CurrentUser.CreateSubKey(RegPath))
-                {
-                    if (key == null) return false;
-                    key.SetValue(poolName, hash);
-                    return true;
-                }
-            }
-            catch { return false; }
-        }
-
         public static bool VerifyPassword(string poolName, string password)
         {
             try
@@ -119,27 +99,6 @@ namespace RandomDrawer
                 }
             }
             catch { return false; }
-        }
-
-        /// <summary>卡池重命名时迁移密码哈希，避免密码在新名称下失效。</summary>
-        public static void MovePasswordHash(string oldName, string newName)
-        {
-            if (string.IsNullOrEmpty(oldName) || string.IsNullOrEmpty(newName) ||
-                string.Equals(oldName, newName, StringComparison.OrdinalIgnoreCase)) return;
-
-            try
-            {
-                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(RegPath, true))
-                {
-                    if (key == null) return;
-                    if (key.GetValue(oldName) is string hash)
-                    {
-                        key.SetValue(newName, hash);
-                        key.DeleteValue(oldName, false);
-                    }
-                }
-            }
-            catch { }
         }
 
         // 3. 内部密钥 AES 加密/解密

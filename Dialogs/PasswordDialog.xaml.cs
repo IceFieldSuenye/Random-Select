@@ -8,11 +8,7 @@ namespace RandomDrawer
     {
         public string Password { get; private set; }
 
-        // ★ 新增：密保问题属性（可选）
-        public string SecretQuestion { get; private set; } = "";
-        public string SecretAnswer { get; private set; } = "";
-
-        // ★ 新增：用户是否点击了"忘记密码"
+        // 用户是否点击了"忘记密码"（验证模式下由调用方接恢复文件流程）
         public bool ForgotPasswordRequested { get; private set; } = false;
 
         /// <summary>
@@ -20,7 +16,7 @@ namespace RandomDrawer
         /// </summary>
         /// <param name="message">「验证密码」模式下的提示文本。</param>
         /// <param name="setPassword">
-        /// true = 设置新密码（显示二次确认与密保问题，不提供「忘记密码」）；
+        /// true = 设置新密码（显示二次确认，不提供「忘记密码」）；
         /// false = 验证密码。**模式由该参数显式决定，不再根据标题文字猜测**。
         /// </param>
         public PasswordDialog(string message, bool setPassword = false)
@@ -33,10 +29,6 @@ namespace RandomDrawer
                 TipText.Text = LocalizationService.Get("Password.Tip");
 
                 ConfirmPanel.Visibility = Visibility.Visible;
-
-                // 只有"设置密码"时才显示密保问题区域
-                if (SecretQAPanel != null)
-                    SecretQAPanel.Visibility = Visibility.Visible;
 
                 // 设置密码场景下不需要"忘记密码"按钮
                 if (BtnForgot != null)
@@ -83,26 +75,6 @@ namespace RandomDrawer
         }
         // ==========================================================
 
-        // 勾选/取消勾选"添加密保问题"
-        private void ChkEnableSecretQA_Click(object sender, RoutedEventArgs e)
-        {
-            if (SecretQABody == null) return;
-
-            bool enabled = ChkEnableSecretQA.IsChecked == true;
-
-            // 平滑展开/收起，窗口高度自然过渡
-            PanelAnimator.Animate(SecretQABody, enabled, 300, () =>
-            {
-                if (enabled) return;
-                try
-                {
-                    TxtSecretQuestion.Text = "";
-                    TxtSecretAnswer.Text = "";
-                }
-                catch { }
-            });
-        }
-
         private void Ok_Click(object sender, RoutedEventArgs e)
         {
             if (string.IsNullOrWhiteSpace(PwdBox.Password))
@@ -115,27 +87,6 @@ namespace RandomDrawer
             {
                 CustomMessageBox.Show(OwnerWindow, LocalizationService.Get("Password.Mismatch"), LocalizationService.Get("Dialogs.Common.Title.Info"), MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
-            }
-
-            // 校验密保
-            if (SecretQAPanel != null && SecretQAPanel.Visibility == Visibility.Visible &&
-                ChkEnableSecretQA.IsChecked == true)
-            {
-                if (string.IsNullOrWhiteSpace(TxtSecretQuestion.Text))
-                {
-                    CustomMessageBox.Show(OwnerWindow, LocalizationService.Get("Password.EmptyQuestion"), LocalizationService.Get("Dialogs.Common.Title.Info"), MessageBoxButton.OK, MessageBoxImage.Warning);
-                    TxtSecretQuestion.Focus();
-                    return;
-                }
-                if (string.IsNullOrWhiteSpace(TxtSecretAnswer.Text))
-                {
-                    CustomMessageBox.Show(OwnerWindow, LocalizationService.Get("Password.EmptyAnswer"), LocalizationService.Get("Dialogs.Common.Title.Info"), MessageBoxButton.OK, MessageBoxImage.Warning);
-                    TxtSecretAnswer.Focus();
-                    return;
-                }
-
-                SecretQuestion = TxtSecretQuestion.Text.Trim();
-                SecretAnswer = TxtSecretAnswer.Text.Trim();
             }
 
             Password = PwdBox.Password;

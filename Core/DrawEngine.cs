@@ -29,6 +29,8 @@ namespace RandomDrawer
         public string CoverPath { get; set; } = "";
         public bool HasProbability { get; set; } = false;
         public bool IsLocked { get; set; } = false;
+        /// <summary>Format 2 受保护卡池但当前 Windows 用户没有本机内容密钥；需要密码或恢复文件解锁。</summary>
+        public bool NeedsUnlock { get; set; } = false;
 
         // ★ FIX（问题1）：data.txt 内容的 SHA256 指纹。
         //   · 由 MainPage_UC.LoadSinglePoolFromDirStatic 计算并写入；

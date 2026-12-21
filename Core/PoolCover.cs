@@ -31,21 +31,11 @@ namespace RandomDrawer
                 string preview = Path.Combine(poolDir, PreviewFileName);
                 if (File.Exists(preview)) result.Add(preview);
 
-                // 1) cover.txt 里记录的文件名
-                string meta = Path.Combine(poolDir, MetaFileName);
-                if (File.Exists(meta))
-                {
-                    try
-                    {
-                        string name = File.ReadAllText(meta, Encoding.UTF8).Trim();
-                        if (!string.IsNullOrEmpty(name))
-                        {
-                            string path = Path.Combine(poolDir, name);
-                            if (File.Exists(path)) result.Add(path);
-                        }
-                    }
-                    catch { }
-                }
+                // 1) cover.txt 里记录的文件名（只接受卡池目录内的相对路径）
+                string metaCover = GetMetaCoverPath(poolDir);
+                if (!string.IsNullOrEmpty(metaCover)
+                    && !result.Any(p => string.Equals(p, metaCover, StringComparison.OrdinalIgnoreCase)))
+                    result.Add(metaCover);
 
                 // 2) 旧格式 cover.*
                 foreach (var file in Directory.GetFiles(poolDir, "cover.*"))
@@ -67,6 +57,101 @@ namespace RandomDrawer
 
         public static string GetCoverPath(string poolDir) => GetCoverFiles(poolDir).FirstOrDefault();
 
+        /// <summary>
+        /// 显示用封面候选路径：Format 2 卡池的密文先解密到本机会话缓存；Format 1 或未保护时原样返回。
+        /// </summary>
+        public static string[] GetCoverFilesForDisplay(string poolDir)
+        {
+            try
+            {
+                string[] raw = GetCoverFiles(poolDir);
+                if (raw.Length == 0) return Array.Empty<string>();
+                var result = new List<string>(raw.Length);
+                foreach (string file in raw)
+                {
+                    string readable = ToReadablePath(poolDir, file);
+                    if (!string.IsNullOrEmpty(readable)) result.Add(readable);
+                }
+                return result.ToArray();
+            }
+            catch { return Array.Empty<string>(); }
+        }
+
+        public static string GetCoverPathForDisplay(string poolDir)
+        {
+            return GetCoverFilesForDisplay(poolDir).FirstOrDefault() ?? "";
+        }
+
+        public static string GetOriginalCoverPathForDisplay(string poolDir)
+        {
+            return ToReadablePath(poolDir, GetOriginalCoverPath(poolDir));
+        }
+
+        public static string GetOverlayPathForDisplay(string poolDir)
+        {
+            return ToReadablePath(poolDir, GetOverlayPath(poolDir));
+        }
+
+        public static string GetCustomThumbPathForDisplay(string poolDir)
+        {
+            return ToReadablePath(poolDir, GetCustomThumbPath(poolDir));
+        }
+
+        public static string GetThumbAutoPathForDisplay(string poolDir)
+        {
+            return ToReadablePath(poolDir, GetThumbAutoPath(poolDir));
+        }
+
+        public static string GetThumbDisplayPathForDisplay(string poolDir)
+        {
+            switch (GetThumbMode(poolDir))
+            {
+                case ThumbMode.Custom:
+                    return GetCustomThumbPathForDisplay(poolDir);
+                case ThumbMode.Cover:
+                    return ToReadablePath(poolDir, EnsureAutoThumb(poolDir));
+                default:
+                    return "";
+            }
+        }
+
+        private static string ToReadablePath(string poolDir, string rawPath)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(rawPath) || !File.Exists(rawPath)) return "";
+                if (!string.IsNullOrEmpty(poolDir)
+                    && PoolContentStore.TryGetRelativePathInPool(poolDir, rawPath, out string relative))
+                {
+                    return PoolContentStore.TryMaterializePoolFile(
+                        poolDir, relative, forceProtected: true, out string display, out _)
+                        ? display
+                        : "";
+                }
+
+                return PoolContentStore.TryMaterializePath(rawPath, out string outsideDisplay, out _)
+                    ? outsideDisplay
+                    : "";
+            }
+            catch { return ""; }
+        }
+
+        private static string GetReadableSourcePath(string poolDir, string sourcePath)
+        {
+            if (string.IsNullOrEmpty(sourcePath) || !File.Exists(sourcePath)) return "";
+            if (!string.IsNullOrEmpty(poolDir)
+                && PoolContentStore.TryGetRelativePathInPool(poolDir, sourcePath, out string relative))
+            {
+                return PoolContentStore.TryMaterializePoolFile(
+                    poolDir, relative, forceProtected: true, out string display, out _)
+                    ? display
+                    : "";
+            }
+            return PoolContentStore.TryMaterializePath(sourcePath, out string readable, out _)
+                ? readable
+                : "";
+        }
+
         /// <summary>原始封面文件（不含批注合成图），编辑时用。</summary>
         public static string GetOriginalCoverPath(string poolDir)
         {
@@ -74,16 +159,8 @@ namespace RandomDrawer
             {
                 if (string.IsNullOrEmpty(poolDir) || !Directory.Exists(poolDir)) return "";
 
-                string meta = Path.Combine(poolDir, MetaFileName);
-                if (File.Exists(meta))
-                {
-                    string name = File.ReadAllText(meta, Encoding.UTF8).Trim();
-                    if (!string.IsNullOrEmpty(name))
-                    {
-                        string path = Path.Combine(poolDir, name);
-                        if (File.Exists(path)) return path;
-                    }
-                }
+                string metaCover = GetMetaCoverPath(poolDir);
+                if (!string.IsNullOrEmpty(metaCover)) return metaCover;
 
                 foreach (var file in Directory.GetFiles(poolDir, "cover.*"))
                 {
@@ -99,14 +176,62 @@ namespace RandomDrawer
             return "";
         }
 
+        /// <summary>
+        /// cover.txt 引用的封面文件。只解析卡池目录内的相对路径；绝对路径、盘符、
+        /// 「..」与备用数据流写法一律拒绝，避免借封面配置读写或删除卡池外文件。
+        /// </summary>
+        public static string GetMetaCoverPath(string poolDir)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(poolDir) || !Directory.Exists(poolDir)) return "";
+                string meta = Path.Combine(poolDir, MetaFileName);
+                if (!File.Exists(meta)) return "";
+                if (!PoolContentStore.TryReadAllText(meta, out string rawName, out _)) return "";
+                string name = rawName.Trim();
+                if (string.IsNullOrEmpty(name)) return "";
+                if (!TryResolveInsidePool(poolDir, name, out string fullPath)) return "";
+                return File.Exists(fullPath) ? fullPath : "";
+            }
+            catch { return ""; }
+        }
+
+        private static bool TryResolveInsidePool(string poolDir, string relativePath, out string fullPath)
+        {
+            fullPath = "";
+            if (string.IsNullOrWhiteSpace(poolDir) || string.IsNullOrWhiteSpace(relativePath)) return false;
+            if (relativePath.IndexOf('\0') >= 0 || relativePath.IndexOf(':') >= 0) return false;
+            if (Path.IsPathRooted(relativePath)) return false;
+
+            string normalized = relativePath.Replace('\\', '/');
+            if (normalized.StartsWith("/", StringComparison.Ordinal)) return false;
+            foreach (string seg in normalized.Split('/'))
+            {
+                if (seg.Length == 0 || seg == "." || seg == "..") return false;
+            }
+
+            try
+            {
+                string root = Path.GetFullPath(poolDir)
+                    .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                string combined = Path.GetFullPath(
+                    Path.Combine(root, normalized.Replace('/', Path.DirectorySeparatorChar)));
+                if (!combined.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                    return false;
+                fullPath = combined;
+                return true;
+            }
+            catch { return false; }
+        }
+
         /// <summary>用原封面 + 批注覆盖层重新生成显示用合成图；没有覆盖层时删除合成图。</summary>
         public static void RebuildPreview(string poolDir)
         {
             try
             {
-                string cover = GetOriginalCoverPath(poolDir);
+                string cover = GetOriginalCoverPathForDisplay(poolDir);
                 string preview = Path.Combine(poolDir, PreviewFileName);
-                string overlay = GetOverlayPath(poolDir);
+                string overlay = GetOverlayPathForDisplay(poolDir);
 
                 if (string.IsNullOrEmpty(cover) || string.IsNullOrEmpty(overlay))
                 {
@@ -122,9 +247,7 @@ namespace RandomDrawer
                     return;
                 }
 
-                var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
-                encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(merged));
-                using (var fs = File.Create(preview)) encoder.Save(fs);
+                SavePng(merged, preview, poolDir);
             }
             catch { }
         }
@@ -180,26 +303,31 @@ namespace RandomDrawer
             {
                 Directory.CreateDirectory(poolDir);
 
-                string name = Path.GetFileName(sourcePath);
-                if (string.IsNullOrWhiteSpace(name)) return false;
+                string readableSource = GetReadableSourcePath(poolDir, sourcePath);
+                if (string.IsNullOrEmpty(readableSource)) return false;
 
+                string name = Path.GetFileName(readableSource);
+                if (string.IsNullOrWhiteSpace(name)) return false;
                 string dest = Path.Combine(poolDir, name);
 
-                // 删除旧封面（排除本次要保留的源文件 / 目标文件）
+                if (!PoolContentStore.TryWriteProtectedPoolFileFromSource(
+                    poolDir, name, readableSource, out _))
+                    return false;
+
+                // 新封面写入成功后再删除旧封面，避免写失败时反而丢失原封面。
                 foreach (var old in GetCoverFiles(poolDir))
                 {
                     if (string.Equals(old, dest, StringComparison.OrdinalIgnoreCase)) continue;
-                    if (string.Equals(old, sourcePath, StringComparison.OrdinalIgnoreCase)) continue;
                     try { File.Delete(old); } catch { }
                 }
 
-                bool sameFile = string.Equals(Path.GetFullPath(sourcePath), Path.GetFullPath(dest), StringComparison.OrdinalIgnoreCase);
-                if (!sameFile) File.Copy(sourcePath, dest, true);
                 // 3.77.0-snapshot-13：File.Copy 会沿用源文件的修改时间，导致缩略图缓存误判「没变」，
                 // 这里显式刷新时间戳，保证 EnsureAutoThumb 能感知到封面被换过。
                 try { File.SetLastWriteTimeUtc(dest, DateTime.UtcNow); } catch { }
 
-                File.WriteAllText(Path.Combine(poolDir, MetaFileName), name, new UTF8Encoding(false));
+                if (!PoolContentStore.TryWriteAllText(
+                    Path.Combine(poolDir, MetaFileName), name, out _))
+                    return false;
                 return true;
             }
             catch { return false; }
@@ -213,10 +341,10 @@ namespace RandomDrawer
         {
             try
             {
-                string cover = GetCoverPath(poolDir);
+                string cover = GetCoverPathForDisplay(poolDir);
                 if (string.IsNullOrEmpty(cover) || !File.Exists(cover)) return null;
 
-                string overlay = GetOverlayPath(poolDir);
+                string overlay = GetOverlayPathForDisplay(poolDir);
 
                 System.Windows.Media.Imaging.BitmapImage Load(string file)
                 {
@@ -288,9 +416,13 @@ namespace RandomDrawer
                     return true;   // 没有批注 = 清掉旧覆盖层
                 }
 
+                string readableSource = GetReadableSourcePath(poolDir, pngPath);
+                if (string.IsNullOrEmpty(readableSource)) return false;
+
                 Directory.CreateDirectory(poolDir);
-                if (!string.Equals(Path.GetFullPath(pngPath), Path.GetFullPath(dest), StringComparison.OrdinalIgnoreCase))
-                    File.Copy(pngPath, dest, true);
+                if (!PoolContentStore.TryWriteProtectedPoolFileFromSource(
+                    poolDir, OverlayFileName, readableSource, out _))
+                    return false;
                 try { File.SetLastWriteTimeUtc(dest, DateTime.UtcNow); } catch { }
                 RebuildPreview(poolDir);
                 CleanupTempOverlays();
@@ -340,7 +472,8 @@ namespace RandomDrawer
                 if (string.IsNullOrEmpty(poolDir)) return 0;
                 string path = Path.Combine(poolDir, RoundCoverFileName);
                 if (!File.Exists(path)) return 0;
-                string text = File.ReadAllText(path, Encoding.UTF8).Trim();
+                if (!PoolContentStore.TryReadAllText(path, out string rawText, out _)) return 0;
+                string text = rawText.Trim();
                 if (text == "1" || text.Equals("true", StringComparison.OrdinalIgnoreCase)) return 9;
                 if (text == "0" || text.Equals("false", StringComparison.OrdinalIgnoreCase) || text.Length == 0) return 0;
                 if (double.TryParse(text, System.Globalization.NumberStyles.Float,
@@ -358,8 +491,8 @@ namespace RandomDrawer
                 if (string.IsNullOrEmpty(poolDir) || !Directory.Exists(poolDir)) return;
                 string path = Path.Combine(poolDir, RoundCoverFileName);
                 if (radius > 0.5)
-                    File.WriteAllText(path, radius.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture),
-                        new UTF8Encoding(false));
+                    PoolContentStore.TryWriteAllText(path,
+                        radius.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture), out _);
                 else if (File.Exists(path)) File.Delete(path);
             }
             catch { }
@@ -379,7 +512,9 @@ namespace RandomDrawer
             {
                 if (string.IsNullOrEmpty(poolDir)) return false;
                 string path = Path.Combine(poolDir, DefaultCoverEditFileName);
-                return File.Exists(path) && File.ReadAllText(path, Encoding.UTF8).Trim() == "1";
+                return File.Exists(path)
+                    && PoolContentStore.TryReadAllText(path, out string text, out _)
+                    && text.Trim() == "1";
             }
             catch { return false; }
         }
@@ -390,7 +525,7 @@ namespace RandomDrawer
             {
                 if (string.IsNullOrEmpty(poolDir) || !Directory.Exists(poolDir)) return;
                 string path = Path.Combine(poolDir, DefaultCoverEditFileName);
-                if (on) File.WriteAllText(path, "1", new UTF8Encoding(false));
+                if (on) PoolContentStore.TryWriteAllText(path, "1", out _);
                 else if (File.Exists(path)) File.Delete(path);
             }
             catch { }
@@ -538,8 +673,9 @@ namespace RandomDrawer
                 if (string.IsNullOrEmpty(poolDir) || !Directory.Exists(poolDir)) return dict;
                 string path = Path.Combine(poolDir, ThumbMetaFileName);
                 if (!File.Exists(path)) return dict;
+                if (!PoolContentStore.TryReadAllText(path, out string rawText, out _)) return dict;
 
-                foreach (string line in File.ReadAllLines(path, Encoding.UTF8))
+                foreach (string line in rawText.Split(new[] { "\r\n", "\r", "\n" }, StringSplitOptions.None))
                 {
                     int eq = line.IndexOf('=');
                     if (eq <= 0) continue;
@@ -560,7 +696,8 @@ namespace RandomDrawer
                 var sb = new StringBuilder();
                 foreach (var kv in dict)
                     sb.Append(kv.Key).Append('=').Append(kv.Value).Append('\n');
-                File.WriteAllText(Path.Combine(poolDir, ThumbMetaFileName), sb.ToString(), new UTF8Encoding(false));
+                PoolContentStore.TryWriteAllText(
+                    Path.Combine(poolDir, ThumbMetaFileName), sb.ToString(), out _);
                 // 3.81：写完后让一次读盘缓存失效，避免界面继续用旧属性
                 InvalidateThumbMeta(poolDir);
             }
@@ -672,7 +809,7 @@ namespace RandomDrawer
                 if (bmp == null) return false;
 
                 Directory.CreateDirectory(poolDir);
-                SavePng(ScaleToMaxSide(bmp, CustomThumbMaxSide), Path.Combine(poolDir, ThumbFileName));
+                SavePng(ScaleToMaxSide(bmp, CustomThumbMaxSide), Path.Combine(poolDir, ThumbFileName), poolDir);
                 return true;
             }
             catch { return false; }
@@ -702,56 +839,87 @@ namespace RandomDrawer
         /// <summary>
         /// 保证「使用原封面缩略图」的缓存存在且与新封面一致。
         /// 返回缓存路径；没有封面 / 无法取帧时返回空串。
+        ///
+        /// 新版受保护卡池在普通浏览中不得写入受保护文件：默认只返回已签名清单中的缓存；
+        /// 只有持有写权限并准备重新签名的流程才传 allowProtectedWrite = true 重建缓存。
         /// </summary>
-        public static string EnsureAutoThumb(string poolDir)
+        public static string EnsureAutoThumb(string poolDir, bool allowProtectedWrite = false)
         {
             try
             {
                 if (string.IsNullOrEmpty(poolDir) || !Directory.Exists(poolDir)) return "";
 
-                string cover = GetOriginalCoverPath(poolDir);
-                if (string.IsNullOrEmpty(cover) || !File.Exists(cover)) cover = GetCoverPath(poolDir);
-                if (string.IsNullOrEmpty(cover) || !File.Exists(cover)) return "";
-
-                string preview = Path.Combine(poolDir, PreviewFileName);
-                string overlay = GetOverlayPath(poolDir);
-                string auto = Path.Combine(poolDir, ThumbAutoFileName);
-
-                if (File.Exists(auto))
+                if (!allowProtectedWrite && PoolProtection.HasNewFormatContainer(poolDir))
                 {
-                    DateTime autoTime = File.GetLastWriteTimeUtc(auto);
-                    DateTime latest = File.GetLastWriteTimeUtc(cover);
-                    if (File.Exists(preview)) latest = Max(latest, File.GetLastWriteTimeUtc(preview));
-                    if (!string.IsNullOrEmpty(overlay) && File.Exists(overlay))
-                        latest = Max(latest, File.GetLastWriteTimeUtc(overlay));
-                    // 3.77.0-snapshot-13：缩略图设置（模式 / 圆角 / 文字颜色）变了也要重建，
-                    // 否则「切成使用原封面缩略图」后主页可能一直显示上一次的结果。
-                    string meta = Path.Combine(poolDir, ThumbMetaFileName);
-                    if (File.Exists(meta)) latest = Max(latest, File.GetLastWriteTimeUtc(meta));
-                    if (autoTime >= latest) return auto;
+                    string protectedAuto = Path.Combine(poolDir, ThumbAutoFileName);
+                    return File.Exists(protectedAuto) ? protectedAuto : "";
                 }
 
-                System.Windows.Media.Imaging.BitmapSource? baseBmp;
-                if (File.Exists(preview))
+                string coverRaw = GetOriginalCoverPath(poolDir);
+                if (string.IsNullOrEmpty(coverRaw) || !File.Exists(coverRaw)) coverRaw = GetCoverPath(poolDir);
+                if (string.IsNullOrEmpty(coverRaw) || !File.Exists(coverRaw)) return "";
+
+                string previewRaw = Path.Combine(poolDir, PreviewFileName);
+                string overlayRaw = GetOverlayPath(poolDir);
+                string autoRaw = Path.Combine(poolDir, ThumbAutoFileName);
+
+                if (File.Exists(autoRaw))
                 {
-                    baseBmp = LoadBitmapForThumb(preview);
+                    DateTime autoTime = File.GetLastWriteTimeUtc(autoRaw);
+                    DateTime latest = File.GetLastWriteTimeUtc(coverRaw);
+                    if (File.Exists(previewRaw)) latest = Max(latest, File.GetLastWriteTimeUtc(previewRaw));
+                    if (!string.IsNullOrEmpty(overlayRaw) && File.Exists(overlayRaw))
+                        latest = Max(latest, File.GetLastWriteTimeUtc(overlayRaw));
+                    // 3.77.0-snapshot-13：缩略图设置（模式 / 圆角 / 文字颜色）变了也要重建，
+                    // 否则「切成使用原封面缩略图」后主页可能一直显示上一次的结果。
+                    string metaRaw = Path.Combine(poolDir, ThumbMetaFileName);
+                    if (File.Exists(metaRaw)) latest = Max(latest, File.GetLastWriteTimeUtc(metaRaw));
+                    if (autoTime >= latest) return autoRaw;
+                }
+
+                string coverDisplay = ToReadablePath(poolDir, coverRaw);
+                if (string.IsNullOrEmpty(coverDisplay)) return "";
+                string previewDisplay = File.Exists(previewRaw) ? ToReadablePath(poolDir, previewRaw) : "";
+                string overlayDisplay = !string.IsNullOrEmpty(overlayRaw) && File.Exists(overlayRaw)
+                    ? ToReadablePath(poolDir, overlayRaw)
+                    : "";
+
+                System.Windows.Media.Imaging.BitmapSource? baseBmp;
+                if (!string.IsNullOrEmpty(previewDisplay))
+                {
+                    baseBmp = LoadBitmapForThumb(previewDisplay);
                 }
                 else
                 {
-                    baseBmp = LoadBitmapForThumb(cover);
-                    if (baseBmp != null && !string.IsNullOrEmpty(overlay) && File.Exists(overlay))
+                    baseBmp = LoadBitmapForThumb(coverDisplay);
+                    if (baseBmp != null && !string.IsNullOrEmpty(overlayDisplay))
                     {
-                        var ov = LoadBitmapForThumb(overlay);
+                        var ov = LoadBitmapForThumb(overlayDisplay);
                         if (ov != null) baseBmp = Compose(baseBmp, ov);
                     }
                 }
 
                 if (baseBmp == null) return "";
 
-                SavePng(ScaleToMaxSide(baseBmp, AutoThumbMaxSide), auto);
-                return File.Exists(auto) ? auto : "";
+                SavePng(ScaleToMaxSide(baseBmp, AutoThumbMaxSide), autoRaw, poolDir);
+                return File.Exists(autoRaw) ? autoRaw : "";
             }
             catch { return ""; }
+        }
+
+        /// <summary>
+        /// 持有写权限重签前调用：从受保护的权威封面重建显示缓存，
+        /// 让由封面派生的列表缩略图与合成图也进入新的受保护清单。
+        /// </summary>
+        public static void PrepareProtectedCaches(string poolDir)
+        {
+            try { RebuildPreview(poolDir); } catch { }
+            try
+            {
+                if (GetThumbMode(poolDir) == ThumbMode.Cover)
+                    EnsureAutoThumb(poolDir, allowProtectedWrite: true);
+            }
+            catch { }
         }
 
         /// <summary>删掉自动缩略图缓存（封面改动后调用，下次按需重建）。</summary>
@@ -801,6 +969,9 @@ namespace RandomDrawer
         {
             try
             {
+                if (!PoolContentStore.TryMaterializePath(path, out string readablePath, out _))
+                    return null;
+                path = readablePath;
                 string ext = Path.GetExtension(path).ToLowerInvariant();
                 if (ext == ".gif")
                 {
@@ -975,12 +1146,17 @@ namespace RandomDrawer
             return rtb;
         }
 
-        private static void SavePng(System.Windows.Media.Imaging.BitmapSource bmp, string path)
+        private static void SavePng(
+            System.Windows.Media.Imaging.BitmapSource bmp, string path, string poolDir)
         {
             var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
             encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bmp));
-            using var fs = File.Create(path);
-            encoder.Save(fs);
+            using var ms = new MemoryStream();
+            encoder.Save(ms);
+            if (!PoolContentStore.TryGetRelativePathInPool(poolDir, path, out string relative))
+                throw new IOException("缩略图路径不在卡池目录内");
+            if (!PoolContentStore.TryWriteProtectedPoolBytes(poolDir, relative, ms.ToArray(), out string detail))
+                throw new IOException(detail);
         }
 
         /// <summary>删除卡池封面（封面文件与 cover.txt）。</summary>

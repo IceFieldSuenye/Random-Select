@@ -106,20 +106,16 @@ namespace RandomDrawer
         }
 
         /// <summary>
-        /// 把若干卡池打包成一个 zip。
+        /// 把若干卡池打包成一个 zip。受保护卡池原样保留 data.lock 与受保护文件，
+        /// 不提供「解密后导出为明文」的路径。
         /// </summary>
         /// <param name="pools">(显示名, 目录)</param>
         /// <param name="zipPath">目标 zip 路径</param>
         /// <param name="progress">(已完成, 总数, 当前卡池名)</param>
-        /// <param name="decryptDirs">
-        /// 需要「解密后导出」的卡池目录（加密卡池在导出前已经验证过密码）。
-        /// 这些卡池不会打包 data.lock / data.zip / secret_qa.lock，而是把明文写成 data.txt。
-        /// </param>
         public static ExportResult Export(
             IReadOnlyList<(string Name, string Dir)> pools,
             string zipPath,
-            Action<int, int, string> progress = null,
-            ISet<string> decryptDirs = null)
+            Action<int, int, string> progress = null)
         {
             var result = new ExportResult { Total = pools.Count };
 
@@ -154,7 +150,7 @@ namespace RandomDrawer
                     {
                         if (!IsPoolFolder(pool.Dir))
                         {
-                result.Errors.Add(LocalizationService.Format("PoolTransfer.InvalidPoolFolderFormat", pool.Name));
+                            result.Errors.Add(LocalizationService.Format("PoolTransfer.InvalidPoolFolderFormat", pool.Name));
                             continue;
                         }
 
@@ -168,25 +164,17 @@ namespace RandomDrawer
                         }
                         usedNames.Add(unique);
 
-                        // 该卡池是否需要「解密后导出」（加密卡池在 UI 层已验过密码）
-                        bool decrypt = decryptDirs != null && decryptDirs.Contains(pool.Dir);
-
                         foreach (var file in Directory.GetFiles(pool.Dir, "*", SearchOption.AllDirectories))
                         {
                             string rel = Path.GetRelativePath(pool.Dir, file).Replace('\\', '/');
                             if (rel.StartsWith("../", StringComparison.Ordinal)) continue;
 
-                            if (decrypt)
-                            {
-                                string fileName = Path.GetFileName(file);
-                                // 解密导出：不打包加密数据与密保文件
-                                if (fileName.Equals("data.lock", StringComparison.OrdinalIgnoreCase)
-                                    || fileName.Equals("data.zip", StringComparison.OrdinalIgnoreCase)
-                                    || fileName.Equals("data.zip.bak", StringComparison.OrdinalIgnoreCase)
-                                    || fileName.Equals("data.lock.bak", StringComparison.OrdinalIgnoreCase)
-                                    || fileName.Equals("secret_qa.lock", StringComparison.OrdinalIgnoreCase))
-                                    continue;
-                            }
+                            string fileName = Path.GetFileName(file);
+                            // 不导出恢复凭据、旧密保与备份副本；受保护容器 data.lock 必须原样带走。
+                            if (fileName.EndsWith(PoolProtection.RecoveryExtension, StringComparison.OrdinalIgnoreCase)
+                                || fileName.EndsWith(".bak", StringComparison.OrdinalIgnoreCase)
+                                || string.Equals(fileName, "secret_qa.lock", StringComparison.OrdinalIgnoreCase))
+                                continue;
 
                             try
                             {
@@ -195,32 +183,6 @@ namespace RandomDrawer
                             catch (Exception ex)
                             {
                                 result.Errors.Add($"{pool.Name} / {rel}：{ex.Message}");
-                            }
-                        }
-
-                        // 解密导出：把名单以明文 data.txt 写进压缩包
-                        if (decrypt)
-                        {
-                            string plain = PoolArchive.ReadDataTxtFromArchive(pool.Dir);
-                            if (string.IsNullOrEmpty(plain))
-                            {
-                result.Errors.Add(LocalizationService.Format("PoolTransfer.DecryptFailedFormat", pool.Name));
-                                continue;
-                            }
-
-                            try
-                            {
-                                var entry = zip.CreateEntry(unique + "/data.txt", CompressionLevel.Optimal);
-                                using (var stream = entry.Open())
-                                using (var writer = new StreamWriter(stream, new UTF8Encoding(false)))
-                                {
-                                    writer.Write(plain);
-                                }
-                            }
-                            catch (Exception ex)
-                            {
-                                result.Errors.Add($"{pool.Name} / data.txt：{ex.Message}");
-                                continue;
                             }
                         }
 
@@ -234,7 +196,7 @@ namespace RandomDrawer
             }
             catch (Exception ex)
             {
-            result.Errors.Add(LocalizationService.Format("PoolTransfer.ExportFailedFormat", ex.Message));
+                result.Errors.Add(LocalizationService.Format("PoolTransfer.ExportFailedFormat", ex.Message));
             }
             finally
             {
@@ -411,6 +373,14 @@ namespace RandomDrawer
 
                             string rel = prefix.Length == 0 ? full : full.Substring(prefix.Length);
                             if (string.IsNullOrEmpty(rel)) continue;
+
+                            // 恢复文件是写权限凭据，旧密保已停用；导入时不从压缩包落入卡池目录。
+                            string entryFileName = Path.GetFileName(rel);
+                            if (entryFileName.EndsWith(".rsrec", StringComparison.OrdinalIgnoreCase)
+                                || string.Equals(entryFileName, "secret_qa.lock", StringComparison.OrdinalIgnoreCase))
+                            {
+                                continue;
+                            }
 
                             string targetPath = Path.GetFullPath(Path.Combine(destDir, rel.Replace('/', Path.DirectorySeparatorChar)));
                             string rootPath = Path.GetFullPath(destDir);

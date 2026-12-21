@@ -86,6 +86,9 @@ namespace RandomDrawer
 
         private string _coverPath = "";
         private string _poolDir = "";
+        private PoolWriteAccess? _writeAccess = null;
+        private DispatcherTimer? _protectionSignTimer;
+        private bool _protectionSignPending;
         /// <summary>卡池里已经存在的批注层；保存时与本次批注合并，避免二次编辑丢字。</summary>
         private string _existingOverlayPath = "";
         private bool _hasMedia;
@@ -319,6 +322,7 @@ namespace RandomDrawer
             Unloaded += (s, e) =>
             {
                 LocalizationService.LanguageChanged -= OnLanguageChangedForTabStrip;
+                try { FlushProtectionResign(); } catch { }
                 try { EndColorPick(false); } catch { }
                 try { StopGifPlayback(); } catch { }
                 try { StopMediaProgressTimer(); } catch { }
@@ -366,6 +370,8 @@ namespace RandomDrawer
             // 3.80.0-Snapshot-1：先把浮动选区合成回批注层。
             // 拖动 / 旋转选区本身不会 MarkDirty，直接离开会丢掉这次改动（且 _dirty 为 false 时连确认框都不弹）。
             CommitFloatingSelection(reportError: true);
+            // 封面的缩略图 / 圆角等设置是即时落盘的；离开前必须把待处理的重签完成。
+            if (!FlushProtectionResign()) return false;
 
             if (!_dirty) return true;
 
@@ -388,6 +394,49 @@ namespace RandomDrawer
             if (!_loading) _dirty = true;
         }
 
+        /// <summary>
+        /// 受保护池的封面元数据修改后延时重签：滑块等连续操作在停手 250ms 后只签一次，
+        /// 保存 / 离开页面时由 FlushProtectionResign 强制完成。
+        /// </summary>
+        private void ScheduleProtectionResign()
+        {
+            if (string.IsNullOrEmpty(_poolDir) || _writeAccess == null) return;
+            _protectionSignPending = true;
+            if (_protectionSignTimer == null)
+            {
+                _protectionSignTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+                _protectionSignTimer.Tick += (s, e) =>
+                {
+                    try { _protectionSignTimer?.Stop(); } catch { }
+                    FlushProtectionResign();
+                };
+            }
+            _protectionSignTimer.Stop();
+            _protectionSignTimer.Start();
+        }
+
+        private bool FlushProtectionResign()
+        {
+            try { _protectionSignTimer?.Stop(); } catch { }
+            if (!_protectionSignPending || string.IsNullOrEmpty(_poolDir) || _writeAccess == null)
+                return true;
+
+            _protectionSignPending = false;
+            PoolProtectionError error = PoolProtectionService.ResignAfterProtectedEdit(
+                _poolDir, _writeAccess, null, null, out string detail);
+            if (error != PoolProtectionError.None)
+            {
+                _protectionSignPending = true;
+                RuntimeLog.Error("封面编辑页：受保护文件重签失败：" + _poolDir + "，" + error + " " + detail);
+                CustomMessageBox.Show(Window.GetWindow(this),
+                    LocalizationService.Format("PoolProtection.ResignFailedFormat", detail),
+                    LocalizationService.Get("Main.Common.Error"),
+                    MessageBoxButton.OK, MessageBoxImage.Error);
+                return false;
+            }
+            return true;
+        }
+
         // ================================================================
         // 载入
         // ================================================================
@@ -396,16 +445,46 @@ namespace RandomDrawer
         {
             if (msg == null) return;
 
+            // 上一个卡池还有待重签的封面元数据时，先完成它再切换。
+            FlushProtectionResign();
+            _protectionSignPending = false;
+            _writeAccess = null;
+
             _loading = true;
             _poolDir = msg.PoolDir ?? "";
             _coverPath = msg.CoverPath ?? "";
+            _writeAccess = msg.Access;
+
+            if (!string.IsNullOrEmpty(_poolDir))
+            {
+                PoolProtectionInfo protectionInfo = PoolProtection.Inspect(_poolDir);
+                if (protectionInfo.State == PoolProtectionState.None)
+                {
+                    _writeAccess = null;
+                }
+                else if (protectionInfo.State != PoolProtectionState.Protected || _writeAccess == null)
+                {
+                    // 页面自身兜底：只有已验证的写凭据才允许进入受保护池的封面编辑页。
+                    PoolWriteAccessResult accessResult = PoolProtectionService.RequireWriteAccess(
+                        _poolDir, LocalizationService.Get("Main.Locked.ActionEditCover"),
+                        Window.GetWindow(this));
+                    if (!accessResult.Allowed)
+                    {
+                        _loading = false;
+                        _writeAccess = null;
+                        MessageBus.Publish(new AppMessages.NavigateBack());
+                        return;
+                    }
+                    _writeAccess = accessResult.Access;
+                }
+            }
             // 换卡池时功能区排版重新初始化，避免带着上一个卡池的滑动动画进场
             _thumbLayoutReady = false;
             // 缩略图预览的自动缩放也重新适配一次
             _hasAutoFit = false;
             _lastAutoFitSize = new Size(0, 0);
             _existingOverlayPath = "";
-            try { if (!string.IsNullOrEmpty(_poolDir)) _existingOverlayPath = PoolCover.GetOverlayPath(_poolDir); } catch { }
+            try { if (!string.IsNullOrEmpty(_poolDir)) _existingOverlayPath = PoolCover.GetOverlayPathForDisplay(_poolDir); } catch { }
             try
             {
                 RuntimeLog.Info("封面编辑页：打开"
@@ -598,7 +677,9 @@ namespace RandomDrawer
                 var baseBmp = BaseImage?.Source as BitmapSource;
                 if (baseBmp == null) return;
 
-                string poolName = Path.GetFileName(_poolDir.TrimEnd('\\', '/'));
+                string poolName = PoolProtection.GetDisplayName(_poolDir);
+                if (string.IsNullOrWhiteSpace(poolName))
+                    poolName = Path.GetFileName(_poolDir.TrimEnd('\\', '/'));
                 if (string.IsNullOrWhiteSpace(poolName)) return;
 
                 var overlay = BuildDefaultCoverNameOverlay(baseBmp, poolName);
@@ -614,48 +695,10 @@ namespace RandomDrawer
             }
         }
 
-        /// <summary>把卡池名按主界面的样式（居中、加粗、白色阴影）渲染成与默认封面同尺寸的透明位图。</summary>
+        /// <summary>把卡池名按统一排版渲染成与默认封面同尺寸的透明位图。</summary>
         private static BitmapSource BuildDefaultCoverNameOverlay(BitmapSource baseBmp, string poolName)
         {
-            try
-            {
-                int w = Math.Max(16, baseBmp.PixelWidth);
-                int h = Math.Max(16, baseBmp.PixelHeight);
-
-                // 缩放到封面显示尺寸后，字号与主界面那行 32 DIP 的名称接近
-                double fontSize = Math.Max(14.0, w * 0.04);
-                var text = new TextBlock
-                {
-                    Text = poolName,
-                    FontSize = fontSize,
-                    FontWeight = FontWeights.Bold,
-                    Foreground = new SolidColorBrush(Color.FromRgb(0x33, 0x33, 0x33)),
-                    TextAlignment = TextAlignment.Center,
-                    TextWrapping = TextWrapping.Wrap,
-                    MaxWidth = w * 0.75,
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Effect = new DropShadowEffect
-                    {
-                        Color = Colors.White,
-                        BlurRadius = Math.Max(4.0, w * 0.008),
-                        ShadowDepth = 0,
-                        Opacity = 0.9
-                    }
-                };
-
-                var host = new Grid { Width = w, Height = h };
-                host.Children.Add(text);
-                host.Measure(new Size(w, h));
-                host.Arrange(new Rect(0, 0, w, h));
-                host.UpdateLayout();
-
-                var rtb = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
-                rtb.Render(host);
-                rtb.Freeze();
-                return rtb;
-            }
-            catch { return null; }
+            return DefaultCoverNameStyle.BuildNameOverlay(baseBmp, poolName);
         }
 
         /// <summary>3.38：空状态页的「编辑默认封面」—— 进入编辑模式并记住这个选择。</summary>
@@ -663,6 +706,7 @@ namespace RandomDrawer
             if (!string.IsNullOrEmpty(_poolDir))
             {
                 try { PoolCover.SetDefaultCoverEdit(_poolDir, true); } catch { }
+                ScheduleProtectionResign();
             }
 
             EnterEditMode();
@@ -1107,7 +1151,7 @@ namespace RandomDrawer
             if (_thumbMode == PoolCover.ThumbMode.Custom)
             {
                 string customThumb = "";
-                try { customThumb = string.IsNullOrEmpty(_poolDir) ? "" : PoolCover.GetCustomThumbPath(_poolDir); } catch { }
+                try { customThumb = string.IsNullOrEmpty(_poolDir) ? "" : PoolCover.GetCustomThumbPathForDisplay(_poolDir); } catch { }
                 if (string.IsNullOrEmpty(customThumb) || !File.Exists(customThumb))
                 {
                     CustomMessageBox.Show(Window.GetWindow(this),
@@ -1167,6 +1211,8 @@ namespace RandomDrawer
                     try { File.Delete(outPath); } catch { }
                     outPath = "";
                 }
+
+                if (!FlushProtectionResign()) return false;
 
                 _dirty = false;
                 try
@@ -1462,8 +1508,29 @@ namespace RandomDrawer
             // 先写程序数据目录 / 临时目录：避免把临时 PNG 丢进卡池目录（会被当成残留文件）
             try { dirs.Add(Path.Combine(App.AppDataDir, "cover-edits")); } catch { }
             try { dirs.Add(Path.Combine(Path.GetTempPath(), "RadomSelectCover")); } catch { }
-            try { if (!string.IsNullOrEmpty(_coverPath)) { string dir = Path.GetDirectoryName(_coverPath) ?? ""; if (dir.Length > 0) dirs.Add(dir); } } catch { }
-            try { if (!string.IsNullOrEmpty(_poolDir) && Directory.Exists(_poolDir)) dirs.Add(_poolDir); } catch { }
+            try
+            {
+                if (!string.IsNullOrEmpty(_coverPath))
+                {
+                    string dir = Path.GetDirectoryName(_coverPath) ?? "";
+                    if (dir.Length > 0)
+                    {
+                        bool insidePool = false;
+                        if (!string.IsNullOrEmpty(_poolDir))
+                        {
+                            insidePool = PoolProtection.IsPathInsideDirectory(_poolDir, dir)
+                                || string.Equals(
+                                    Path.GetFullPath(dir),
+                                    Path.GetFullPath(_poolDir).TrimEnd(
+                                        Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                                    StringComparison.OrdinalIgnoreCase);
+                        }
+                        if (!insidePool) dirs.Add(dir);
+                    }
+                }
+            }
+            catch { }
+            // 临时批注层绝不写进卡池目录；Format 2 的封面读取路径位于本机会话缓存，不在卡池内。
             return dirs;
         }
 
@@ -2644,7 +2711,7 @@ namespace RandomDrawer
                 bool has = false;
                 try
                 {
-                    var path = string.IsNullOrEmpty(_poolDir) ? "" : PoolCover.GetCustomThumbPath(_poolDir);
+                    var path = string.IsNullOrEmpty(_poolDir) ? "" : PoolCover.GetCustomThumbPathForDisplay(_poolDir);
                     has = !string.IsNullOrEmpty(path) && File.Exists(path);
                 }
                 catch { has = false; }
@@ -2770,6 +2837,7 @@ namespace RandomDrawer
         private void NotifyThumbSettingsChanged()
         {
             try { MessageBus.Publish(new AppMessages.PoolListChanged()); } catch { }
+            ScheduleProtectionResign();
         }
 
         /// <summary>按当前模式重排缩略图功能区的列（默认 / 原封面 / 自定义 三种布局）。</summary>
@@ -3212,7 +3280,11 @@ namespace RandomDrawer
             try
             {
                 if (!string.IsNullOrEmpty(_poolDir))
+                {
+                    string protectedName = PoolProtection.GetDisplayName(_poolDir);
+                    if (!string.IsNullOrWhiteSpace(protectedName)) return protectedName;
                     return Path.GetFileName(_poolDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                }
             }
             catch { }
             return LocalizationService.Get("Cover.PoolFallback");
@@ -3227,7 +3299,7 @@ namespace RandomDrawer
                 {
                     case PoolCover.ThumbMode.Custom:
                         {
-                            string path = PoolCover.GetCustomThumbPath(_poolDir);
+                            string path = PoolCover.GetCustomThumbPathForDisplay(_poolDir);
                             return File.Exists(path) ? ImageHelper.LoadBitmapSized(path, 900) : null;
                         }
                     case PoolCover.ThumbMode.Cover:
@@ -3709,7 +3781,7 @@ namespace RandomDrawer
 
                 if (customThumb)
                 {
-                    string thumbPath = PoolCover.GetCustomThumbPath(_poolDir);
+                    string thumbPath = PoolCover.GetCustomThumbPathForDisplay(_poolDir);
                     if (File.Exists(thumbPath))
                     {
                         var entry = archive.CreateEntry(name + "_缩略图.png");
@@ -4405,7 +4477,10 @@ namespace RandomDrawer
                             ThumbTextColorSwatch.Background = new SolidColorBrush(color);
                             if (ThumbTextColorSwatchBlock != null) ThumbTextColorSwatchBlock.Background = ThumbTextColorSwatch.Background;
                         if (!string.IsNullOrEmpty(_poolDir))
+                        {
                             PoolCover.SetThumbTextColor(_poolDir, color);
+                            ScheduleProtectionResign();
+                        }
                         MarkDirty();
                         RefreshThumbPreview();
                         break;
@@ -7541,7 +7616,10 @@ namespace RandomDrawer
                 UpdateStyleButtons();
                 ApplyRoundPreview();
                 if (!string.IsNullOrEmpty(_poolDir) && Directory.Exists(_poolDir))
+                {
                     PoolCover.SetCoverRadius(_poolDir, radius);
+                    ScheduleProtectionResign();
+                }
                 if (!same)
                 {
                     MarkDirty();

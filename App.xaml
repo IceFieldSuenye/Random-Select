@@ -249,6 +249,13 @@
                                                         HorizontalAlignment="Right"
                                                         CornerRadius="0,5,5,0"
                                                         Background="Transparent"/>
+                                                <!-- 下拉箭头按钮的悬浮 / 按下叠层：与全局 Button 使用同一组主题色与相同的透明动画 -->
+                                                <Border x:Name="HoverLayer" CornerRadius="6"
+                                                        Background="{DynamicResource Ui.ButtonHover}"
+                                                        Opacity="0" IsHitTestVisible="False"/>
+                                                <Border x:Name="PressLayer" CornerRadius="6"
+                                                        Background="{DynamicResource Ui.ButtonPressed}"
+                                                        Opacity="0" IsHitTestVisible="False"/>
                                                 <Path x:Name="Arrow"
                                                       HorizontalAlignment="Right"
                                                       VerticalAlignment="Center"
@@ -265,16 +272,48 @@
                                                 <Trigger Property="IsChecked" Value="True">
                                                     <Setter TargetName="FullBg" Property="CornerRadius" Value="6,6,0,0"/>
                                                     <Setter TargetName="ArrowArea" Property="CornerRadius" Value="0,5,0,0"/>
+                                                    <Setter TargetName="HoverLayer" Property="CornerRadius" Value="6,6,0,0"/>
+                                                    <Setter TargetName="PressLayer" Property="CornerRadius" Value="6,6,0,0"/>
                                                 </Trigger>
                                                 <Trigger Property="IsMouseOver" Value="True">
-                                                    <Setter TargetName="Arrow" Property="Fill" Value="{DynamicResource Fg_333333}"/>
-                                                    <Setter TargetName="FullBg" Property="Background" Value="{DynamicResource Ui.HoverSoft}"/>
-                                                    <Setter TargetName="ArrowArea" Property="Background" Value="{DynamicResource Ui.HoverSoft}"/>
+                                                    <Trigger.EnterActions>
+                                                        <BeginStoryboard>
+                                                            <Storyboard>
+                                                                <DoubleAnimation Storyboard.TargetName="HoverLayer"
+                                                                                 Storyboard.TargetProperty="Opacity"
+                                                                                 To="1" Duration="0:0:0.13"/>
+                                                            </Storyboard>
+                                                        </BeginStoryboard>
+                                                    </Trigger.EnterActions>
+                                                    <Trigger.ExitActions>
+                                                        <BeginStoryboard>
+                                                            <Storyboard>
+                                                                <DoubleAnimation Storyboard.TargetName="HoverLayer"
+                                                                                 Storyboard.TargetProperty="Opacity"
+                                                                                 To="0" Duration="0:0:0.17"/>
+                                                            </Storyboard>
+                                                        </BeginStoryboard>
+                                                    </Trigger.ExitActions>
                                                 </Trigger>
                                                 <Trigger Property="IsPressed" Value="True">
-                                                    <Setter TargetName="Arrow" Property="Fill" Value="{DynamicResource Fg_333333}"/>
-                                                    <Setter TargetName="FullBg" Property="Background" Value="{DynamicResource Bg_E5E7EB}"/>
-                                                    <Setter TargetName="ArrowArea" Property="Background" Value="{DynamicResource Bg_E5E7EB}"/>
+                                                    <Trigger.EnterActions>
+                                                        <BeginStoryboard>
+                                                            <Storyboard>
+                                                                <DoubleAnimation Storyboard.TargetName="PressLayer"
+                                                                                 Storyboard.TargetProperty="Opacity"
+                                                                                 To="1" Duration="0:0:0.06"/>
+                                                            </Storyboard>
+                                                        </BeginStoryboard>
+                                                    </Trigger.EnterActions>
+                                                    <Trigger.ExitActions>
+                                                        <BeginStoryboard>
+                                                            <Storyboard>
+                                                                <DoubleAnimation Storyboard.TargetName="PressLayer"
+                                                                                 Storyboard.TargetProperty="Opacity"
+                                                                                 To="0" Duration="0:0:0.12"/>
+                                                            </Storyboard>
+                                                        </BeginStoryboard>
+                                                    </Trigger.ExitActions>
                                                 </Trigger>
                                                 <Trigger Property="IsEnabled" Value="False">
                                                     <Setter TargetName="Arrow" Property="Fill" Value="{DynamicResource Fg_BBBBBB}"/>

@@ -96,34 +96,25 @@ namespace RandomDrawer
                 return;
             }
 
-            // ★ 加密卡池：导出前逐个验证密码。验证通过后按「解密」导出
-            //   （压缩包里是明文 data.txt，不含 data.lock 与密保文件）。
-            var decryptDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            // 受保护卡池：导出前验证密码；旧版保护在这里迁移。导出内容保持保护，
+            // 不再解密成 data.txt，也不写入解密目录集合。
+            int protectedCount = 0;
             foreach (var pool in selected)
             {
-                if (!PoolFileOps.IsPoolLocked(pool.Dir)) continue;
+                if (PoolProtection.Inspect(pool.Dir).State == PoolProtectionState.None) continue;
 
-                var pwd = new PasswordDialog(LocalizationService.Format("ExportPools.PasswordPromptFormat", pool.Name))
+                PoolWriteAccessResult accessResult = PoolProtectionService.RequireWriteAccess(
+                    pool.Dir, LocalizationService.Get("PoolProtection.ActionExport"), OwnerWindow);
+                if (!accessResult.Allowed)
                 {
-                    Owner = OwnerWindow
-                };
-
-                if (pwd.ShowDialog() != true)
-                {
-                    CustomMessageBox.Show(OwnerWindow, LocalizationService.Get("ExportPools.Cancelled"), LocalizationService.Get("Dialogs.Common.Title.Info"),
-                        MessageBoxButton.OK, MessageBoxImage.Information);
+                    if (accessResult.Canceled)
+                    {
+                        CustomMessageBox.Show(OwnerWindow, LocalizationService.Get("ExportPools.Cancelled"), LocalizationService.Get("Dialogs.Common.Title.Info"),
+                            MessageBoxButton.OK, MessageBoxImage.Information);
+                    }
                     return;
                 }
-
-                string lockedName = System.IO.Path.GetFileName(pool.Dir);
-                if (!CryptoUtils.VerifyPassword(lockedName, pwd.Password))
-                {
-                    CustomMessageBox.Show(OwnerWindow, LocalizationService.Format("ExportPools.WrongPasswordFormat", pool.Name), LocalizationService.Get("ExportPools.WrongPasswordTitle"),
-                        MessageBoxButton.OK, MessageBoxImage.Error);
-                    return;
-                }
-
-                decryptDirs.Add(pool.Dir);
+                protectedCount++;
             }
 
             var dialog = new SaveFileDialog
@@ -152,8 +143,7 @@ namespace RandomDrawer
                 result = await Task.Run(() => PoolTransfer.Export(
                     selected,
                     dialog.FileName,
-                    (done, total, name) => ((IProgress<(int, int, string)>)progress).Report((done, total, name)),
-                    decryptDirs));
+                    (done, total, name) => ((IProgress<(int, int, string)>)progress).Report((done, total, name))));
             }
             catch (Exception ex)
             {
@@ -169,17 +159,17 @@ namespace RandomDrawer
                 RuntimeLog.Info("导出卡池"
                     + "：成功=" + ExportedCount
                     + "，失败=" + (result?.Errors?.Count ?? 0)
-                    + "，解密导出=" + decryptDirs.Count
+                    + "，受保护=" + protectedCount
                     + "，文件=" + System.IO.Path.GetFileName(dialog.FileName ?? ""));
             }
             catch { }
 
             var message = new StringBuilder();
             message.AppendLine(LocalizationService.Format("ExportPools.SuccessFormat", ExportedCount));
-            if (decryptDirs.Count > 0)
+            if (protectedCount > 0)
             {
                 message.AppendLine();
-                message.AppendLine(LocalizationService.Format("ExportPools.DecryptFormat", decryptDirs.Count));
+                message.AppendLine(LocalizationService.Format("ExportPools.ProtectedFormat", protectedCount));
             }
             message.AppendLine();
             message.AppendLine(LocalizationService.Get("ExportPools.SaveLocation"));

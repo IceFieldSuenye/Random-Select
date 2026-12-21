@@ -19,7 +19,7 @@ namespace RandomDrawer
 
             try
             {
-                string[] lines = File.ReadAllLines(filePath, Encoding.UTF8);
+                if (!TryReadAllLines(filePath, out string[] lines, out _)) return defaultValue;
                 string currentSection = "";
                 foreach (var rawLine in lines)
                 {
@@ -107,8 +107,12 @@ namespace RandomDrawer
                 var lines = new List<string>();
                 if (File.Exists(filePath))
                 {
-                    try { lines.AddRange(File.ReadAllLines(filePath, Encoding.UTF8)); }
-                    catch { }
+                    if (!TryReadAllLines(filePath, out string[] existing, out string readError))
+                    {
+                        LastError = readError;
+                        return;
+                    }
+                    lines.AddRange(existing);
                 }
 
                 foreach (var item in values)
@@ -135,8 +139,14 @@ namespace RandomDrawer
                 var lines = new List<string>();
                 if (File.Exists(filePath))
                 {
-                    try { lines.AddRange(File.ReadAllLines(filePath, Encoding.UTF8)); }
-                    catch { }
+                    if (!TryReadAllLines(filePath, out string[] existing, out string readError))
+                    {
+                        _batchLines = null;
+                        _batchPath = null;
+                        LastError = readError;
+                        return;
+                    }
+                    lines.AddRange(existing);
                 }
 
                 _batchLines = lines;
@@ -232,30 +242,27 @@ namespace RandomDrawer
 
         private static void WriteLinesAtomic(string filePath, List<string> lines)
         {
-            try
-            {
-                if (File.Exists(filePath))
-                {
-                    var attr = File.GetAttributes(filePath);
-                    if ((attr & FileAttributes.ReadOnly) != 0)
-                        File.SetAttributes(filePath, attr & ~FileAttributes.ReadOnly);
-                }
-            }
-            catch { }
+            string text = lines.Count == 0
+                ? ""
+                : string.Join(Environment.NewLine, lines) + Environment.NewLine;
+            if (!PoolContentStore.TryWriteAllText(filePath, text, out string detail))
+                LastError = detail;
+        }
 
-            // ★ 先写临时文件再替换：避免写到一半中断导致配置损坏
-            string tmpPath = filePath + ".tmp";
-            try
-            {
-                File.WriteAllLines(tmpPath, lines, new UTF8Encoding(false));
-                if (File.Exists(filePath)) File.Replace(tmpPath, filePath, null);
-                else File.Move(tmpPath, filePath);
-            }
-            catch
-            {
-                try { File.WriteAllLines(filePath, lines, new UTF8Encoding(false)); } catch { }
-                try { if (File.Exists(tmpPath)) File.Delete(tmpPath); } catch { }
-            }
+        private static bool TryReadAllLines(string filePath, out string[] lines, out string detail)
+        {
+            lines = Array.Empty<string>();
+            detail = "";
+            if (!PoolContentStore.TryReadAllText(filePath, out string text, out detail))
+                return false;
+
+            var result = new List<string>();
+            using var reader = new StringReader(text);
+            string? line;
+            while ((line = reader.ReadLine()) != null)
+                result.Add(line);
+            lines = result.ToArray();
+            return true;
         }
     }
 }
